@@ -22,6 +22,20 @@
         window.__deferredPWAInstallPrompt = null;
         window.dispatchEvent(new Event('pwa-installable-changed'));
       });
+      (function () {
+        try {
+          var flex = document.createElement('div');
+          flex.style.display = 'flex';
+          flex.style.flexDirection = 'column';
+          flex.style.rowGap = '1px';
+          flex.appendChild(document.createElement('div'));
+          flex.appendChild(document.createElement('div'));
+          document.documentElement.appendChild(flex);
+          var hasFlexGap = flex.scrollHeight === 1;
+          flex.parentNode.removeChild(flex);
+          if (!hasFlexGap) document.documentElement.classList.add('no-flex-gap');
+        } catch (e) {}
+      })();
     </script>
     <title>دكتورى — منصة إدارة العيادات والخدمات الطبية</title>
     <meta

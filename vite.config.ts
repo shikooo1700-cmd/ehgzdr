@@ -1,9 +1,14 @@
 import tailwindcss from '@tailwindcss/vite';
 import legacy from '@vitejs/plugin-legacy';
 import react from '@vitejs/plugin-react';
+import postcssCascadeLayers from '@csstools/postcss-cascade-layers';
+import postcssIsPseudoClass from '@csstools/postcss-is-pseudo-class';
 import path from 'path';
-import {defineConfig} from 'vite';
+import postcssLogical, {type DirectionFlow} from 'postcss-logical';
+import postcssPresetEnv from 'postcss-preset-env';
+import {defineConfig, type CSSOptions} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
+import {chrome80TailwindCompat} from './postcss-chrome80-compat.ts';
 
 export default defineConfig(() => {
   return {
@@ -98,6 +103,28 @@ export default defineConfig(() => {
         },
       }),
     ],
+    css: {
+      postcss: {
+        plugins: [
+          postcssCascadeLayers(),
+          postcssLogical({
+            blockDirection: 'top-to-bottom' as DirectionFlow,
+            inlineDirection: 'right-to-left' as DirectionFlow,
+          }),
+          chrome80TailwindCompat(),
+          postcssIsPseudoClass(),
+          postcssPresetEnv({
+            browsers: 'chrome >= 80',
+            stage: 2,
+            features: {
+              'cascade-layers': false,
+              'logical-properties-and-values': false,
+              'is-pseudo-class': false,
+            },
+          }),
+        ] as unknown as NonNullable<Exclude<CSSOptions['postcss'], string | undefined>['plugins']>,
+      },
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
