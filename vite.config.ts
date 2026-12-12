@@ -94,6 +94,9 @@ export default defineConfig(() => {
         },
       }),
     ],
+    build: {
+      target: ['es2015', 'chrome80'],
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
