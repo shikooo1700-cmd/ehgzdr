@@ -128,9 +128,7 @@ export function SuppliersDirectory({
 
   const [cartSupplierId, setCartSupplierId] = useState<string | null>(null);
   const [cartItems, setCartItems] = useState<SupplyOrderItem[]>([]);
-  const [deliveryAddress, setDeliveryAddress] = useState(
-    'عيادة سَنَد التخصصية — ١٤ شارع الثورة، مصر الجديدة'
-  );
+  const [deliveryAddress, setDeliveryAddress] = useState('');
   const [orderNotes, setOrderNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [orderSuccess, setOrderSuccess] = useState('');
@@ -427,7 +425,7 @@ export function SuppliersDirectory({
 
           {filteredSuppliers.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-500">
-              لا توجد شركات مطابقة
+              {suppliers.length === 0 ? 'لا توجد شركات توريد مسجلة حالياً.' : 'لا توجد شركات مطابقة'}
             </div>
           ) : (
             <div className="divide-y divide-slate-200/80">

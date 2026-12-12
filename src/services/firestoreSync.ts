@@ -14,7 +14,6 @@ import {
   startAfter,
   updateDoc,
   where,
-  writeBatch,
   type DocumentData,
   type QueryDocumentSnapshot,
   type Unsubscribe,
@@ -444,9 +443,20 @@ export function subscribeAdminPlatformBookings(
   return onSnapshot(
     q,
     (snap) => {
+      const legacyIds: string[] = [];
       const list = snap.docs
+        .filter((d) => {
+          if (isLegacySeededBookingDocId(d.id)) {
+            legacyIds.push(d.id);
+            return false;
+          }
+          return true;
+        })
         .map((d) => mapDocToBooking(d, true))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      if (legacyIds.length > 0) {
+        cleanupLegacyDocsInBackground('bookings', legacyIds);
+      }
       const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
       onUpdate(list, {
         lastDoc,
@@ -468,7 +478,19 @@ export async function loadMoreAdminBookings(
       limit(ADMIN_PAGE_SIZE)
     );
     const snap = await getDocs(q);
-    const bookings = snap.docs.map((d) => mapDocToBooking(d, true));
+    const legacyIds: string[] = [];
+    const bookings = snap.docs
+      .filter((d) => {
+        if (isLegacySeededBookingDocId(d.id)) {
+          legacyIds.push(d.id);
+          return false;
+        }
+        return true;
+      })
+      .map((d) => mapDocToBooking(d, true));
+    if (legacyIds.length > 0) {
+      cleanupLegacyDocsInBackground('bookings', legacyIds);
+    }
     const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
     return {
       bookings,
@@ -599,30 +621,37 @@ export async function updateFirestoreUserProfile(
   return result;
 }
 
-function selectCompactStarterBookings(): typeof INITIAL_WORKSPACE_DATA.bookings {
-  const picks: typeof INITIAL_WORKSPACE_DATA.bookings = [];
-  const usedIds = new Set<string>();
-  const addMatch = (predicate: (b: (typeof INITIAL_WORKSPACE_DATA.bookings)[number]) => boolean) => {
-    const found = INITIAL_WORKSPACE_DATA.bookings.find((b) => !usedIds.has(b.id) && predicate(b));
-    if (found) {
-      usedIds.add(found.id);
-      picks.push(found);
-    }
-  };
+const LEGACY_SEEDED_BOOKING_ID_REGEX =
+  /^[a-zA-Z0-9_-]{1,12}_bk-(?:10\d|week-\d+|prev-\d+|hist-\d+)$/;
+const LEGACY_SEEDED_SUPPLY_ORDER_ID = 'ord-501';
+const LEGACY_SEEDED_TICKET_ID = 'tkt-301';
+const LEGACY_SEEDED_LAB_ORDER_ID = 'labo-801';
 
-  addMatch((b) => Boolean(b.xrayImages?.length && b.treatmentTeeth?.length));
-  addMatch((b) => b.id.startsWith('bk-prev-'));
-  addMatch((b) => b.id.startsWith('bk-week-'));
-  addMatch((b) => b.status === 'مؤكد' && Boolean(b.patientNationalId));
+const cleanedLegacyDocKeys = new Set<string>();
 
-  for (const b of INITIAL_WORKSPACE_DATA.bookings) {
-    if (picks.length >= 7) break;
-    if (!usedIds.has(b.id)) {
-      usedIds.add(b.id);
-      picks.push(b);
-    }
-  }
-  return picks;
+function isLegacySeededBookingDocId(docId: string): boolean {
+  return LEGACY_SEEDED_BOOKING_ID_REGEX.test(docId);
+}
+
+function cleanupLegacyDocsInBackground(
+  collectionName: 'bookings' | 'supplyOrders' | 'maintenanceTickets' | 'labOrders',
+  docIds: string[]
+): void {
+  const pending = docIds.filter((id) => {
+    const key = `${collectionName}/${id}`;
+    if (cleanedLegacyDocKeys.has(key)) return false;
+    cleanedLegacyDocKeys.add(key);
+    return true;
+  });
+  if (pending.length === 0) return;
+
+  void Promise.all(
+    pending.map((id) =>
+      deleteDoc(doc(db, collectionName, id)).catch(() => {
+        cleanedLegacyDocKeys.delete(`${collectionName}/${id}`);
+      })
+    )
+  );
 }
 
 export async function seedUserFirestoreIfEmpty(
@@ -630,146 +659,20 @@ export async function seedUserFirestoreIfEmpty(
   alreadySeeded = false
 ): Promise<void> {
   if (alreadySeeded) return;
-
-  const prefix = uidPrefix(uid);
-  const bookingsProbeQuery = query(
-    collection(db, 'bookings'),
-    where('ownerId', '==', uid),
-    limit(1)
-  );
-
-  let existingSnap;
   try {
-    existingSnap = await getDocs(bookingsProbeQuery);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'bookings');
-  }
-
-  if (!existingSnap.empty) {
-    try {
-      await updateDoc(doc(db, 'users', uid, 'private', 'profile'), {
-        workspaceSeeded: true,
-        updatedAt: serverTimestamp(),
-      });
-    } catch {
-      // sentinel update is best-effort
-    }
-    return;
-  }
-
-  const batch = writeBatch(db);
-
-  // Seed <= 10 starter documents total (7 bookings + 1 supplyOrder + 1 ticket + 1 labOrder)
-  // Suppliers are shared globally via INITIAL_WORKSPACE_DATA and only persisted per-user on rename.
-  for (const b of selectCompactStarterBookings()) {
-    const docId = sanitizeId(`${prefix}_${b.id}`);
-    const payload: Record<string, unknown> = {
-      id: docId,
-      ownerId: uid,
-      patientName: clip(b.patientName, 120),
-      patientPhone: clip(b.patientPhone, 30),
-      doctorName: clip(b.doctorName, 140),
-      chairNumber: clip(b.chairNumber, 60),
-      date: clip(b.date, 20),
-      timeSlot: clip(b.timeSlot, 10),
-      procedure: clip(b.procedure, 200),
-      treatmentCost: b.treatmentCost ?? 500,
-      paidAmount: b.paidAmount ?? 0,
-      status: b.status,
-      source: b.source,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    if (b.patientNationalId) payload.patientNationalId = clip(b.patientNationalId, 30);
-    if (typeof b.patientAge === 'number') payload.patientAge = b.patientAge;
-    if (b.visitType) payload.visitType = b.visitType;
-    if (b.treatmentSite) payload.treatmentSite = clip(b.treatmentSite, 120);
-    if (b.treatmentTeeth && b.treatmentTeeth.length > 0) {
-      payload.treatmentTeeth = sanitizeTeeth(b.treatmentTeeth);
-    }
-    if (b.treatmentColor) payload.treatmentColor = clip(b.treatmentColor, 20);
-    if (b.notes) payload.notes = clip(b.notes, 1000);
-    if (b.xrayImages && b.xrayImages.length > 0) {
-      payload.xrayImages = sanitizeXrayImages(b.xrayImages);
-    }
-    batch.set(doc(db, 'bookings', docId), payload);
-  }
-
-  const starterOrder = INITIAL_WORKSPACE_DATA.supplyOrders[0];
-  if (starterOrder) {
-    const docId = sanitizeId(`${prefix}_${starterOrder.id}`);
-    const payload: Record<string, unknown> = {
-      id: docId,
-      ownerId: uid,
-      supplierId: starterOrder.supplierId,
-      supplierName: clip(starterOrder.supplierName, 140),
-      items: starterOrder.items.slice(0, 25),
-      totalAmount: starterOrder.totalAmount,
-      status: starterOrder.status,
-      deliveryAddress: clip(starterOrder.deliveryAddress, 240),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    if (starterOrder.notes) payload.notes = clip(starterOrder.notes, 800);
-    batch.set(doc(db, 'supplyOrders', docId), payload);
-  }
-
-  const starterTicket = INITIAL_WORKSPACE_DATA.maintenanceTickets[0];
-  if (starterTicket) {
-    const docId = sanitizeId(`${prefix}_${starterTicket.id}`);
-    batch.set(doc(db, 'maintenanceTickets', docId), {
-      id: docId,
-      ownerId: uid,
-      companyId: starterTicket.companyId,
-      companyName: clip(starterTicket.companyName, 140),
-      equipmentType: clip(starterTicket.equipmentType, 120),
-      equipmentBrand: clip(starterTicket.equipmentBrand, 120),
-      urgency: starterTicket.urgency,
-      preferredDate: clip(starterTicket.preferredDate, 20),
-      description: clip(starterTicket.description, 1000),
-      status: starterTicket.status,
-      createdAt: serverTimestamp(),
+    await updateDoc(doc(db, 'users', uid, 'private', 'profile'), {
+      workspaceSeeded: true,
       updatedAt: serverTimestamp(),
     });
-  }
-
-  const starterLab = INITIAL_WORKSPACE_DATA.labOrders[0];
-  if (starterLab) {
-    const docId = sanitizeId(`${prefix}_${starterLab.id}`);
-    const payload: Record<string, unknown> = {
-      id: docId,
-      ownerId: uid,
-      labId: starterLab.labId,
-      labName: clip(starterLab.labName, 140),
-      patientName: clip(starterLab.patientName, 120),
-      toothNumbers: clip(starterLab.toothNumbers, 80),
-      material: clip(starterLab.material, 100),
-      shade: clip(starterLab.shade, 40),
-      digitalImpression: starterLab.digitalImpression,
-      dueDate: clip(starterLab.dueDate, 20),
-      unitCount: starterLab.unitCount,
-      estimatedCost: starterLab.estimatedCost,
-      status: starterLab.status,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    if (starterLab.notes) payload.notes = clip(starterLab.notes, 1000);
-    batch.set(doc(db, 'labOrders', docId), payload);
-  }
-
-  batch.update(doc(db, 'users', uid, 'private', 'profile'), {
-    workspaceSeeded: true,
-    updatedAt: serverTimestamp(),
-  });
-
-  try {
-    await batch.commit();
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, 'workspace_seed_batch');
+  } catch {
+    // sentinel update is best-effort
   }
 }
 
 async function loadMergedUserSuppliers(uid: string): Promise<SupplierCompany[]> {
+  if (INITIAL_WORKSPACE_DATA.suppliers.length === 0) {
+    return [];
+  }
   try {
     const snap = await getDocs(
       query(collection(db, 'suppliers'), where('ownerId', '==', uid), limit(30))
@@ -803,6 +706,11 @@ export function subscribeUserWorkspace(
   onUpdate: (updater: (prev: WorkspaceData | null) => WorkspaceData) => void,
   onBookingsPagination?: (meta: PaginationMeta) => void
 ): Unsubscribe {
+  const prefix = uidPrefix(uid);
+  const legacySupplyOrderId = sanitizeId(`${prefix}_${LEGACY_SEEDED_SUPPLY_ORDER_ID}`);
+  const legacyTicketId = sanitizeId(`${prefix}_${LEGACY_SEEDED_TICKET_ID}`);
+  const legacyLabOrderId = sanitizeId(`${prefix}_${LEGACY_SEEDED_LAB_ORDER_ID}`);
+
   const makeBase = (prev: WorkspaceData | null): WorkspaceData => ({
     suppliers: prev?.suppliers || INITIAL_WORKSPACE_DATA.suppliers,
     maintenanceCompanies: staticDirectories.maintenanceCompanies,
@@ -823,9 +731,20 @@ export function subscribeUserWorkspace(
   const unsubBookings = onSnapshot(
     query(collection(db, 'bookings'), where('ownerId', '==', uid), limit(USER_BOOKINGS_PAGE_SIZE)),
     (snap) => {
+      const legacyIds: string[] = [];
       const bookings = snap.docs
+        .filter((d) => {
+          if (isLegacySeededBookingDocId(d.id)) {
+            legacyIds.push(d.id);
+            return false;
+          }
+          return true;
+        })
         .map((d) => mapDocToBooking(d, false))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      if (legacyIds.length > 0) {
+        cleanupLegacyDocsInBackground('bookings', legacyIds);
+      }
       const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
       onBookingsPagination?.({
         lastDoc,
@@ -840,7 +759,15 @@ export function subscribeUserWorkspace(
   const unsubSupplyOrders = onSnapshot(
     query(collection(db, 'supplyOrders'), where('ownerId', '==', uid), limit(USER_ORDERS_PAGE_SIZE)),
     (snap) => {
+      const legacyIds: string[] = [];
       const supplyOrders: SupplyOrder[] = snap.docs
+        .filter((d) => {
+          if (d.id === legacySupplyOrderId) {
+            legacyIds.push(d.id);
+            return false;
+          }
+          return true;
+        })
         .map((d) => {
           const data = d.data();
           return {
@@ -856,6 +783,9 @@ export function subscribeUserWorkspace(
           };
         })
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      if (legacyIds.length > 0) {
+        cleanupLegacyDocsInBackground('supplyOrders', legacyIds);
+      }
 
       onUpdate((prev) => ({ ...makeBase(prev), supplyOrders }));
     },
@@ -869,7 +799,15 @@ export function subscribeUserWorkspace(
       limit(USER_ORDERS_PAGE_SIZE)
     ),
     (snap) => {
+      const legacyIds: string[] = [];
       const maintenanceTickets: MaintenanceTicket[] = snap.docs
+        .filter((d) => {
+          if (d.id === legacyTicketId) {
+            legacyIds.push(d.id);
+            return false;
+          }
+          return true;
+        })
         .map((d) => {
           const data = d.data();
           return {
@@ -886,6 +824,9 @@ export function subscribeUserWorkspace(
           };
         })
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      if (legacyIds.length > 0) {
+        cleanupLegacyDocsInBackground('maintenanceTickets', legacyIds);
+      }
 
       onUpdate((prev) => ({ ...makeBase(prev), maintenanceTickets }));
     },
@@ -895,7 +836,15 @@ export function subscribeUserWorkspace(
   const unsubLabs = onSnapshot(
     query(collection(db, 'labOrders'), where('ownerId', '==', uid), limit(USER_ORDERS_PAGE_SIZE)),
     (snap) => {
+      const legacyIds: string[] = [];
       const labOrders: LabOrder[] = snap.docs
+        .filter((d) => {
+          if (d.id === legacyLabOrderId) {
+            legacyIds.push(d.id);
+            return false;
+          }
+          return true;
+        })
         .map((d) => {
           const data = d.data();
           return {
@@ -916,6 +865,9 @@ export function subscribeUserWorkspace(
           };
         })
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      if (legacyIds.length > 0) {
+        cleanupLegacyDocsInBackground('labOrders', legacyIds);
+      }
 
       onUpdate((prev) => ({ ...makeBase(prev), labOrders }));
     },
@@ -943,7 +895,19 @@ export async function loadMoreUserBookings(
       limit(USER_BOOKINGS_PAGE_SIZE)
     );
     const snap = await getDocs(q);
-    const bookings = snap.docs.map((d) => mapDocToBooking(d, false));
+    const legacyIds: string[] = [];
+    const bookings = snap.docs
+      .filter((d) => {
+        if (isLegacySeededBookingDocId(d.id)) {
+          legacyIds.push(d.id);
+          return false;
+        }
+        return true;
+      })
+      .map((d) => mapDocToBooking(d, false));
+    if (legacyIds.length > 0) {
+      cleanupLegacyDocsInBackground('bookings', legacyIds);
+    }
     const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
     return {
       bookings,

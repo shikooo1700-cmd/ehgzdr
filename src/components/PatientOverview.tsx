@@ -573,7 +573,17 @@ export function PatientOverview({
           )}
         </div>
 
-        {!hasSearchQuery && !selectedKey ? (
+        {patientSummaries.length === 0 && !selectedKey ? (
+          <div className="p-8 text-center">
+            <User className="mx-auto mb-2.5 h-6 w-6 text-slate-300" />
+            <p className="text-xs font-semibold text-slate-800">
+              لا توجد ملفات مرضى مسجلة حالياً.
+            </p>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+              يمكنك إضافة حجز جديد للمريض ليظهر ملفه الطبي والمالي هنا.
+            </p>
+          </div>
+        ) : !hasSearchQuery && !selectedKey ? (
           <div className="p-8 text-center">
             <Search className="mx-auto mb-2.5 h-6 w-6 text-teal-600/60" />
             <p className="text-xs font-semibold text-slate-800">

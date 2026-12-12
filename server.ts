@@ -303,29 +303,39 @@ function ensureDb(): WorkspaceData {
   try {
     const raw = fs.readFileSync(DB_FILE, 'utf-8');
     const parsed = JSON.parse(raw) as WorkspaceData;
-    const seededById = new Map(INITIAL_WORKSPACE_DATA.bookings.map((b) => [b.id, b]));
     let dirty = false;
     const legacyChairMap: Record<string, string> = {
       'غرفة ١ — كرسي رئيسي': 'عيادة 1',
       'غرفة ٢ — وحدة الجراحة': 'عيادة 2',
       'غرفة ٣ — وحدة التقويم': 'عيادة 3',
     };
-    parsed.bookings = parsed.bookings.map((b) => {
+    parsed.suppliers = Array.isArray(parsed.suppliers) ? parsed.suppliers : [];
+    parsed.maintenanceCompanies = Array.isArray(parsed.maintenanceCompanies)
+      ? parsed.maintenanceCompanies
+      : [];
+    parsed.labs = Array.isArray(parsed.labs) ? parsed.labs : INITIAL_WORKSPACE_DATA.labs;
+    parsed.supplyOrders = Array.isArray(parsed.supplyOrders) ? parsed.supplyOrders : [];
+    parsed.maintenanceTickets = Array.isArray(parsed.maintenanceTickets)
+      ? parsed.maintenanceTickets
+      : [];
+    parsed.labOrders = Array.isArray(parsed.labOrders) ? parsed.labOrders : [];
+    parsed.bookings = (Array.isArray(parsed.bookings) ? parsed.bookings : []).map((b) => {
       const mappedChair = legacyChairMap[b.chairNumber];
       const hasFinancials = typeof b.treatmentCost === 'number' && typeof b.paidAmount === 'number';
       if (hasFinancials && !mappedChair) {
         return b;
       }
       dirty = true;
-      const seeded = seededById.get(b.id);
       const treatmentCost =
         typeof b.treatmentCost === 'number'
           ? b.treatmentCost
-          : seeded?.treatmentCost ?? estimateDefaultCost(b.procedure);
+          : estimateDefaultCost(b.procedure);
       const paidAmount =
         typeof b.paidAmount === 'number'
           ? b.paidAmount
-          : seeded?.paidAmount ?? (b.status === 'مكتمل' ? treatmentCost : 0);
+          : b.status === 'مكتمل'
+          ? treatmentCost
+          : 0;
       return {
         ...b,
         chairNumber: mappedChair || b.chairNumber,
@@ -333,99 +343,6 @@ function ensureDb(): WorkspaceData {
         paidAmount,
       };
     });
-    const hasPastWeekBookings = parsed.bookings.some((b) => b.date < '2026-11-12');
-    if (!hasPastWeekBookings) {
-      const existingBookingIds = new Set(parsed.bookings.map((b) => b.id));
-      for (const seededBooking of INITIAL_WORKSPACE_DATA.bookings) {
-        if (seededBooking.id.startsWith('bk-hist-') && !existingBookingIds.has(seededBooking.id)) {
-          parsed.bookings.push(seededBooking);
-          dirty = true;
-        }
-      }
-    }
-    const hasUpcomingWeekBookings = parsed.bookings.some((b) => b.id.startsWith('bk-week-'));
-    if (!hasUpcomingWeekBookings) {
-      const existingBookingIds = new Set(parsed.bookings.map((b) => b.id));
-      for (const seededBooking of INITIAL_WORKSPACE_DATA.bookings) {
-        if (seededBooking.id.startsWith('bk-week-') && !existingBookingIds.has(seededBooking.id)) {
-          parsed.bookings.push(seededBooking);
-          dirty = true;
-        }
-      }
-    }
-    const hasPreviousPatientVisits = parsed.bookings.some((b) => b.id.startsWith('bk-prev-'));
-    if (!hasPreviousPatientVisits) {
-      const existingBookingIds = new Set(parsed.bookings.map((b) => b.id));
-      for (const seededBooking of INITIAL_WORKSPACE_DATA.bookings) {
-        if (seededBooking.id.startsWith('bk-prev-') && !existingBookingIds.has(seededBooking.id)) {
-          parsed.bookings.push(seededBooking);
-          dirty = true;
-        }
-      }
-    }
-    const hasAnyXrays = parsed.bookings.some(
-      (b) => Array.isArray(b.xrayImages) && b.xrayImages.length > 0
-    );
-    if (!hasAnyXrays) {
-      parsed.bookings = parsed.bookings.map((b) => {
-        const seeded = seededById.get(b.id);
-        if (seeded?.xrayImages && seeded.xrayImages.length > 0) {
-          dirty = true;
-          return { ...b, xrayImages: seeded.xrayImages };
-        }
-        return b;
-      });
-    }
-    const hasAnyTreatmentSite = parsed.bookings.some(
-      (b) => typeof b.treatmentSite === 'string' && b.treatmentSite.trim().length > 0
-    );
-    if (!hasAnyTreatmentSite) {
-      parsed.bookings = parsed.bookings.map((b) => {
-        const seeded = seededById.get(b.id);
-        if (seeded?.treatmentSite) {
-          dirty = true;
-          return { ...b, treatmentSite: seeded.treatmentSite };
-        }
-        return b;
-      });
-    }
-    const hasAnyTreatmentChart = parsed.bookings.some(
-      (b) => Array.isArray(b.treatmentTeeth) && b.treatmentTeeth.length > 0
-    );
-    if (!hasAnyTreatmentChart) {
-      parsed.bookings = parsed.bookings.map((b) => {
-        const seeded = seededById.get(b.id);
-        if (seeded?.treatmentTeeth || seeded?.treatmentColor) {
-          dirty = true;
-          return {
-            ...b,
-            treatmentTeeth: seeded.treatmentTeeth,
-            treatmentColor: seeded.treatmentColor,
-          };
-        }
-        return b;
-      });
-    }
-    const hasAnyNationalId = parsed.bookings.some(
-      (b) => typeof b.patientNationalId === 'string' && b.patientNationalId.trim().length > 0
-    );
-    if (!hasAnyNationalId) {
-      parsed.bookings = parsed.bookings.map((b) => {
-        const seeded = seededById.get(b.id);
-        if (seeded?.patientNationalId) {
-          dirty = true;
-          return { ...b, patientNationalId: seeded.patientNationalId };
-        }
-        return b;
-      });
-    }
-    const existingSupplierIds = new Set(parsed.suppliers.map((s) => s.id));
-    for (const seededSupplier of INITIAL_WORKSPACE_DATA.suppliers) {
-      if (!existingSupplierIds.has(seededSupplier.id)) {
-        parsed.suppliers.push(seededSupplier);
-        dirty = true;
-      }
-    }
     cachedDb = parsed;
     if (dirty) {
       queueDbWrite(parsed);

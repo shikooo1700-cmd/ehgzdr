@@ -180,7 +180,7 @@ export function MaintenanceDropdownList({
 
         {filteredCompanies.length === 0 ? (
           <div className="p-8 text-center text-xs text-slate-500">
-            لا توجد شركات صيانة مطابقة
+            {companies.length === 0 ? 'لا توجد شركات صيانة مسجلة حالياً.' : 'لا توجد شركات صيانة مطابقة'}
           </div>
         ) : (
           <div className="divide-y divide-slate-200/80">
