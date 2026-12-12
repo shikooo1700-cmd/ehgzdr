@@ -1,0 +1,1030 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import express from 'express';
+import { createServer as createViteServer } from 'vite';
+import { INITIAL_WORKSPACE_DATA } from './src/data/seedData.ts';
+import type {
+  AccountApprovalStatus,
+  AuthUser,
+  BookingStatus,
+  LabOrder,
+  LabOrderStatus,
+  MaintenanceStatus,
+  MaintenanceTicket,
+  PatientBooking,
+  SupplyOrder,
+  SupplyOrderStatus,
+  UserRole,
+  WorkspaceData,
+} from './src/types/dental.ts';
+
+const PORT = Number(process.env.PORT) || 3000;
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DB_FILE = path.join(DATA_DIR, 'workspace.json');
+const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
+const XRAYS_DIR = path.join(DATA_DIR, 'xrays');
+
+interface StoredUser extends AuthUser {
+  passwordHash: string;
+  salt: string;
+}
+
+interface AuthStore {
+  users: StoredUser[];
+  sessions: Record<string, string>;
+}
+
+function hashPassword(password: string, salt: string): string {
+  return crypto.scryptSync(password, salt, 32).toString('hex');
+}
+
+function createStoredUser(
+  data: Omit<AuthUser, 'id' | 'createdAt'> & {
+    id: string;
+    password: string;
+    approvalStatus?: AccountApprovalStatus;
+  }
+): StoredUser {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return {
+    id: data.id,
+    role: data.role,
+    fullName: data.fullName,
+    entityName: data.entityName,
+    email: data.email.toLowerCase(),
+    phone: data.phone,
+    clinicType: data.clinicType,
+    companyType: data.companyType,
+    approvalStatus: data.approvalStatus || 'pending',
+    reviewedAt: data.reviewedAt,
+    rejectionReason: data.rejectionReason,
+    createdAt: new Date().toISOString(),
+    salt,
+    passwordHash: hashPassword(data.password, salt),
+  };
+}
+
+function getSeededDefaultUsers(): StoredUser[] {
+  const now = new Date().toISOString();
+  return [
+    createStoredUser({
+      id: 'usr-admin-1',
+      role: 'admin',
+      fullName: 'إدارة المنصة (الأدمن)',
+      entityName: 'إدارة دكتورى',
+      email: 'admin@sanad.dental',
+      phone: '01000000000',
+      password: '123456',
+      approvalStatus: 'approved',
+      reviewedAt: now,
+    }),
+    createStoredUser({
+      id: 'usr-doc-1',
+      role: 'doctor',
+      fullName: 'د. أحمد المنشاوي',
+      entityName: 'عيادة سَنَد التخصصية للأسنان',
+      email: 'doctor@sanad.dental',
+      phone: '01024589100',
+      password: '123456',
+      approvalStatus: 'approved',
+      reviewedAt: now,
+    }),
+    createStoredUser({
+      id: 'usr-comp-1',
+      role: 'company',
+      companyType: 'maintenance',
+      fullName: 'م. طارق المنصور',
+      entityName: 'بايو تك للصيانة الهندسية الطبية',
+      email: 'company@sanad.dental',
+      phone: '01011223344',
+      password: '123456',
+      approvalStatus: 'approved',
+      reviewedAt: now,
+    }),
+    createStoredUser({
+      id: 'usr-sup-1',
+      role: 'supplier',
+      fullName: 'أ. كريم فاروق',
+      entityName: 'النخبة للتجهيزات والخامات الطبية',
+      email: 'supplier@sanad.dental',
+      phone: '01024589100',
+      password: '123456',
+      approvalStatus: 'approved',
+      reviewedAt: now,
+    }),
+  ];
+}
+
+let dataDirsReady = false;
+let cachedAuthStore: AuthStore | null = null;
+let authWriteQueue: Promise<void> = Promise.resolve();
+let cachedDb: WorkspaceData | null = null;
+let dbWriteQueue: Promise<void> = Promise.resolve();
+
+function ensureDataDirsSync(): void {
+  if (dataDirsReady) return;
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  if (!fs.existsSync(XRAYS_DIR)) {
+    fs.mkdirSync(XRAYS_DIR, { recursive: true });
+  }
+  dataDirsReady = true;
+}
+
+function queueAuthWrite(store: AuthStore): void {
+  ensureDataDirsSync();
+  const serialized = JSON.stringify(store, null, 2);
+  authWriteQueue = authWriteQueue
+    .then(() => fs.promises.writeFile(AUTH_FILE, serialized, 'utf-8'))
+    .catch((err) => {
+      console.error('Failed to persist auth store:', err);
+    });
+}
+
+function queueDbWrite(data: WorkspaceData): void {
+  ensureDataDirsSync();
+  const serialized = JSON.stringify(data, null, 2);
+  dbWriteQueue = dbWriteQueue
+    .then(() => fs.promises.writeFile(DB_FILE, serialized, 'utf-8'))
+    .catch((err) => {
+      console.error('Failed to persist workspace store:', err);
+    });
+}
+
+function ensureAuthStore(): AuthStore {
+  if (cachedAuthStore) {
+    return cachedAuthStore;
+  }
+  ensureDataDirsSync();
+  if (!fs.existsSync(AUTH_FILE)) {
+    const initial: AuthStore = {
+      users: getSeededDefaultUsers(),
+      sessions: {},
+    };
+    cachedAuthStore = initial;
+    queueAuthWrite(initial);
+    return initial;
+  }
+  try {
+    const raw = fs.readFileSync(AUTH_FILE, 'utf-8');
+    const parsed = JSON.parse(raw) as AuthStore;
+    let dirty = false;
+    const seededIds = new Set(['usr-admin-1', 'usr-doc-1', 'usr-comp-1', 'usr-sup-1']);
+
+    parsed.users = parsed.users.map((u) => {
+      if (!u.approvalStatus) {
+        dirty = true;
+        return {
+          ...u,
+          approvalStatus: seededIds.has(u.id) ? 'approved' : 'approved',
+        };
+      }
+      return u;
+    });
+
+    if (!parsed.users.some((u) => u.email === 'admin@sanad.dental' || u.role === 'admin')) {
+      const adminSeed = getSeededDefaultUsers()[0];
+      parsed.users.unshift(adminSeed);
+      dirty = true;
+    }
+
+    cachedAuthStore = parsed;
+    if (dirty) {
+      queueAuthWrite(parsed);
+    }
+    return parsed;
+  } catch {
+    const fallback: AuthStore = { users: getSeededDefaultUsers(), sessions: {} };
+    cachedAuthStore = fallback;
+    queueAuthWrite(fallback);
+    return fallback;
+  }
+}
+
+function saveAuthStore(store: AuthStore): void {
+  cachedAuthStore = store;
+  queueAuthWrite(store);
+}
+
+function toPublicUser(u: StoredUser): AuthUser {
+  return {
+    id: u.id,
+    role: u.role,
+    fullName: u.fullName,
+    entityName: u.entityName,
+    email: u.email,
+    phone: u.phone,
+    clinicType: u.clinicType,
+    companyType: u.companyType,
+    approvalStatus: u.approvalStatus || 'approved',
+    reviewedAt: u.reviewedAt,
+    rejectionReason: u.rejectionReason,
+    createdAt: u.createdAt,
+  };
+}
+
+function getBearerUser(req: express.Request): StoredUser | null {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) return null;
+  const store = ensureAuthStore();
+  const userId = store.sessions[token];
+  if (!userId) return null;
+  const found = store.users.find((u) => u.id === userId) ?? null;
+  if (!found || (found.approvalStatus && found.approvalStatus !== 'approved')) {
+    return null;
+  }
+  return found;
+}
+
+function normalizeDoctorBaseName(name: string): string {
+  return name
+    .split('—')[0]
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/\bدكتور\b|\bد\./g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function bookingBelongsToDoctor(booking: PatientBooking, user: AuthUser): boolean {
+  if (booking.ownerId) {
+    return booking.ownerId === user.id;
+  }
+  const docBase = normalizeDoctorBaseName(booking.doctorName || '');
+  const userBase = normalizeDoctorBaseName(user.fullName || '');
+  return Boolean(docBase && userBase && (docBase === userBase || docBase.includes(userBase) || userBase.includes(docBase)));
+}
+
+function sanitizeBookingsForPublic(bookings: PatientBooking[]): PatientBooking[] {
+  return bookings.map((b) => ({
+    id: b.id,
+    patientName: '',
+    patientPhone: '',
+    doctorName: b.doctorName,
+    chairNumber: b.chairNumber,
+    date: b.date,
+    timeSlot: b.timeSlot,
+    procedure: '',
+    status: b.status,
+    source: 'حجز إلكتروني',
+    createdAt: b.createdAt,
+  }));
+}
+
+function estimateDefaultCost(procedure: string): number {
+  const p = procedure.toLowerCase();
+  if (p.includes('زراعة')) return 9500;
+  if (p.includes('زيركونيا') || p.includes('تاج') || p.includes('تركيب')) return 4200;
+  if (p.includes('جذور') || p.includes('عصب')) return 2600;
+  if (p.includes('تقويم')) return 1200;
+  if (p.includes('تنظيف') || p.includes('تبييض')) return 1800;
+  if (p.includes('حشو')) return 950;
+  return 500;
+}
+
+function ensureDb(): WorkspaceData {
+  if (cachedDb) {
+    return cachedDb;
+  }
+  ensureDataDirsSync();
+  if (!fs.existsSync(DB_FILE)) {
+    const initial = structuredClone(INITIAL_WORKSPACE_DATA);
+    cachedDb = initial;
+    queueDbWrite(initial);
+    return initial;
+  }
+  try {
+    const raw = fs.readFileSync(DB_FILE, 'utf-8');
+    const parsed = JSON.parse(raw) as WorkspaceData;
+    const seededById = new Map(INITIAL_WORKSPACE_DATA.bookings.map((b) => [b.id, b]));
+    let dirty = false;
+    const legacyChairMap: Record<string, string> = {
+      'غرفة ١ — كرسي رئيسي': 'عيادة 1',
+      'غرفة ٢ — وحدة الجراحة': 'عيادة 2',
+      'غرفة ٣ — وحدة التقويم': 'عيادة 3',
+    };
+    parsed.bookings = parsed.bookings.map((b) => {
+      const mappedChair = legacyChairMap[b.chairNumber];
+      const hasFinancials = typeof b.treatmentCost === 'number' && typeof b.paidAmount === 'number';
+      if (hasFinancials && !mappedChair) {
+        return b;
+      }
+      dirty = true;
+      const seeded = seededById.get(b.id);
+      const treatmentCost =
+        typeof b.treatmentCost === 'number'
+          ? b.treatmentCost
+          : seeded?.treatmentCost ?? estimateDefaultCost(b.procedure);
+      const paidAmount =
+        typeof b.paidAmount === 'number'
+          ? b.paidAmount
+          : seeded?.paidAmount ?? (b.status === 'مكتمل' ? treatmentCost : 0);
+      return {
+        ...b,
+        chairNumber: mappedChair || b.chairNumber,
+        treatmentCost,
+        paidAmount,
+      };
+    });
+    const hasPastWeekBookings = parsed.bookings.some((b) => b.date < '2026-11-12');
+    if (!hasPastWeekBookings) {
+      const existingBookingIds = new Set(parsed.bookings.map((b) => b.id));
+      for (const seededBooking of INITIAL_WORKSPACE_DATA.bookings) {
+        if (seededBooking.id.startsWith('bk-hist-') && !existingBookingIds.has(seededBooking.id)) {
+          parsed.bookings.push(seededBooking);
+          dirty = true;
+        }
+      }
+    }
+    const hasUpcomingWeekBookings = parsed.bookings.some((b) => b.id.startsWith('bk-week-'));
+    if (!hasUpcomingWeekBookings) {
+      const existingBookingIds = new Set(parsed.bookings.map((b) => b.id));
+      for (const seededBooking of INITIAL_WORKSPACE_DATA.bookings) {
+        if (seededBooking.id.startsWith('bk-week-') && !existingBookingIds.has(seededBooking.id)) {
+          parsed.bookings.push(seededBooking);
+          dirty = true;
+        }
+      }
+    }
+    const hasPreviousPatientVisits = parsed.bookings.some((b) => b.id.startsWith('bk-prev-'));
+    if (!hasPreviousPatientVisits) {
+      const existingBookingIds = new Set(parsed.bookings.map((b) => b.id));
+      for (const seededBooking of INITIAL_WORKSPACE_DATA.bookings) {
+        if (seededBooking.id.startsWith('bk-prev-') && !existingBookingIds.has(seededBooking.id)) {
+          parsed.bookings.push(seededBooking);
+          dirty = true;
+        }
+      }
+    }
+    const hasAnyXrays = parsed.bookings.some(
+      (b) => Array.isArray(b.xrayImages) && b.xrayImages.length > 0
+    );
+    if (!hasAnyXrays) {
+      parsed.bookings = parsed.bookings.map((b) => {
+        const seeded = seededById.get(b.id);
+        if (seeded?.xrayImages && seeded.xrayImages.length > 0) {
+          dirty = true;
+          return { ...b, xrayImages: seeded.xrayImages };
+        }
+        return b;
+      });
+    }
+    const hasAnyTreatmentSite = parsed.bookings.some(
+      (b) => typeof b.treatmentSite === 'string' && b.treatmentSite.trim().length > 0
+    );
+    if (!hasAnyTreatmentSite) {
+      parsed.bookings = parsed.bookings.map((b) => {
+        const seeded = seededById.get(b.id);
+        if (seeded?.treatmentSite) {
+          dirty = true;
+          return { ...b, treatmentSite: seeded.treatmentSite };
+        }
+        return b;
+      });
+    }
+    const hasAnyTreatmentChart = parsed.bookings.some(
+      (b) => Array.isArray(b.treatmentTeeth) && b.treatmentTeeth.length > 0
+    );
+    if (!hasAnyTreatmentChart) {
+      parsed.bookings = parsed.bookings.map((b) => {
+        const seeded = seededById.get(b.id);
+        if (seeded?.treatmentTeeth || seeded?.treatmentColor) {
+          dirty = true;
+          return {
+            ...b,
+            treatmentTeeth: seeded.treatmentTeeth,
+            treatmentColor: seeded.treatmentColor,
+          };
+        }
+        return b;
+      });
+    }
+    const hasAnyNationalId = parsed.bookings.some(
+      (b) => typeof b.patientNationalId === 'string' && b.patientNationalId.trim().length > 0
+    );
+    if (!hasAnyNationalId) {
+      parsed.bookings = parsed.bookings.map((b) => {
+        const seeded = seededById.get(b.id);
+        if (seeded?.patientNationalId) {
+          dirty = true;
+          return { ...b, patientNationalId: seeded.patientNationalId };
+        }
+        return b;
+      });
+    }
+    const existingSupplierIds = new Set(parsed.suppliers.map((s) => s.id));
+    for (const seededSupplier of INITIAL_WORKSPACE_DATA.suppliers) {
+      if (!existingSupplierIds.has(seededSupplier.id)) {
+        parsed.suppliers.push(seededSupplier);
+        dirty = true;
+      }
+    }
+    cachedDb = parsed;
+    if (dirty) {
+      queueDbWrite(parsed);
+    }
+    return parsed;
+  } catch {
+    const fallback = structuredClone(INITIAL_WORKSPACE_DATA);
+    cachedDb = fallback;
+    queueDbWrite(fallback);
+    return fallback;
+  }
+}
+
+function saveDb(data: WorkspaceData): void {
+  cachedDb = data;
+  queueDbWrite(data);
+}
+
+async function startServer() {
+  ensureDataDirsSync();
+  ensureAuthStore();
+  ensureDb();
+
+  const app = express();
+  app.use(express.json({ limit: '8mb' }));
+  app.use(
+    '/uploads/xrays',
+    express.static(XRAYS_DIR, {
+      maxAge: '365d',
+      immutable: true,
+    })
+  );
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  app.get('/api/auth/me', (_req, res) => {
+    res.status(401).json({ error: 'تسجيل الدخول متاح عبر حسابات Google فقط.' });
+  });
+
+  app.post('/api/auth/login', (_req, res) => {
+    res.status(403).json({ error: 'تسجيل الدخول متاح عبر حسابات Google فقط.' });
+  });
+
+  app.post('/api/auth/register', (_req, res) => {
+    res.status(403).json({ error: 'تسجيل الحسابات الجديدة متاح عبر حسابات Google فقط.' });
+  });
+
+  app.get('/api/admin/registrations', (req, res) => {
+    const authUser = getBearerUser(req);
+    if (!authUser || authUser.role !== 'admin') {
+      res.status(403).json({ error: 'هذه الصلاحية مخصصة للأدمن فقط.' });
+      return;
+    }
+    const store = ensureAuthStore();
+    const orderRank: Record<AccountApprovalStatus, number> = {
+      pending: 0,
+      approved: 1,
+      rejected: 2,
+    };
+    const registrations = store.users
+      .filter((u) => u.role !== 'admin')
+      .map(toPublicUser)
+      .sort((a, b) => {
+        const rankDiff =
+          orderRank[a.approvalStatus || 'approved'] - orderRank[b.approvalStatus || 'approved'];
+        if (rankDiff !== 0) return rankDiff;
+        return b.createdAt.localeCompare(a.createdAt);
+      });
+    res.json({ registrations });
+  });
+
+  app.patch('/api/admin/registrations/:id', (req, res) => {
+    const authUser = getBearerUser(req);
+    if (!authUser || authUser.role !== 'admin') {
+      res.status(403).json({ error: 'هذه الصلاحية مخصصة للأدمن فقط.' });
+      return;
+    }
+    const { id } = req.params;
+    const body = req.body as { action?: 'approve' | 'reject'; rejectionReason?: string };
+    if (body.action !== 'approve' && body.action !== 'reject') {
+      res.status(400).json({ error: 'يرجى تحديد إجراء صحيح (موافقة أو رفض).' });
+      return;
+    }
+
+    const store = ensureAuthStore();
+    const idx = store.users.findIndex((u) => u.id === id && u.role !== 'admin');
+    if (idx === -1) {
+      res.status(404).json({ error: 'طلب التسجيل غير موجود.' });
+      return;
+    }
+
+    const target = store.users[idx];
+    const nextStatus: AccountApprovalStatus = body.action === 'approve' ? 'approved' : 'rejected';
+    target.approvalStatus = nextStatus;
+    target.reviewedAt = new Date().toISOString();
+    if (nextStatus === 'rejected') {
+      target.rejectionReason = body.rejectionReason?.trim().slice(0, 300) || undefined;
+      for (const [token, uid] of Object.entries(store.sessions)) {
+        if (uid === target.id) {
+          delete store.sessions[token];
+        }
+      }
+    } else {
+      target.rejectionReason = undefined;
+    }
+
+    saveAuthStore(store);
+    res.json({ user: toPublicUser(target) });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (token) {
+      const store = ensureAuthStore();
+      delete store.sessions[token];
+      saveAuthStore(store);
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/workspace', (req, res) => {
+    const db = ensureDb();
+    const user = getBearerUser(req);
+
+    if (!user || user.role === 'admin') {
+      res.json({
+        suppliers: db.suppliers,
+        maintenanceCompanies: db.maintenanceCompanies,
+        labs: db.labs,
+        bookings: sanitizeBookingsForPublic(db.bookings),
+        supplyOrders: [],
+        maintenanceTickets: [],
+        labOrders: [],
+      } satisfies WorkspaceData);
+      return;
+    }
+
+    if (user.role === 'doctor') {
+      const doctorBookings = db.bookings.filter((b) => bookingBelongsToDoctor(b, user));
+      const doctorSupplyOrders = db.supplyOrders.filter((o) =>
+        o.ownerId ? o.ownerId === user.id : user.id === 'usr-doc-1'
+      );
+      const doctorTickets = db.maintenanceTickets.filter((t) =>
+        t.ownerId ? t.ownerId === user.id : user.id === 'usr-doc-1'
+      );
+      const doctorLabOrders = db.labOrders.filter((l) =>
+        l.ownerId ? l.ownerId === user.id : user.id === 'usr-doc-1'
+      );
+      res.json({
+        suppliers: db.suppliers,
+        maintenanceCompanies: db.maintenanceCompanies,
+        labs: db.labs,
+        bookings: doctorBookings,
+        supplyOrders: doctorSupplyOrders,
+        maintenanceTickets: doctorTickets,
+        labOrders: doctorLabOrders,
+      } satisfies WorkspaceData);
+      return;
+    }
+
+    if (user.role === 'company') {
+      res.json({
+        suppliers: db.suppliers,
+        maintenanceCompanies: db.maintenanceCompanies,
+        labs: db.labs,
+        bookings: sanitizeBookingsForPublic(db.bookings),
+        supplyOrders: [],
+        maintenanceTickets: db.maintenanceTickets,
+        labOrders: db.labOrders,
+      } satisfies WorkspaceData);
+      return;
+    }
+
+    res.json({
+      suppliers: db.suppliers,
+      maintenanceCompanies: db.maintenanceCompanies,
+      labs: db.labs,
+      bookings: sanitizeBookingsForPublic(db.bookings),
+      supplyOrders: db.supplyOrders,
+      maintenanceTickets: [],
+      labOrders: [],
+    } satisfies WorkspaceData);
+  });
+
+  app.post('/api/uploads/xray', async (req, res) => {
+    const body = req.body as { dataUrl?: string };
+    const dataUrl = body.dataUrl?.trim() || '';
+    const match = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+    if (!match) {
+      res.status(400).json({ error: 'صيغة الصورة غير مدعومة. يرجى رفع صورة JPG أو PNG أو WebP.' });
+      return;
+    }
+    const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
+    const buffer = Buffer.from(match[2], 'base64');
+    if (buffer.length === 0 || buffer.length > 5 * 1024 * 1024) {
+      res.status(400).json({ error: 'حجم صورة الأشعة يجب ألا يتجاوز 5 ميجابايت.' });
+      return;
+    }
+    ensureDataDirsSync();
+    const filename = `xray-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
+    await fs.promises.writeFile(path.join(XRAYS_DIR, filename), buffer);
+    res.status(201).json({ url: `/uploads/xrays/${filename}` });
+  });
+
+  app.post('/api/bookings', (req, res) => {
+    const db = ensureDb();
+    const authUser = getBearerUser(req);
+    const body = req.body as Partial<PatientBooking>;
+    if (!body.patientName || !body.patientPhone || !body.date || !body.timeSlot || !body.doctorName) {
+      res.status(400).json({ error: 'يرجى استكمال اسم المريض ورقم الهاتف والطبيب والموعد.' });
+      return;
+    }
+
+    const visitType =
+      body.visitType === 'متابعة' || body.visitType === 'كشف جديد' ? body.visitType : undefined;
+    const procedure = body.procedure?.trim() || visitType || 'كشف وتشخيص';
+    const treatmentCost =
+      typeof body.treatmentCost === 'number' && !Number.isNaN(body.treatmentCost)
+        ? Math.max(0, body.treatmentCost)
+        : estimateDefaultCost(procedure);
+    const paidAmount =
+      typeof body.paidAmount === 'number' && !Number.isNaN(body.paidAmount)
+        ? Math.max(0, Math.min(treatmentCost, body.paidAmount))
+        : 0;
+
+    const newBooking: PatientBooking = {
+      id: `bk-${Date.now()}`,
+      ...(authUser?.role === 'doctor' ? { ownerId: authUser.id } : {}),
+      patientName: body.patientName.trim(),
+      patientPhone: body.patientPhone.trim(),
+      patientNationalId:
+        typeof body.patientNationalId === 'string' && body.patientNationalId.trim()
+          ? body.patientNationalId.trim().slice(0, 30)
+          : undefined,
+      patientAge: body.patientAge,
+      doctorName: body.doctorName,
+      chairNumber: body.chairNumber || 'عيادة 1',
+      date: body.date,
+      timeSlot: body.timeSlot,
+      visitType,
+      procedure,
+      treatmentSite: body.treatmentSite?.trim().slice(0, 120) || undefined,
+      treatmentTeeth: Array.isArray(body.treatmentTeeth)
+        ? body.treatmentTeeth
+            .filter((n): n is number => typeof n === 'number' && n >= 11 && n <= 85)
+            .slice(0, 32)
+        : undefined,
+      treatmentColor:
+        typeof body.treatmentColor === 'string' && body.treatmentColor.trim()
+          ? body.treatmentColor.trim().slice(0, 20)
+          : undefined,
+      treatmentCost,
+      paidAmount,
+      status: body.status || 'مؤكد',
+      source: body.source || 'استقبال العيادة',
+      notes: body.notes?.trim() || '',
+      whatsappReminderSent: Boolean(body.whatsappReminderSent),
+      whatsappReminderSentAt: body.whatsappReminderSent ? new Date().toISOString() : undefined,
+      createdAt: new Date().toISOString(),
+    };
+
+    db.bookings.unshift(newBooking);
+    saveDb(db);
+    res.status(201).json(newBooking);
+  });
+
+  app.patch('/api/bookings/:id', (req, res) => {
+    const authUser = getBearerUser(req);
+    if (!authUser || authUser.role !== 'doctor') {
+      res.status(401).json({ error: 'يجب تسجيل الدخول كطبيب لتعديل بيانات العيادة.' });
+      return;
+    }
+    const db = ensureDb();
+    const { id } = req.params;
+    const idx = db.bookings.findIndex((b) => b.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'الحجز غير موجود.' });
+      return;
+    }
+    if (!bookingBelongsToDoctor(db.bookings[idx], authUser)) {
+      res.status(403).json({ error: 'غير مصرح لك بتعديل حجوزات عيادة طبيب آخر.' });
+      return;
+    }
+
+    const body = req.body as Partial<PatientBooking> & { status?: BookingStatus };
+    if (
+      db.bookings[idx].status === 'ملغي' &&
+      (body.date !== undefined || body.timeSlot !== undefined)
+    ) {
+      res.status(400).json({ error: 'لا يمكن تعديل موعد حجز ملغي.' });
+      return;
+    }
+    const sanitizedBody: Partial<PatientBooking> = { ...body };
+    if (body.date !== undefined) {
+      const cleanDate = typeof body.date === 'string' ? body.date.trim() : '';
+      if (!/^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/.test(cleanDate)) {
+        res.status(400).json({ error: 'صيغة التاريخ غير صالحة.' });
+        return;
+      }
+      sanitizedBody.date = cleanDate;
+    }
+    if (body.timeSlot !== undefined) {
+      const cleanTime = typeof body.timeSlot === 'string' ? body.timeSlot.trim() : '';
+      if (!/^([01]?[0-9]|2[0-3]):[0-5][0-9]$/.test(cleanTime)) {
+        res.status(400).json({ error: 'صيغة الوقت غير صالحة.' });
+        return;
+      }
+      sanitizedBody.timeSlot = cleanTime;
+    }
+    if (typeof body.patientNationalId === 'string') {
+      sanitizedBody.patientNationalId = body.patientNationalId.trim().slice(0, 30);
+    }
+    if (typeof body.treatmentSite === 'string') {
+      sanitizedBody.treatmentSite = body.treatmentSite.trim().slice(0, 120);
+    }
+    if (Array.isArray(body.treatmentTeeth)) {
+      sanitizedBody.treatmentTeeth = body.treatmentTeeth
+        .filter((n): n is number => typeof n === 'number' && n >= 11 && n <= 85)
+        .slice(0, 32);
+    }
+    if (typeof body.treatmentColor === 'string') {
+      sanitizedBody.treatmentColor = body.treatmentColor.trim().slice(0, 20);
+    }
+    db.bookings[idx] = {
+      ...db.bookings[idx],
+      ...sanitizedBody,
+    };
+    saveDb(db);
+    res.json(db.bookings[idx]);
+  });
+
+  app.delete('/api/bookings/:id', (req, res) => {
+    const authUser = getBearerUser(req);
+    if (!authUser || authUser.role !== 'doctor') {
+      res.status(401).json({ error: 'يجب تسجيل الدخول كطبيب لحذف الحجوزات.' });
+      return;
+    }
+    const db = ensureDb();
+    const { id } = req.params;
+    const target = db.bookings.find((b) => b.id === id);
+    if (!target) {
+      res.status(404).json({ error: 'الحجز غير موجود.' });
+      return;
+    }
+    if (!bookingBelongsToDoctor(target, authUser)) {
+      res.status(403).json({ error: 'غير مصرح لك بحذف حجوزات عيادة طبيب آخر.' });
+      return;
+    }
+    db.bookings = db.bookings.filter((b) => b.id !== id);
+    saveDb(db);
+    res.json({ deleted: true, id });
+  });
+
+  app.patch('/api/suppliers/:id', (req, res) => {
+    const authUser = getBearerUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
+      return;
+    }
+    const db = ensureDb();
+    const { id } = req.params;
+    const idx = db.suppliers.findIndex((s) => s.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'شركة التوريد غير موجودة.' });
+      return;
+    }
+    const body = req.body as { name?: string };
+    const nextName = body.name?.trim();
+    if (!nextName) {
+      res.status(400).json({ error: 'يرجى كتابة اسم الشركة.' });
+      return;
+    }
+    db.suppliers[idx] = {
+      ...db.suppliers[idx],
+      name: nextName,
+    };
+    saveDb(db);
+    res.json(db.suppliers[idx]);
+  });
+
+  app.post('/api/supply-orders', (req, res) => {
+    const authUser = getBearerUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'يجب تسجيل الدخول لإنشاء طلب توريد.' });
+      return;
+    }
+    const db = ensureDb();
+    const body = req.body as Partial<SupplyOrder>;
+    if (!body.supplierId || !body.supplierName || !Array.isArray(body.items) || body.items.length === 0) {
+      res.status(400).json({ error: 'يرجى اختيار شركة التوريد وإضافة صنف واحد على الأقل.' });
+      return;
+    }
+
+    const totalAmount = body.items.reduce((sum, item) => sum + Number(item.price) * Number(item.qty), 0);
+    const newOrder: SupplyOrder = {
+      id: `ord-${Date.now()}`,
+      ownerId: authUser.id,
+      supplierId: body.supplierId,
+      supplierName: body.supplierName,
+      items: body.items,
+      totalAmount,
+      status: 'جديد',
+      deliveryAddress: body.deliveryAddress?.trim() || 'العيادة الرئيسية',
+      notes: body.notes?.trim() || '',
+      createdAt: new Date().toISOString(),
+    };
+
+    db.supplyOrders.unshift(newOrder);
+    saveDb(db);
+    res.status(201).json(newOrder);
+  });
+
+  app.patch('/api/supply-orders/:id', (req, res) => {
+    const authUser = getBearerUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
+      return;
+    }
+    const db = ensureDb();
+    const { id } = req.params;
+    const idx = db.supplyOrders.findIndex((o) => o.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'الطلب غير موجود.' });
+      return;
+    }
+    const existing = db.supplyOrders[idx];
+    const isOwner = existing.ownerId ? existing.ownerId === authUser.id : authUser.id === 'usr-doc-1';
+    if (authUser.role !== 'supplier' && !isOwner) {
+      res.status(403).json({ error: 'غير مصرح لك بتحديث هذا الطلب.' });
+      return;
+    }
+    const body = req.body as { status?: SupplyOrderStatus };
+    if (body.status) {
+      db.supplyOrders[idx].status = body.status;
+    }
+    saveDb(db);
+    res.json(db.supplyOrders[idx]);
+  });
+
+  app.post('/api/maintenance-tickets', (req, res) => {
+    const authUser = getBearerUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'يجب تسجيل الدخول لإرسال بلاغ صيانة.' });
+      return;
+    }
+    const db = ensureDb();
+    const body = req.body as Partial<MaintenanceTicket>;
+    if (!body.companyId || !body.companyName || !body.equipmentType || !body.description) {
+      res.status(400).json({ error: 'يرجى تحديد الجهاز ووصف العطل المطلوب صيانته.' });
+      return;
+    }
+
+    const ticket: MaintenanceTicket = {
+      id: `tkt-${Date.now()}`,
+      ownerId: authUser.id,
+      companyId: body.companyId,
+      companyName: body.companyName,
+      equipmentType: body.equipmentType,
+      equipmentBrand: body.equipmentBrand?.trim() || 'غير محدد',
+      urgency: body.urgency || 'عاجل',
+      preferredDate: body.preferredDate || new Date().toISOString().slice(0, 10),
+      description: body.description.trim(),
+      status: 'مفتوح',
+      createdAt: new Date().toISOString(),
+    };
+
+    db.maintenanceTickets.unshift(ticket);
+    saveDb(db);
+    res.status(201).json(ticket);
+  });
+
+  app.patch('/api/maintenance-tickets/:id', (req, res) => {
+    const authUser = getBearerUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
+      return;
+    }
+    const db = ensureDb();
+    const { id } = req.params;
+    const idx = db.maintenanceTickets.findIndex((t) => t.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'طلب الصيانة غير موجود.' });
+      return;
+    }
+    const existing = db.maintenanceTickets[idx];
+    const isOwner = existing.ownerId ? existing.ownerId === authUser.id : authUser.id === 'usr-doc-1';
+    if (authUser.role !== 'company' && !isOwner) {
+      res.status(403).json({ error: 'غير مصرح لك بتحديث هذا البلاغ.' });
+      return;
+    }
+    const body = req.body as { status?: MaintenanceStatus };
+    if (body.status) {
+      db.maintenanceTickets[idx].status = body.status;
+    }
+    saveDb(db);
+    res.json(db.maintenanceTickets[idx]);
+  });
+
+  app.post('/api/lab-orders', (req, res) => {
+    const authUser = getBearerUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'يجب تسجيل الدخول لإرسال طلب معمل.' });
+      return;
+    }
+    const db = ensureDb();
+    const body = req.body as Partial<LabOrder>;
+    if (!body.labId || !body.labName || !body.patientName || !body.toothNumbers || !body.material) {
+      res.status(400).json({ error: 'يرجى استكمال بيانات المريض وأرقام الأسنان ونوع التركيبة.' });
+      return;
+    }
+
+    const newLabOrder: LabOrder = {
+      id: `labo-${Date.now()}`,
+      ownerId: authUser.id,
+      labId: body.labId,
+      labName: body.labName,
+      patientName: body.patientName.trim(),
+      toothNumbers: body.toothNumbers.trim(),
+      material: body.material,
+      shade: body.shade || 'A2',
+      digitalImpression: Boolean(body.digitalImpression),
+      dueDate: body.dueDate || new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
+      unitCount: Number(body.unitCount) || 1,
+      estimatedCost: Number(body.estimatedCost) || 0,
+      notes: body.notes?.trim() || '',
+      status: 'مرسل للمعمل',
+      createdAt: new Date().toISOString(),
+    };
+
+    db.labOrders.unshift(newLabOrder);
+    saveDb(db);
+    res.status(201).json(newLabOrder);
+  });
+
+  app.patch('/api/lab-orders/:id', (req, res) => {
+    const authUser = getBearerUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
+      return;
+    }
+    const db = ensureDb();
+    const { id } = req.params;
+    const idx = db.labOrders.findIndex((o) => o.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'طلب المعمل غير موجود.' });
+      return;
+    }
+    const existing = db.labOrders[idx];
+    const isOwner = existing.ownerId ? existing.ownerId === authUser.id : authUser.id === 'usr-doc-1';
+    if (authUser.role !== 'company' && !isOwner) {
+      res.status(403).json({ error: 'غير مصرح لك بتحديث طلب المعمل هذا.' });
+      return;
+    }
+    const body = req.body as { status?: LabOrderStatus };
+    if (body.status) {
+      db.labOrders[idx].status = body.status;
+    }
+    saveDb(db);
+    res.json(db.labOrders[idx]);
+  });
+
+  const httpServer = http.createServer(app);
+
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        ws: { server: httpServer },
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+      },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith(`${path.sep}sw.js`) || filePath.endsWith(`${path.sep}index.html`)) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else if (filePath.endsWith(`${path.sep}manifest.webmanifest`)) {
+            res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
+    app.get('/{*splat}', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();

@@ -1,0 +1,1354 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  AlertTriangle,
+  Building2,
+  CalendarPlus,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Copy,
+  FileText,
+  Globe,
+  MapPin,
+  MessageCircle,
+  Phone,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Stethoscope,
+  UserCheck,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import {
+  CHAIRS_LIST,
+  DOCTORS_DIRECTORY,
+  DOCTORS_LIST,
+  TODAY_ISO,
+  TOMORROW_ISO,
+} from '../data/seedData.ts';
+import type { DoctorProfile, PatientBooking, VisitType } from '../types/dental.ts';
+import {
+  DEFAULT_TREATMENT_COLOR,
+  DentalChartPickerModal,
+  DentalSketchMini,
+} from './DentalChartPicker.tsx';
+
+const TIME_SLOTS = [
+  '10:00',
+  '10:30',
+  '11:00',
+  '11:30',
+  '12:00',
+  '12:30',
+  '13:00',
+  '13:30',
+  '14:00',
+  '14:30',
+  '15:00',
+  '15:30',
+  '16:00',
+  '16:30',
+  '17:00',
+  '17:30',
+  '18:00',
+  '18:30',
+  '19:00',
+  '19:30',
+];
+
+function normalizeSearchArabic(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+interface PatientFileSummary {
+  key: string;
+  patientName: string;
+  patientPhone: string;
+  patientNationalId?: string;
+  patientAge?: number;
+  lastDoctorName: string;
+  lastChairNumber: string;
+  lastDate: string;
+  lastProcedure: string;
+  visitsCount: number;
+}
+
+interface BookingModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  existingBookings: PatientBooking[];
+  prefillPatient?: {
+    patientName: string;
+    patientPhone: string;
+    patientNationalId?: string;
+    patientAge?: number;
+    doctorName: string;
+  } | null;
+  prefillDoctor?: {
+    doctorName: string;
+    date?: string;
+    timeSlot?: string;
+    chairNumber?: string;
+    consultationFee?: number;
+    source?: 'استقبال العيادة' | 'حجز إلكتروني';
+    clinicProfile?: DoctorProfile;
+  } | null;
+  patientMode?: boolean;
+  onSubmit: (payload: {
+    patientName: string;
+    patientPhone: string;
+    patientNationalId?: string;
+    patientAge?: number;
+    doctorName: string;
+    chairNumber: string;
+    date: string;
+    timeSlot: string;
+    visitType?: VisitType;
+    procedure: string;
+    treatmentSite?: string;
+    treatmentTeeth?: number[];
+    treatmentColor?: string;
+    treatmentCost?: number;
+    paidAmount?: number;
+    source: 'استقبال العيادة' | 'حجز إلكتروني';
+    notes?: string;
+  }) => Promise<PatientBooking>;
+  onTriggerWhatsAppReminder?: (booking: PatientBooking) => void;
+  defaultDate?: string;
+}
+
+export function BookingModal({
+  isOpen,
+  onClose,
+  existingBookings,
+  prefillPatient,
+  prefillDoctor,
+  patientMode = false,
+  onSubmit,
+  onTriggerWhatsAppReminder,
+  defaultDate = TODAY_ISO,
+}: BookingModalProps) {
+  const [bookingChannel, setBookingChannel] = useState<'website' | 'clinic'>('website');
+  const [copiedPhone, setCopiedPhone] = useState(false);
+  const [patientName, setPatientName] = useState('');
+  const [patientPhone, setPatientPhone] = useState('');
+  const [patientNationalId, setPatientNationalId] = useState('');
+  const [patientAge, setPatientAge] = useState('');
+  const [doctorName, setDoctorName] = useState(DOCTORS_LIST[0]);
+  const [chairNumber, setChairNumber] = useState(CHAIRS_LIST[0]);
+  const [date, setDate] = useState(defaultDate);
+  const [timeSlot, setTimeSlot] = useState('16:00');
+  const [visitType, setVisitType] = useState<VisitType>('كشف جديد');
+  const [treatmentSite, setTreatmentSite] = useState('');
+  const [treatmentTeeth, setTreatmentTeeth] = useState<number[]>([]);
+  const [treatmentColor, setTreatmentColor] = useState<string>(DEFAULT_TREATMENT_COLOR);
+  const [chartOpen, setChartOpen] = useState(false);
+  const [treatmentCost, setTreatmentCost] = useState('500');
+  const [paidAmount, setPaidAmount] = useState('0');
+  const [notes, setNotes] = useState('');
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [sendWhatsAppAuto, setSendWhatsAppAuto] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [linkedPatientKey, setLinkedPatientKey] = useState<string | null>(null);
+  const [dismissedSuggestions, setDismissedSuggestions] = useState(false);
+  const [allowConflictOverride, setAllowConflictOverride] = useState(false);
+
+  const isPatientBooking = patientMode || Boolean(prefillDoctor);
+
+  const patientFiles = useMemo<PatientFileSummary[]>(() => {
+    if (isPatientBooking) return [];
+    const sorted = [...existingBookings].sort((a, b) =>
+      `${b.date} ${b.timeSlot}`.localeCompare(`${a.date} ${a.timeSlot}`)
+    );
+    const map = new Map<string, PatientFileSummary>();
+    for (const b of sorted) {
+      const phone = b.patientPhone.trim();
+      const name = b.patientName.trim();
+      const key = phone || name;
+      if (!key) continue;
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, {
+          key,
+          patientName: name || phone,
+          patientPhone: phone,
+          patientNationalId: b.patientNationalId?.trim() || undefined,
+          patientAge: typeof b.patientAge === 'number' ? b.patientAge : undefined,
+          lastDoctorName: b.doctorName,
+          lastChairNumber: b.chairNumber,
+          lastDate: b.date,
+          lastProcedure: b.procedure,
+          visitsCount: 1,
+        });
+      } else {
+        existing.visitsCount += 1;
+        if (!existing.patientNationalId && b.patientNationalId?.trim()) {
+          existing.patientNationalId = b.patientNationalId.trim();
+        }
+        if (existing.patientAge === undefined && typeof b.patientAge === 'number') {
+          existing.patientAge = b.patientAge;
+        }
+      }
+    }
+    return Array.from(map.values());
+  }, [existingBookings, isPatientBooking]);
+
+  const linkedPatientFile = useMemo(
+    () => (linkedPatientKey ? patientFiles.find((p) => p.key === linkedPatientKey) ?? null : null),
+    [linkedPatientKey, patientFiles]
+  );
+
+  const hasSearchInput =
+    !isPatientBooking &&
+    !prefillPatient &&
+    !linkedPatientFile &&
+    !dismissedSuggestions &&
+    (normalizeSearchArabic(patientName).length >= 2 ||
+      patientPhone.replace(/\D/g, '').length >= 2 ||
+      patientPhone.trim().length >= 2);
+
+  const matchedPatientFiles = useMemo<PatientFileSummary[]>(() => {
+    if (!hasSearchInput) return [];
+    const nameTokens = normalizeSearchArabic(patientName).split(' ').filter(Boolean);
+    const rawPhoneDigits = patientPhone.replace(/\D/g, '');
+    const rawPhoneText = patientPhone.trim().toLowerCase();
+
+    return patientFiles
+      .filter((p) => {
+        const normName = normalizeSearchArabic(p.patientName);
+        const normPhoneDigits = p.patientPhone.replace(/\D/g, '');
+        const normPhoneText = p.patientPhone.toLowerCase();
+        const normNationalId = (p.patientNationalId || '').toLowerCase();
+
+        const matchesName =
+          nameTokens.length > 0 && nameTokens.every((token) => normName.includes(token));
+        const matchesPhone =
+          (rawPhoneDigits.length >= 2 && normPhoneDigits.includes(rawPhoneDigits)) ||
+          (rawPhoneText.length >= 2 &&
+            (normPhoneText.includes(rawPhoneText) || normNationalId.includes(rawPhoneText)));
+
+        if (nameTokens.length >= 1 && patientName.trim().length >= 2 && rawPhoneText.length >= 2) {
+          return matchesName || matchesPhone;
+        }
+        if (patientName.trim().length >= 2) return matchesName;
+        return matchesPhone;
+      })
+      .slice(0, 6);
+  }, [hasSearchInput, patientFiles, patientName, patientPhone]);
+
+  const selectedClinicInfo = useMemo(() => {
+    const matched =
+      (prefillDoctor?.clinicProfile?.fullLabel === doctorName
+        ? prefillDoctor.clinicProfile
+        : undefined) ||
+      DOCTORS_DIRECTORY.find((d) => d.fullLabel === doctorName || d.name === doctorName);
+
+    const [fallbackName, fallbackSpec] = doctorName.split('—').map((s) => s.trim());
+    return {
+      name: matched?.name || fallbackName || doctorName,
+      title: matched?.title || (fallbackSpec ? `طبيب ${fallbackSpec}` : 'عيادة تخصصية'),
+      specialty: matched?.specialty || fallbackSpec || 'طب عام وتخصصي',
+      city: matched?.city || 'القاهرة',
+      area: matched?.area || 'العيادة الرئيسية',
+      chairNumber: matched?.chairNumber || chairNumber || 'عيادة 1',
+      phone: matched?.phone || '01024589100',
+      workingDays: matched?.workingDays || 'السبت — الخميس',
+      workingHours: matched?.workingHours || '10:00 ص — 08:00 م',
+      consultationFee: matched?.consultationFee ?? (Number(treatmentCost) || 400),
+    };
+  }, [doctorName, prefillDoctor, chairNumber, treatmentCost]);
+
+  const slotConflictsMap = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        doctor: PatientBooking[];
+        chair: PatientBooking[];
+        all: PatientBooking[];
+      }
+    >();
+    for (const b of existingBookings) {
+      if (b.date !== date || b.status === 'ملغي') continue;
+      const isDoctorConflict = b.doctorName === doctorName;
+      const isChairConflict = Boolean(chairNumber) && b.chairNumber === chairNumber;
+      if (!isDoctorConflict && !isChairConflict) continue;
+
+      let entry = map.get(b.timeSlot);
+      if (!entry) {
+        entry = { doctor: [], chair: [], all: [] };
+        map.set(b.timeSlot, entry);
+      }
+      if (isDoctorConflict) entry.doctor.push(b);
+      if (isChairConflict) entry.chair.push(b);
+      entry.all.push(b);
+    }
+    return map;
+  }, [existingBookings, date, doctorName, chairNumber]);
+
+  const takenSlots = useMemo(() => new Set(slotConflictsMap.keys()), [slotConflictsMap]);
+
+  const selectedConflicts = useMemo(
+    () => slotConflictsMap.get(timeSlot) ?? { doctor: [], chair: [], all: [] },
+    [slotConflictsMap, timeSlot]
+  );
+
+  const hasConflict = selectedConflicts.all.length > 0;
+  const firstAvailableSlot = useMemo(
+    () => TIME_SLOTS.find((slot) => !takenSlots.has(slot)) ?? null,
+    [takenSlots]
+  );
+
+  const availableCount = TIME_SLOTS.length - takenSlots.size;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setError('');
+    setShowAdvanced(false);
+    setBookingChannel('website');
+    setCopiedPhone(false);
+    setDismissedSuggestions(false);
+    setAllowConflictOverride(false);
+
+    let initialDoctor = doctorName;
+    let initialChair = chairNumber;
+    let initialDate = defaultDate;
+
+    if (prefillPatient) {
+      setPatientName(prefillPatient.patientName);
+      setPatientPhone(prefillPatient.patientPhone);
+      setPatientNationalId(prefillPatient.patientNationalId ?? '');
+      setPatientAge(
+        typeof prefillPatient.patientAge === 'number' ? String(prefillPatient.patientAge) : ''
+      );
+      setLinkedPatientKey(prefillPatient.patientPhone.trim() || prefillPatient.patientName.trim());
+      if (DOCTORS_LIST.includes(prefillPatient.doctorName)) {
+        setDoctorName(prefillPatient.doctorName);
+        initialDoctor = prefillPatient.doctorName;
+      }
+      setVisitType('متابعة');
+      setTreatmentCost('800');
+      setPaidAmount('0');
+    } else if (prefillDoctor) {
+      setPatientName('');
+      setPatientPhone('');
+      setPatientNationalId('');
+      setPatientAge('');
+      setLinkedPatientKey(null);
+      setDoctorName(prefillDoctor.doctorName);
+      initialDoctor = prefillDoctor.doctorName;
+      if (prefillDoctor.chairNumber && CHAIRS_LIST.includes(prefillDoctor.chairNumber)) {
+        setChairNumber(prefillDoctor.chairNumber);
+        initialChair = prefillDoctor.chairNumber;
+      }
+      initialDate = prefillDoctor.date || defaultDate;
+      setDate(initialDate);
+      if (prefillDoctor.timeSlot) {
+        setTimeSlot(prefillDoctor.timeSlot);
+      }
+      setVisitType('كشف جديد');
+      setTreatmentCost(String(prefillDoctor.consultationFee ?? 500));
+      setPaidAmount('0');
+    } else {
+      setPatientName('');
+      setPatientPhone('');
+      setPatientAge('');
+      setLinkedPatientKey(null);
+      setDate(defaultDate);
+      setPatientNationalId('');
+      setVisitType('كشف جديد');
+      setTreatmentCost('500');
+      setPaidAmount('0');
+    }
+
+    if (!prefillDoctor?.timeSlot) {
+      const initialTaken = new Set(
+        existingBookings
+          .filter(
+            (b) =>
+              b.date === initialDate &&
+              b.status !== 'ملغي' &&
+              (b.doctorName === initialDoctor ||
+                (Boolean(initialChair) && b.chairNumber === initialChair))
+          )
+          .map((b) => b.timeSlot)
+      );
+      if (initialTaken.has('16:00')) {
+        const firstOpen = TIME_SLOTS.find((slot) => !initialTaken.has(slot));
+        if (firstOpen) setTimeSlot(firstOpen);
+      } else {
+        setTimeSlot('16:00');
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, prefillPatient, prefillDoctor, defaultDate]);
+
+  useEffect(() => {
+    setAllowConflictOverride(false);
+  }, [doctorName, chairNumber, date, timeSlot]);
+
+  function handleSelectPatientFile(patient: PatientFileSummary) {
+    setPatientName(patient.patientName);
+    setPatientPhone(patient.patientPhone);
+    setPatientNationalId(patient.patientNationalId ?? '');
+    setPatientAge(typeof patient.patientAge === 'number' ? String(patient.patientAge) : '');
+    if (DOCTORS_LIST.includes(patient.lastDoctorName)) {
+      setDoctorName(patient.lastDoctorName);
+    }
+    if (CHAIRS_LIST.includes(patient.lastChairNumber)) {
+      setChairNumber(patient.lastChairNumber);
+    }
+    setVisitType('متابعة');
+    if (treatmentCost === '500') {
+      setTreatmentCost('200');
+    }
+    setLinkedPatientKey(patient.key);
+    setDismissedSuggestions(false);
+  }
+
+  if (!isOpen) return null;
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError('');
+    if (!patientName.trim() || !patientPhone.trim()) {
+      setError('يرجى إدخال اسم المريض ورقم الهاتف.');
+      return;
+    }
+    if (hasConflict && (isPatientBooking || !allowConflictOverride)) {
+      const hasDoc = selectedConflicts.doctor.length > 0;
+      const hasChair = selectedConflicts.chair.length > 0;
+      const conflictReason =
+        hasDoc && hasChair
+          ? 'هذا التوقيت محجوز مسبقاً لنفس الطبيب وعلى نفس كرسي العيادة'
+          : hasDoc
+            ? 'هذا التوقيت محجوز مسبقاً لنفس الطبيب المختار'
+            : `كرسي العيادة (${chairNumber}) محجوز مسبقاً في هذا التوقيت`;
+      setError(
+        isPatientBooking
+          ? `${conflictReason}، يرجى اختيار ساعة أخرى متاحة.`
+          : `${conflictReason}. يرجى اختيار توقيت آخر متاح أو تفعيل خيار «تأكيد الحجز رغم التعارض».`
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const created = await onSubmit({
+        patientName: patientName.trim(),
+        patientPhone: patientPhone.trim(),
+        patientNationalId: patientNationalId.trim() || undefined,
+        patientAge: patientAge ? Number(patientAge) : undefined,
+        doctorName,
+        chairNumber,
+        date,
+        timeSlot,
+        visitType,
+        procedure: visitType,
+        treatmentSite: treatmentSite.trim() || undefined,
+        treatmentTeeth: treatmentTeeth.length > 0 ? treatmentTeeth : undefined,
+        treatmentColor: treatmentTeeth.length > 0 ? treatmentColor : undefined,
+        treatmentCost: treatmentCost !== '' ? Number(treatmentCost) : undefined,
+        paidAmount: paidAmount !== '' ? Number(paidAmount) : 0,
+        source: prefillDoctor?.source || 'استقبال العيادة',
+        notes: notes.trim(),
+      });
+      setPatientName('');
+      setPatientPhone('');
+      setPatientNationalId('');
+      setPatientAge('');
+      setTreatmentSite('');
+      setTreatmentTeeth([]);
+      setTreatmentColor(DEFAULT_TREATMENT_COLOR);
+      setNotes('');
+      setVisitType('كشف جديد');
+      setTreatmentCost('500');
+      setPaidAmount('0');
+      onClose();
+      if (sendWhatsAppAuto && onTriggerWhatsAppReminder) {
+        onTriggerWhatsAppReminder(created);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر حفظ الحجز، يرجى المحاولة مرة أخرى.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-3 backdrop-blur-xs sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="booking-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xl">
+        {/* Refined Header */}
+        <div className="flex items-center justify-between border-b border-slate-200/80 bg-gradient-to-l from-teal-50/75 via-white to-white px-5 py-4 sm:px-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-700 text-white shadow-xs">
+              <CalendarPlus className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 id="booking-modal-title" className="font-display text-base font-bold text-slate-900 sm:text-lg">
+                حجز موعد جديد
+              </h2>
+              <p className="text-xs text-slate-500">
+                أدخل بيانات المريض واختر التوقيت المناسب للطبيب
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+            aria-label="إغلاق"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Scrollable Clean Form */}
+        <form onSubmit={handleSubmit} className="flex-1 space-y-5 overflow-y-auto p-5 sm:p-6">
+          {error && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800">
+              {error}
+            </div>
+          )}
+
+          {/* Clinic Info & Booking Channel Switch (Patient Mode) */}
+          {isPatientBooking && (
+            <div className="space-y-4">
+              {/* Clinic Details Card */}
+              <div className="rounded-2xl border border-teal-200/80 bg-teal-50/45 p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2 border-b border-teal-200/60 pb-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-700 text-white">
+                      <Stethoscope className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-semibold text-teal-800">بيانات العيادة والطبيب</p>
+                      <h3 className="truncate font-display text-sm font-bold text-slate-900">
+                        {selectedClinicInfo.name}
+                      </h3>
+                      <p className="truncate text-xs text-slate-600">{selectedClinicInfo.title}</p>
+                    </div>
+                  </div>
+                  <span className="font-mono text-xs font-bold tabular-nums text-teal-800 whitespace-nowrap shrink-0">
+                    الكشف: {selectedClinicInfo.consultationFee} ج.م
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 text-xs text-slate-700 sm:grid-cols-2">
+                  <div className="flex items-start gap-2">
+                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-700" />
+                    <span>
+                      {selectedClinicInfo.area}، {selectedClinicInfo.city} ·{' '}
+                      <span className="font-semibold text-slate-900">
+                        {selectedClinicInfo.chairNumber}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-700" />
+                    <span className="tabular-nums">
+                      {selectedClinicInfo.workingDays} ({selectedClinicInfo.workingHours})
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 sm:col-span-2">
+                    <Phone className="h-3.5 w-3.5 shrink-0 text-teal-700" />
+                    <span>هاتف العيادة:</span>
+                    <a
+                      href={`tel:${selectedClinicInfo.phone}`}
+                      dir="ltr"
+                      className="font-mono font-bold tabular-nums text-teal-800 hover:underline"
+                    >
+                      {selectedClinicInfo.phone}
+                    </a>
+                  </div>
+                </div>
+              </div>
+
+              {/* Booking Method Selector: Website vs Direct Clinic */}
+              <div>
+                <label className="mb-2 block text-xs font-semibold text-slate-700">
+                  اختر طريقة الحجز المتاحة
+                </label>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => setBookingChannel('website')}
+                    className={`flex items-start gap-3 rounded-xl border p-3.5 text-right transition-all duration-150 ${
+                      bookingChannel === 'website'
+                        ? 'border-teal-700 bg-teal-50/75 ring-1 ring-teal-700/20'
+                        : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70'
+                    }`}
+                  >
+                    <Globe
+                      className={`mt-0.5 h-4 w-4 shrink-0 ${
+                        bookingChannel === 'website' ? 'text-teal-700' : 'text-slate-400'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900">الحجز من خلال الموقع</p>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
+                        تأكيد فوري للموعد إلكترونياً حسب الساعات المتاحة
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setBookingChannel('clinic')}
+                    className={`flex items-start gap-3 rounded-xl border p-3.5 text-right transition-all duration-150 ${
+                      bookingChannel === 'clinic'
+                        ? 'border-teal-700 bg-teal-50/75 ring-1 ring-teal-700/20'
+                        : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70'
+                    }`}
+                  >
+                    <Building2
+                      className={`mt-0.5 h-4 w-4 shrink-0 ${
+                        bookingChannel === 'clinic' ? 'text-teal-700' : 'text-slate-400'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900">الحجز من خلال العيادة مباشرة</p>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
+                        الاتصال بالاستقبال أو التوجه لمقر العيادة في مواعيد العمل
+                      </p>
+                    </div>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {isPatientBooking && bookingChannel === 'clinic' ? (
+            <div className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-5">
+              <div className="space-y-1">
+                <h4 className="font-display text-sm font-bold text-slate-900">
+                  الحجز المباشر عبر استقبال العيادة
+                </h4>
+                <p className="text-xs leading-relaxed text-slate-600">
+                  يمكنك تأكيد موعدك مباشرة من خلال الاتصال برقم العيادة أو الحضور إلى العنوان الموضح
+                  خلال ساعات العمل الرسمية:
+                </p>
+              </div>
+
+              <div className="divide-y divide-slate-200/80 rounded-xl border border-slate-200 bg-white text-xs">
+                <div className="flex items-center justify-between gap-3 px-4 py-3">
+                  <span className="text-slate-500">الطبيب المعالج</span>
+                  <span className="font-semibold text-slate-900">{selectedClinicInfo.name}</span>
+                </div>
+                <div className="flex items-center justify-between gap-3 px-4 py-3">
+                  <span className="text-slate-500">عنوان العيادة</span>
+                  <span className="font-semibold text-slate-900">
+                    {selectedClinicInfo.area}، {selectedClinicInfo.city} ·{' '}
+                    {selectedClinicInfo.chairNumber}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-3 px-4 py-3">
+                  <span className="text-slate-500">مواعيد العمل</span>
+                  <span className="font-mono font-medium tabular-nums text-slate-800">
+                    {selectedClinicInfo.workingDays} · {selectedClinicInfo.workingHours}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-3 px-4 py-3">
+                  <span className="text-slate-500">قيمة الكشف</span>
+                  <span className="font-mono font-bold tabular-nums text-teal-800">
+                    {selectedClinicInfo.consultationFee} ج.م
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-3 px-4 py-3">
+                  <span className="text-slate-500">رقم هاتف الاستقبال</span>
+                  <span dir="ltr" className="font-mono text-sm font-bold tabular-nums text-slate-900">
+                    {selectedClinicInfo.phone}
+                  </span>
+                </div>
+              </div>
+
+              {date && timeSlot && (
+                <p className="text-xs text-teal-800">
+                  الموعد المقترح عند التواصل مع العيادة:{' '}
+                  <span className="font-mono font-semibold tabular-nums">
+                    {date} الساعة {timeSlot}
+                  </span>
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={`tel:${selectedClinicInfo.phone}`}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-teal-800 whitespace-nowrap shrink-0"
+                  >
+                    <Phone className="h-3.5 w-3.5" />
+                    <span>اتصال مباشر بالعيادة</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(selectedClinicInfo.phone).catch(() => undefined);
+                      setCopiedPhone(true);
+                      setTimeout(() => setCopiedPhone(false), 2000);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0"
+                  >
+                    {copiedPhone ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-700" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5 text-slate-500" />
+                    )}
+                    <span>{copiedPhone ? 'تم النسخ' : 'نسخ الرقم'}</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setBookingChannel('website')}
+                    className="rounded-xl border border-teal-200 bg-white px-3.5 py-2 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-50 whitespace-nowrap shrink-0"
+                  >
+                    الحجز عبر الموقع
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0"
+                  >
+                    إغلاق
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
+
+          {/* Visit Type Segmented Choice: كشف جديد | متابعة */}
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+              نوع الزيارة
+            </label>
+            <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200/80 bg-slate-100/75 p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setVisitType('كشف جديد');
+                  if (treatmentCost === '0' || treatmentCost === '200') {
+                    setTreatmentCost('500');
+                  }
+                }}
+                className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
+                  visitType === 'كشف جديد'
+                    ? 'bg-white text-teal-800 shadow-xs ring-1 ring-slate-200/80'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                <span>كشف جديد</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setVisitType('متابعة');
+                  if (treatmentCost === '500') {
+                    setTreatmentCost('200');
+                  }
+                }}
+                className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
+                  visitType === 'متابعة'
+                    ? 'bg-white text-teal-800 shadow-xs ring-1 ring-slate-200/80'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>متابعة</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Essential Patient Info + Live Patient File Search */}
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  اسم المريض
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={patientName}
+                  onChange={(e) => {
+                    setPatientName(e.target.value);
+                    if (linkedPatientKey) setLinkedPatientKey(null);
+                    if (dismissedSuggestions) setDismissedSuggestions(false);
+                  }}
+                  placeholder="مثال: عبد الرحمن سامي"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-all focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-600/15"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  رقم الهاتف
+                </label>
+                <input
+                  type="tel"
+                  required
+                  dir="ltr"
+                  value={patientPhone}
+                  onChange={(e) => {
+                    setPatientPhone(e.target.value);
+                    if (linkedPatientKey) setLinkedPatientKey(null);
+                    if (dismissedSuggestions) setDismissedSuggestions(false);
+                  }}
+                  placeholder="010XXXXXXXX"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-right font-mono text-sm tabular-nums text-slate-900 outline-none transition-all focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-600/15"
+                />
+              </div>
+            </div>
+
+            {/* Linked Existing Patient File Confirmation */}
+            {!isPatientBooking && linkedPatientFile && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2 text-xs">
+                <div className="flex items-center gap-2 text-teal-900">
+                  <UserCheck className="h-4 w-4 shrink-0 text-teal-700" />
+                  <span>
+                    ملف مريض مسجل:{' '}
+                    <strong className="font-semibold">{linkedPatientFile.patientName}</strong> ·{' '}
+                    <span className="font-mono tabular-nums">
+                      {linkedPatientFile.visitsCount}{' '}
+                      {linkedPatientFile.visitsCount === 1 ? 'زيارة' : 'زيارات'}
+                    </span>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLinkedPatientKey(null);
+                    setPatientName('');
+                    setPatientPhone('');
+                    setPatientNationalId('');
+                    setPatientAge('');
+                  }}
+                  className="text-[11px] font-semibold text-teal-800 hover:underline whitespace-nowrap"
+                >
+                  تغيير المريض
+                </button>
+              </div>
+            )}
+
+            {/* Live Search Results from Existing Patient Files */}
+            {hasSearchInput && matchedPatientFiles.length > 0 && (
+              <div className="overflow-hidden rounded-xl border border-teal-200/90 bg-white shadow-sm">
+                <div className="flex items-center justify-between border-b border-slate-100 bg-teal-50/50 px-3.5 py-2">
+                  <span className="flex items-center gap-1.5 text-[11px] font-bold text-teal-900">
+                    <Search className="h-3.5 w-3.5 text-teal-700" />
+                    <span>
+                      نتائج البحث في ملفات المرضى ({matchedPatientFiles.length})
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDismissedSuggestions(true)}
+                    className="text-[11px] font-medium text-slate-500 hover:text-slate-800"
+                  >
+                    إخفاء
+                  </button>
+                </div>
+                <div className="max-h-48 divide-y divide-slate-100 overflow-y-auto">
+                  {matchedPatientFiles.map((patient) => (
+                    <button
+                      key={patient.key}
+                      type="button"
+                      onClick={() => handleSelectPatientFile(patient)}
+                      className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-right transition-colors hover:bg-teal-50/50"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <FileText className="h-3.5 w-3.5 shrink-0 text-teal-700" />
+                          <span className="truncate text-xs font-bold text-slate-900">
+                            {patient.patientName}
+                          </span>
+                          <span className="font-mono text-[11px] tabular-nums text-slate-600">
+                            {patient.patientPhone}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate pr-5 text-[11px] text-slate-500">
+                          آخر زيارة:{' '}
+                          <span className="font-mono tabular-nums">{patient.lastDate}</span> ·{' '}
+                          {patient.lastDoctorName.split('—')[0].trim()} ·{' '}
+                          <span className="font-mono tabular-nums">
+                            {patient.visitsCount}{' '}
+                            {patient.visitsCount === 1 ? 'زيارة' : 'زيارات'}
+                          </span>
+                        </p>
+                      </div>
+                      <span className="shrink-0 rounded-lg border border-teal-200 bg-teal-50/70 px-2.5 py-1 text-[11px] font-semibold text-teal-800 whitespace-nowrap">
+                        اختيار الملف
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {hasSearchInput &&
+              matchedPatientFiles.length === 0 &&
+              (normalizeSearchArabic(patientName).length >= 3 ||
+                patientPhone.replace(/\D/g, '').length >= 4) && (
+                <p className="px-1 text-[11px] text-slate-500">
+                  لا يوجد ملف مسجل مطابق في العيادة — سيتم إنشاء ملف جديد عند تأكيد الحجز.
+                </p>
+              )}
+          </div>
+
+          {/* Doctor & Clinic Room Selection */}
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                الطبيب المعالج
+              </label>
+              <select
+                value={doctorName}
+                onChange={(e) => {
+                  const nextDoc = e.target.value;
+                  setDoctorName(nextDoc);
+                  const found = DOCTORS_DIRECTORY.find((d) => d.fullLabel === nextDoc);
+                  if (found) {
+                    if (CHAIRS_LIST.includes(found.chairNumber)) {
+                      setChairNumber(found.chairNumber);
+                    }
+                    setTreatmentCost(String(found.consultationFee));
+                  }
+                }}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-all focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-600/15"
+              >
+                {(DOCTORS_LIST.includes(doctorName)
+                  ? DOCTORS_LIST
+                  : [doctorName, ...DOCTORS_LIST]
+                ).map((doc) => (
+                  <option key={doc} value={doc}>
+                    {doc.split('—')[0].trim()}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                كرسي العيادة
+              </label>
+              <select
+                value={chairNumber}
+                onChange={(e) => setChairNumber(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-all focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-600/15"
+              >
+                {CHAIRS_LIST.map((chair) => (
+                  <option key={chair} value={chair}>
+                    {chair}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Date & Time Slots Surface */}
+          <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Clock className="h-4 w-4 text-teal-700" />
+                <span className="text-xs font-semibold text-slate-800">اختر اليوم والساعة</span>
+                <span className="font-mono text-[11px] font-medium tabular-nums text-teal-700">
+                  ({availableCount} متاح)
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setDate(TODAY_ISO)}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                    date === TODAY_ISO
+                      ? 'bg-teal-700 text-white shadow-xs'
+                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  اليوم
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDate(TOMORROW_ISO)}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                    date === TOMORROW_ISO
+                      ? 'bg-teal-700 text-white shadow-xs'
+                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  غداً
+                </button>
+                <input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  aria-label="تاريخ الحجز"
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-xs tabular-nums text-slate-800 outline-none focus:border-teal-600"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-4 gap-2 sm:grid-cols-5">
+              {TIME_SLOTS.map((slot) => {
+                const slotConflict = slotConflictsMap.get(slot);
+                const isTaken = Boolean(slotConflict);
+                const isSelected = timeSlot === slot;
+                const conflictTooltip = slotConflict
+                  ? slotConflict.doctor.length > 0 && slotConflict.chair.length > 0
+                    ? 'تعارض: محجوز للطبيب وعلى نفس الكرسي'
+                    : slotConflict.doctor.length > 0
+                      ? 'تعارض: محجوز لنفس الطبيب'
+                      : `تعارض: محجوز على ${chairNumber}`
+                  : undefined;
+
+                return (
+                  <button
+                    key={slot}
+                    type="button"
+                    disabled={isPatientBooking && isTaken}
+                    title={conflictTooltip}
+                    onClick={() => {
+                      setTimeSlot(slot);
+                      if (error) setError('');
+                    }}
+                    className={`relative flex items-center justify-center gap-1 rounded-xl border px-2 py-2 font-mono text-xs tabular-nums transition-all whitespace-nowrap ${
+                      isSelected && isTaken
+                        ? 'border-amber-600 bg-amber-100 font-bold text-amber-950 shadow-xs ring-2 ring-amber-500/25'
+                        : isTaken && isPatientBooking
+                          ? 'cursor-not-allowed border-slate-200/70 bg-slate-100/80 text-slate-400 line-through'
+                          : isTaken
+                            ? 'border-amber-200 bg-amber-50/75 text-amber-800 hover:border-amber-400 hover:bg-amber-100/70'
+                            : isSelected
+                              ? 'border-teal-700 bg-teal-700 font-semibold text-white shadow-xs ring-2 ring-teal-700/15'
+                              : 'border-slate-200/90 bg-white text-slate-700 hover:border-teal-500 hover:text-teal-800'
+                    }`}
+                  >
+                    <span>{slot}</span>
+                    {isTaken && !isPatientBooking && (
+                      <AlertTriangle className="h-3 w-3 shrink-0 text-amber-600" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {!isPatientBooking && takenSlots.size > 0 && !hasConflict && (
+              <p className="text-[11px] text-slate-500">
+                الأوقات المميزة بعلامة التنبيه يوجد بها حجز مسبق لنفس الطبيب أو على نفس كرسي العيادة.
+              </p>
+            )}
+
+            {/* Schedule Conflict Warning Box */}
+            {hasConflict && (
+              <div
+                role="alert"
+                className="space-y-2.5 rounded-xl border border-amber-300 bg-amber-50/90 p-3.5 text-xs text-amber-950"
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="font-bold text-amber-950">
+                      {selectedConflicts.doctor.length > 0 && selectedConflicts.chair.length > 0
+                        ? `تحذير: يوجد تعارض في الموعد لنفس الطبيب وعلى كرسي العيادة (${chairNumber})`
+                        : selectedConflicts.doctor.length > 0
+                          ? `تحذير: يوجد حجز مسبق للطبيب (${doctorName.split('—')[0].trim()}) في نفس التوقيت`
+                          : `تحذير: كرسي العيادة (${chairNumber}) محجوز مسبقاً في هذا التوقيت`}
+                    </p>
+
+                    {isPatientBooking ? (
+                      <p className="text-[11px] leading-relaxed text-amber-900">
+                        هذا التوقيت غير متاح حالياً بسبب وجود حجز مسبق، يرجى اختيار ساعة أخرى.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5 pt-0.5">
+                        {selectedConflicts.all.map((conflictBooking) => {
+                          const matchesDoc = conflictBooking.doctorName === doctorName;
+                          const matchesChair =
+                            Boolean(chairNumber) && conflictBooking.chairNumber === chairNumber;
+                          const tag =
+                            matchesDoc && matchesChair
+                              ? 'تعارض الطبيب والكرسي'
+                              : matchesDoc
+                                ? 'تعارض الطبيب'
+                                : 'تعارض كرسي العيادة';
+                          return (
+                            <div
+                              key={conflictBooking.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200/90 bg-white/85 px-2.5 py-1.5 text-[11px]"
+                            >
+                              <div className="min-w-0">
+                                <span className="font-bold text-slate-900">
+                                  {conflictBooking.patientName || 'مريض مسجل'}
+                                </span>{' '}
+                                <span className="text-slate-600">
+                                  · {conflictBooking.doctorName.split('—')[0].trim()} ·{' '}
+                                  {conflictBooking.chairNumber}
+                                </span>
+                              </div>
+                              <span className="font-semibold text-amber-800 whitespace-nowrap">
+                                {tag} ({conflictBooking.status})
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-200/80 pt-2">
+                  {!isPatientBooking ? (
+                    <label className="flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-amber-950">
+                      <input
+                        type="checkbox"
+                        checked={allowConflictOverride}
+                        onChange={(e) => {
+                          setAllowConflictOverride(e.target.checked);
+                          if (e.target.checked && error) setError('');
+                        }}
+                        className="h-3.5 w-3.5 rounded border-amber-400 text-amber-700 focus:ring-amber-600"
+                      />
+                      <span>تأكيد الحجز رغم وجود تعارض في التوقيت</span>
+                    </label>
+                  ) : (
+                    <span />
+                  )}
+
+                  {firstAvailableSlot ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTimeSlot(firstAvailableSlot);
+                        setAllowConflictOverride(false);
+                        if (error) setError('');
+                      }}
+                      className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-mono text-[11px] font-bold text-amber-900 transition-colors hover:bg-amber-100 whitespace-nowrap"
+                    >
+                      اختيار أقرب توقيت متاح ({firstAvailableSlot})
+                    </button>
+                  ) : (
+                    <span className="text-[11px] font-medium text-rose-700">
+                      لا توجد ساعات خالية في هذا اليوم للطبيب والكرسي المحددين.
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Progressive Disclosure: Optional Details */}
+          <div className="rounded-xl border border-slate-200/80 bg-white">
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((v) => !v)}
+              className="flex w-full items-center justify-between px-4 py-2.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-50/70 hover:text-slate-900"
+            >
+              <span className="flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 text-teal-700" />
+                <span>خيارات إضافية (موضع العلاج، السن، التكلفة، ملاحظات)</span>
+              </span>
+              {showAdvanced ? (
+                <ChevronUp className="h-4 w-4 text-slate-400" />
+              ) : (
+                <ChevronDown className="h-4 w-4 text-slate-400" />
+              )}
+            </button>
+
+            {showAdvanced && (
+              <div className="space-y-3.5 border-t border-slate-100 p-4">
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-medium text-slate-600">
+                      موضع العلاج (اختياري)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setChartOpen(true)}
+                      className="rounded-lg border border-teal-200 bg-teal-50/70 px-2.5 py-1 text-[11px] font-semibold text-teal-800 transition-colors hover:bg-teal-100 whitespace-nowrap"
+                    >
+                      تحديد من dental chart
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setChartOpen(true)}
+                      title="فتح dental chart لتحديد موضع العلاج"
+                      className="transition-opacity hover:opacity-85"
+                    >
+                      <DentalSketchMini teeth={treatmentTeeth} color={treatmentColor} />
+                    </button>
+                    <div className="min-w-[180px] flex-1">
+                      <input
+                        type="text"
+                        maxLength={120}
+                        value={treatmentSite}
+                        onChange={(e) => setTreatmentSite(e.target.value)}
+                        placeholder="مثال: ضرس سفلي أيمن (#46)"
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 outline-none focus:border-teal-600"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-600">
+                      رقم البطاقة (اختياري)
+                    </label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      maxLength={30}
+                      value={patientNationalId}
+                      onChange={(e) => setPatientNationalId(e.target.value)}
+                      placeholder="29XXXXXXXXXXXX"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-right font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-600">
+                      السن (اختياري)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={110}
+                      value={patientAge}
+                      onChange={(e) => setPatientAge(e.target.value)}
+                      placeholder="32"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-600">
+                      التكلفة التقديرية (ج.م)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={treatmentCost}
+                      onChange={(e) => setTreatmentCost(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-right font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-600">
+                      المدفوع مقدماً (ج.م)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={paidAmount}
+                      onChange={(e) => setPaidAmount(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-right font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-600">
+                    ملاحظات طبية
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="مثال: حساسية من البنسلين، مراجعة أشعة سابقة..."
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 outline-none focus:border-teal-600"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Sleek Single-Line WhatsApp Toggle */}
+          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-emerald-200/80 bg-emerald-50/50 px-4 py-2.5 transition-colors hover:bg-emerald-50">
+            <span className="flex items-center gap-2 text-xs font-semibold text-emerald-900">
+              <MessageCircle className="h-4 w-4 shrink-0 text-emerald-700" />
+              <span>تجهيز تذكير واتساب للمريض بعد الحفظ</span>
+            </span>
+            <input
+              type="checkbox"
+              checked={sendWhatsAppAuto}
+              onChange={(e) => setSendWhatsAppAuto(e.target.checked)}
+              className="h-4 w-4 rounded border-emerald-300 text-emerald-700 focus:ring-emerald-600"
+            />
+          </label>
+
+          {/* Footer Summary & Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/80 pt-4">
+            <div className="text-xs text-slate-500">
+              الموعد المحدد:{' '}
+              <span className="font-mono font-semibold tabular-nums text-slate-800">
+                {date} · {timeSlot}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="rounded-xl bg-teal-700 px-5 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:bg-teal-800 disabled:opacity-60 whitespace-nowrap"
+              >
+                {submitting
+                  ? 'جاري الحفظ...'
+                  : isPatientBooking
+                    ? 'تأكيد الحجز عبر الموقع'
+                    : 'تأكيد الحجز'}
+              </button>
+            </div>
+          </div>
+            </>
+          )}
+        </form>
+      </div>
+
+      <DentalChartPickerModal
+        isOpen={chartOpen}
+        onClose={() => setChartOpen(false)}
+        initialSite={treatmentSite}
+        initialTeeth={treatmentTeeth}
+        initialColor={treatmentColor}
+        onSave={({ treatmentSite: nextSite, treatmentTeeth: nextTeeth, treatmentColor: nextColor }) => {
+          setTreatmentSite(nextSite);
+          setTreatmentTeeth(nextTeeth);
+          setTreatmentColor(nextColor);
+        }}
+      />
+    </div>
+  );
+}

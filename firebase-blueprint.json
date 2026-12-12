@@ -1,0 +1,798 @@
+{
+  "entities": {
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "User account registration profile and admin approval state",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "entityName": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "role": {
+          "type": "string",
+          "enum": ["doctor", "company", "supplier", "admin"]
+        },
+        "clinicType": {
+          "type": "string",
+          "enum": ["single", "polyclinic"]
+        },
+        "approvalStatus": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "rejectionReason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "approvalStatus", "createdAt", "updatedAt"]
+    },
+    "UserPrivateProfile": {
+      "title": "UserPrivateProfile",
+      "description": "Private authenticated user profile storing PII isolated per user",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["doctor", "company", "supplier", "admin"]
+        },
+        "workspaceSeeded": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "PatientBooking": {
+      "title": "PatientBooking",
+      "description": "Dental clinic patient appointment booking record",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "patientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "patientPhone": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 30
+        },
+        "patientNationalId": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Patient national ID or identity card number"
+        },
+        "patientAge": {
+          "type": "number"
+        },
+        "doctorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "chairNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+        },
+        "timeSlot": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 5,
+          "pattern": "^([01]?[0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "visitType": {
+          "type": "string",
+          "enum": ["كشف جديد", "متابعة"]
+        },
+        "procedure": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "treatmentSite": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Anatomical treatment site such as tooth number, quadrant, or jaw arch"
+        },
+        "treatmentTeeth": {
+          "type": "array",
+          "description": "Selected FDI tooth numbers (max 32) highlighted on the dental sketch"
+        },
+        "treatmentColor": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Highlight hex color used to mark the treatment site on the dental sketch"
+        },
+        "treatmentCost": {
+          "type": "number"
+        },
+        "paidAmount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["مؤكد", "في الانتظار", "قيد الكشف", "مكتمل", "ملغي"]
+        },
+        "source": {
+          "type": "string",
+          "enum": ["استقبال العيادة", "حجز إلكتروني"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "xrayImages": {
+          "type": "array",
+          "description": "Attached diagnostic X-ray image metadata references for the visit (max 10)"
+        },
+        "whatsappReminderSent": {
+          "type": "boolean"
+        },
+        "whatsappReminderSentAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "patientName",
+        "patientPhone",
+        "doctorName",
+        "chairNumber",
+        "date",
+        "timeSlot",
+        "procedure",
+        "status",
+        "source",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SupplierCompany": {
+      "title": "SupplierCompany",
+      "description": "Dental raw material supplier company directory entry",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "area": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "specialties": {
+          "type": "array"
+        },
+        "deliverySpeed": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "rating": {
+          "type": "number"
+        },
+        "reviewCount": {
+          "type": "number"
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "minOrder": {
+          "type": "number"
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 30
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "catalog": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "city",
+        "area",
+        "specialties",
+        "deliverySpeed",
+        "rating",
+        "reviewCount",
+        "verified",
+        "minOrder",
+        "phone",
+        "description",
+        "catalog",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SupplyOrder": {
+      "title": "SupplyOrder",
+      "description": "Raw material supply purchase order from a clinic to a supplier",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "supplierId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "supplierName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "items": {
+          "type": "array"
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["جديد", "قيد التجهيز", "في الطريق", "تم التسليم"]
+        },
+        "deliveryAddress": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 240
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "supplierId",
+        "supplierName",
+        "items",
+        "totalAmount",
+        "status",
+        "deliveryAddress",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MaintenanceTicket": {
+      "title": "MaintenanceTicket",
+      "description": "Dental equipment maintenance request ticket",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "companyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "companyName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "equipmentType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "equipmentBrand": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "urgency": {
+          "type": "string",
+          "enum": ["طارئ", "عاجل", "صيانة دورية"]
+        },
+        "preferredDate": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "description": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 1000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["مفتوح", "تم تعيين مهندس", "جاري الإصلاح", "مكتمل"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "companyId",
+        "companyName",
+        "equipmentType",
+        "equipmentBrand",
+        "urgency",
+        "preferredDate",
+        "description",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LabOrder": {
+      "title": "LabOrder",
+      "description": "Dental prosthetics lab fabrication order",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "labId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "labName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "patientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "toothNumbers": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "material": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "shade": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "digitalImpression": {
+          "type": "boolean"
+        },
+        "dueDate": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "unitCount": {
+          "type": "number"
+        },
+        "estimatedCost": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["مرسل للمعمل", "قيد التصنيع", "جاهز للتسليم", "تم الاستلام"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "labId",
+        "labName",
+        "patientName",
+        "toothNumbers",
+        "material",
+        "shade",
+        "digitalImpression",
+        "dueDate",
+        "unitCount",
+        "estimatedCost",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ServiceReview": {
+      "title": "ServiceReview",
+      "description": "Doctor star rating and experience review for a supplier, dental lab, or maintenance company",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "authorEntity": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "entityType": {
+          "type": "string",
+          "enum": ["supplier", "lab", "maintenance"]
+        },
+        "entityId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "entityName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "rating": {
+          "type": "number"
+        },
+        "comment": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "authorName",
+        "entityType",
+        "entityId",
+        "entityName",
+        "rating",
+        "comment",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NotificationSettings": {
+      "title": "NotificationSettings",
+      "description": "Doctor automated daily appointment summary push notification preferences and delivery state",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "scheduleTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "includeFinancials": {
+          "type": "boolean"
+        },
+        "lastSentDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "lastSentAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "lastSummaryTitle": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "lastSummaryBody": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "enabled",
+        "scheduleTime",
+        "includeFinancials",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClinicExpense": {
+      "title": "ClinicExpense",
+      "description": "Per-clinic operating expense entry synced to Firestore for monthly and annual financial tracking",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "enum": ["إيجار", "رواتب", "صيانة", "مرافق", "أخرى"]
+        },
+        "amount": {
+          "type": "number"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "category",
+        "amount",
+        "date",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "User profile header and admin approval status"
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateProfile" },
+      "description": "Isolated private user profile with email and role per authenticated UID"
+    },
+    "/users/{userId}/notificationSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/NotificationSettings" },
+      "description": "Per-doctor automated daily appointment summary notification settings and last delivery state"
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/PatientBooking" },
+      "description": "Patient appointment bookings scoped by ownerId"
+    },
+    "/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/SupplierCompany" },
+      "description": "Clinic supplier companies directory overrides scoped by ownerId"
+    },
+    "/supplyOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/SupplyOrder" },
+      "description": "Material supply orders scoped by ownerId"
+    },
+    "/maintenanceTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/MaintenanceTicket" },
+      "description": "Medical equipment maintenance tickets scoped by ownerId"
+    },
+    "/labOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/LabOrder" },
+      "description": "Dental lab fabrication orders scoped by ownerId"
+    },
+    "/clinicExpenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ClinicExpense" },
+      "description": "Per-clinic operating expense records scoped by ownerId"
+    },
+    "/serviceReviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/ServiceReview" },
+      "description": "Doctor ratings and experience reviews for suppliers, labs, and maintenance companies"
+    }
+  }
+}

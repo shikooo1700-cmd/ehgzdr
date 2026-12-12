@@ -1,0 +1,2118 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
+import {
+  BarChart3,
+  CalendarClock,
+  ClipboardList,
+  Download,
+  FlaskConical,
+  Headphones,
+  Home,
+  LogIn,
+  LogOut,
+  Menu,
+  MessageCircle,
+  Package,
+  Plus,
+  Search,
+  ShieldCheck,
+  Smartphone,
+  TrendingUp,
+  UserCheck,
+  UserRound,
+  Users,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { MEDIA_ASSETS } from './assets/media.ts';
+import {
+  AccountSidePanel,
+  type EmailRegisterOptions,
+  type GoogleSignInOptions,
+} from './components/AccountSidePanel.tsx';
+import { AdminApprovals, type AdminViewMode } from './components/AdminApprovals.tsx';
+import { BookingModal } from './components/BookingModal.tsx';
+import { BookingsManager } from './components/BookingsManager.tsx';
+import { BottomClinicDock } from './components/BottomClinicDock.tsx';
+import { ClinicDevelopmentHub } from './components/ClinicDevelopmentHub.tsx';
+import { ClinicManagementIcon } from './components/ClinicManagementIcon.tsx';
+import { ClinicStats } from './components/ClinicStats.tsx';
+import { ContactAdminModal } from './components/ContactAdminModal.tsx';
+import {
+  DoctorProfileAndUpgradeModal,
+  type ProfileOrUpgradeMode,
+} from './components/DoctorProfileAndUpgradeModal.tsx';
+import { DoctorSearchHome } from './components/DoctorSearchHome.tsx';
+import { GooglePlayGuideModal } from './components/GooglePlayGuideModal.tsx';
+import {
+  computeClinicAlerts,
+  type ClinicAlertAction,
+} from './components/ClinicAlertsSection.tsx';
+import { LabsDirectory } from './components/LabsDirectory.tsx';
+import { MaintenanceDirectory } from './components/MaintenanceDirectory.tsx';
+import { OfflineIndicator } from './components/OfflineIndicator.tsx';
+import { PatientOverview } from './components/PatientOverview.tsx';
+import { PWAAutoInstallBanner, PWAInstallButton } from './components/PWAInstallButton.tsx';
+import { RequestsTracker, type RequestsTab } from './components/RequestsTracker.tsx';
+import { ShareAppModal } from './components/ShareAppModal.tsx';
+import { SuppliersDirectory } from './components/SuppliersDirectory.tsx';
+import { WhatsAppReminderModal } from './components/WhatsAppReminderModal.tsx';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
+import { INITIAL_WORKSPACE_DATA } from './data/seedData.ts';
+import { auth, googleProvider } from './firebase.ts';
+import {
+  ADMIN_BOOTSTRAP_EMAIL,
+  createFirestoreBooking,
+  createFirestoreClinicExpense,
+  createFirestoreLabOrder,
+  createFirestoreMaintenanceTicket,
+  createFirestoreSupplyOrder,
+  deleteFirestoreBooking,
+  deleteFirestoreClinicExpense,
+  deleteFirestoreServiceReview,
+  ensureUserProfiles,
+  fetchClinicExpenses,
+  fetchPlatformAggregateCounts,
+  fetchServiceReviews,
+  loadMoreAdminBookings,
+  loadMoreAdminRegistrations,
+  loadMoreUserBookings,
+  renameFirestoreSupplier,
+  seedUserFirestoreIfEmpty,
+  subscribeAdminPlatformBookings,
+  subscribeFirestoreRegistrations,
+  subscribeUserWorkspace,
+  updateFirestoreBooking,
+  updateFirestoreLabStatus,
+  updateFirestoreMaintenanceStatus,
+  updateFirestoreSupplyStatus,
+  updateFirestoreUserApproval,
+  updateFirestoreUserProfile,
+  upsertFirestoreServiceReview,
+  type FirestoreCursor,
+} from './services/firestoreSync.ts';
+import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
+import type {
+  AuthUser,
+  BookingStatus,
+  ClinicExpense,
+  ClinicExpenseCategory,
+  ClinicType,
+  DoctorProfile,
+  LabOrder,
+  LabOrderStatus,
+  MaintenanceStatus,
+  MaintenanceUrgency,
+  NavSection,
+  PatientBooking,
+  PlatformAggregateCounts,
+  ServiceEntityType,
+  ServiceReview,
+  SupplyOrderItem,
+  SupplyOrderStatus,
+  UserRole,
+  VisitType,
+  WorkspaceData,
+  XrayImageItem,
+} from './types/dental.ts';
+
+const AUTH_TOKEN_KEY = 'sanad_auth_token';
+const PENDING_PROFILE_KEY_PREFIX = 'sanad_pending_profile_';
+
+function savePendingEmailProfile(email: string, options: GoogleSignInOptions) {
+  try {
+    localStorage.setItem(
+      `${PENDING_PROFILE_KEY_PREFIX}${email.trim().toLowerCase()}`,
+      JSON.stringify(options)
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function consumePendingEmailProfile(email: string | null | undefined): GoogleSignInOptions | null {
+  if (!email) return null;
+  const key = `${PENDING_PROFILE_KEY_PREFIX}${email.trim().toLowerCase()}`;
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    localStorage.removeItem(key);
+    const parsed = JSON.parse(raw) as GoogleSignInOptions;
+    return parsed && parsed.role ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function formatFirebaseAuthError(err: unknown, fallback: string): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  switch (code) {
+    case 'auth/operation-not-allowed':
+      return 'التسجيل بالبريد الإلكتروني غير مفعّل في إعدادات مشروع Firebase؛ يُرجى التسجيل عبر حساب Google أو تفعيل Email/Password في وحدة تحكم Firebase.';
+    case 'auth/email-already-in-use':
+      return 'هذا البريد الإلكتروني مسجّل بالفعل. يمكنك تسجيل الدخول مباشرة من تبويب تسجيل الدخول.';
+    case 'auth/weak-password':
+      return 'كلمة المرور ضعيفة جداً؛ يُرجى اختيار كلمة مرور من 6 أحرف على الأقل.';
+    case 'auth/invalid-email':
+      return 'صيغة البريد الإلكتروني غير صحيحة.';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'بيانات البريد الإلكتروني أو كلمة المرور غير صحيحة.';
+    case 'auth/too-many-requests':
+      return 'تم تجاوز عدد المحاولات المسموح بها مؤقتاً. يُرجى المحاولة بعد قليل.';
+    case 'auth/popup-closed-by-user':
+      return 'تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية.';
+    default:
+      return err instanceof Error && err.message ? err.message : fallback;
+  }
+}
+
+const ROLE_LABELS: Record<UserRole, string> = {
+  doctor: 'طبيب',
+  company: 'شركة صيانة / معمل',
+  supplier: 'مورد خامات',
+  admin: 'أدمن المنصة',
+};
+
+const VISITOR_SECTIONS: NavSection[] = ['home'];
+const DOCTOR_SECTIONS: NavSection[] = [
+  'bookings',
+  'patients',
+  'stats',
+  'suppliers',
+  'maintenance',
+  'labs',
+  'requests',
+  'development',
+];
+const COMPANY_SECTIONS: NavSection[] = ['maintenance', 'labs', 'requests'];
+const SUPPLIER_SECTIONS: NavSection[] = ['suppliers', 'requests'];
+const ADMIN_SECTIONS: NavSection[] = ['approvals'];
+
+function getAllowedSections(user: AuthUser | null): NavSection[] {
+  if (!user) return VISITOR_SECTIONS;
+  if (user.role === 'admin') return ADMIN_SECTIONS;
+  if (user.role === 'doctor') return DOCTOR_SECTIONS;
+  if (user.role === 'company') return COMPANY_SECTIONS;
+  if (user.role === 'supplier') return SUPPLIER_SECTIONS;
+  return VISITOR_SECTIONS;
+}
+
+function getAuthHeaders(explicitToken?: string): Record<string, string> {
+  const token = explicitToken ?? localStorage.getItem(AUTH_TOKEN_KEY) ?? '';
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+const NAV_ITEMS: Array<{
+  id: NavSection;
+  label: string;
+  icon: ComponentType<{ className?: string }>;
+}> = [
+  { id: 'home', label: 'البحث عن طبيب', icon: Home },
+  { id: 'approvals', label: 'موافقات التسجيل', icon: ShieldCheck },
+  { id: 'bookings', label: 'المواعيد', icon: CalendarClock },
+  { id: 'patients', label: 'المرضى', icon: UserRound },
+  { id: 'stats', label: 'إحصائيات العيادة', icon: BarChart3 },
+  { id: 'suppliers', label: 'توريد الخامات', icon: Package },
+  { id: 'maintenance', label: 'صيانة الأجهزة', icon: Wrench },
+  { id: 'labs', label: 'المعامل الفنية', icon: FlaskConical },
+  { id: 'requests', label: 'الطلبات', icon: ClipboardList },
+  { id: 'development', label: 'متابعة وتطوير', icon: TrendingUp },
+];
+
+const SECTION_TITLES: Record<NavSection, string> = {
+  home: 'دكتورى — البحث عن طبيب',
+  approvals: 'موافقات تسجيل الحسابات',
+  bookings: 'المواعيد والحجوزات',
+  patients: 'ملفات المرضى',
+  stats: 'إحصائيات العيادة',
+  suppliers: 'شركات توريد الخامات',
+  maintenance: 'صيانة الأجهزة الطبية',
+  labs: 'المعامل الفنية',
+  requests: 'سجل الطلبات',
+  development: 'متابعة وتطوير',
+};
+
+export default function App() {
+  const [activeSection, setActiveSection] = useState<NavSection>('home');
+  const [selectedPatientKey, setSelectedPatientKey] = useState<string | null>(null);
+  const [requestsTab, setRequestsTab] = useState<RequestsTab>('supplies');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [globalSearch, setGlobalSearch] = useState('');
+  const [bookingModalOpen, setBookingModalOpen] = useState(false);
+  const [bookingPrefill, setBookingPrefill] = useState<{
+    patientName: string;
+    patientPhone: string;
+    patientNationalId?: string;
+    patientAge?: number;
+    doctorName: string;
+  } | null>(null);
+  const [doctorBookingPrefill, setDoctorBookingPrefill] = useState<{
+    doctorName: string;
+    date?: string;
+    timeSlot?: string;
+    chairNumber?: string;
+    consultationFee?: number;
+    source?: 'استقبال العيادة' | 'حجز إلكتروني';
+    clinicProfile?: DoctorProfile;
+  } | null>(null);
+  const [whatsAppTarget, setWhatsAppTarget] = useState<{
+    booking: PatientBooking;
+    isConfirmation: boolean;
+  } | null>(null);
+
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authPanelOpen, setAuthPanelOpen] = useState(false);
+  const [authInitialRole, setAuthInitialRole] = useState<UserRole>('doctor');
+  const [authNotice, setAuthNotice] = useState('');
+  const pendingGoogleOptionsRef = useRef<GoogleSignInOptions | null>(null);
+  const skipUnverifiedNoticeRef = useRef(false);
+  const [registrations, setRegistrations] = useState<AuthUser[]>([]);
+  const [adminBookings, setAdminBookings] = useState<PatientBooking[]>([]);
+  const [registrationsLoading, setRegistrationsLoading] = useState(false);
+  const [registrationsError, setRegistrationsError] = useState('');
+  const [adminUsersCursor, setAdminUsersCursor] = useState<FirestoreCursor>(null);
+  const [hasMoreAdminUsers, setHasMoreAdminUsers] = useState(false);
+  const [loadingMoreAdminUsers, setLoadingMoreAdminUsers] = useState(false);
+  const [adminBookingsCursor, setAdminBookingsCursor] = useState<FirestoreCursor>(null);
+  const [hasMoreAdminBookings, setHasMoreAdminBookings] = useState(false);
+  const [loadingMoreAdminBookings, setLoadingMoreAdminBookings] = useState(false);
+  const [platformCounts, setPlatformCounts] = useState<PlatformAggregateCounts | null>(null);
+  const olderAdminUsersRef = useRef<AuthUser[]>([]);
+  const olderAdminBookingsRef = useRef<PatientBooking[]>([]);
+
+  const [adminViewMode, setAdminViewMode] = useState<AdminViewMode>('approvals');
+  const [brandIconFailed, setBrandIconFailed] = useState(false);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [playGuideOpen, setPlayGuideOpen] = useState(false);
+  const [contactAdminOpen, setContactAdminOpen] = useState(false);
+  const [profileUpgradeModal, setProfileUpgradeModal] = useState<{
+    open: boolean;
+    mode: ProfileOrUpgradeMode;
+  }>({ open: false, mode: 'profile' });
+
+  const { isInstallable, isInstalled, install } = usePWAInstall();
+  const isOnline = useOnlineStatus();
+
+  const [workspace, setWorkspace] = useState<WorkspaceData | null>(null);
+  const [bookingsCursor, setBookingsCursor] = useState<FirestoreCursor>(null);
+  const [hasMoreBookings, setHasMoreBookings] = useState(false);
+  const [loadingMoreBookings, setLoadingMoreBookings] = useState(false);
+  const olderUserBookingsRef = useRef<PatientBooking[]>([]);
+  const [clinicExpenses, setClinicExpenses] = useState<ClinicExpense[]>([]);
+  const [clinicExpensesLoading, setClinicExpensesLoading] = useState(false);
+  const [serviceReviews, setServiceReviews] = useState<ServiceReview[]>([]);
+  const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const allowedSections = useMemo(() => getAllowedSections(authUser), [authUser]);
+  const isDoctorOrCompanySidebar = Boolean(
+    authUser &&
+      (authUser.role === 'doctor' || authUser.role === 'company' || authUser.role === 'supplier')
+  );
+  const visibleNavItems = useMemo(
+    () =>
+      isDoctorOrCompanySidebar
+        ? []
+        : NAV_ITEMS.filter((item) => allowedSections.includes(item.id)),
+    [allowedSections, isDoctorOrCompanySidebar]
+  );
+  const pendingRegistrationsCount = useMemo(() => {
+    const localPending = registrations.filter(
+      (u) => (u.approvalStatus || 'approved') === 'pending'
+    ).length;
+    return platformCounts ? Math.max(localPending, platformCounts.pendingUsers) : localPending;
+  }, [registrations, platformCounts]);
+
+  const allClinicAlerts = useMemo(() => {
+    if (!workspace || authUser?.role !== 'doctor') return [];
+    return computeClinicAlerts(workspace, isOnline);
+  }, [workspace, authUser?.role, isOnline]);
+
+  const visibleClinicAlerts = useMemo(
+    () => allClinicAlerts.filter((item) => !dismissedAlertIds.includes(item.id)),
+    [allClinicAlerts, dismissedAlertIds]
+  );
+
+  useEffect(() => {
+    if (!allowedSections.includes(activeSection)) {
+      setActiveSection(allowedSections[0] ?? 'home');
+    }
+  }, [allowedSections, activeSection]);
+
+  const loadWorkspace = useCallback(async (explicitToken?: string) => {
+    setError('');
+    try {
+      const res = await fetch('/api/workspace', {
+        headers: getAuthHeaders(explicitToken),
+      });
+      if (!res.ok) throw new Error('تعذر تحميل بيانات المنصة.');
+      const data = (await res.json()) as WorkspaceData;
+      setWorkspace(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'حدث خطأ أثناء الاتصال بالخادم.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadAdminRegistrations = useCallback(async (explicitToken?: string) => {
+    setRegistrationsLoading(true);
+    setRegistrationsError('');
+    try {
+      const res = await fetch('/api/admin/registrations', {
+        headers: getAuthHeaders(explicitToken),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        registrations?: AuthUser[];
+      };
+      if (!res.ok) {
+        throw new Error(data.error || 'تعذر تحميل طلبات التسجيل.');
+      }
+      setRegistrations(Array.isArray(data.registrations) ? data.registrations : []);
+    } catch (err) {
+      setRegistrationsError(
+        err instanceof Error ? err.message : 'حدث خطأ أثناء تحميل طلبات التسجيل.'
+      );
+    } finally {
+      setRegistrationsLoading(false);
+    }
+  }, []);
+
+  const refreshPlatformCounts = useCallback(async () => {
+    if (!firebaseUser || authUser?.role !== 'admin') return;
+    try {
+      const counts = await fetchPlatformAggregateCounts();
+      setPlatformCounts(counts);
+    } catch {
+      // handled inside fetchPlatformAggregateCounts
+    }
+  }, [firebaseUser, authUser?.role]);
+
+  useEffect(() => {
+    if (authUser?.role !== 'admin') {
+      olderAdminUsersRef.current = [];
+      olderAdminBookingsRef.current = [];
+      setRegistrations([]);
+      setAdminBookings([]);
+      setAdminUsersCursor(null);
+      setHasMoreAdminUsers(false);
+      setAdminBookingsCursor(null);
+      setHasMoreAdminBookings(false);
+      setPlatformCounts(null);
+      setRegistrationsError('');
+      setRegistrationsLoading(false);
+      return;
+    }
+    if (firebaseUser) {
+      let cancelled = false;
+      setRegistrationsLoading(true);
+      setRegistrationsError('');
+      olderAdminUsersRef.current = [];
+      olderAdminBookingsRef.current = [];
+
+      void fetchPlatformAggregateCounts()
+        .then((counts) => {
+          if (!cancelled) setPlatformCounts(counts);
+        })
+        .catch(() => undefined);
+
+      const unsubUsers = subscribeFirestoreRegistrations((users, meta) => {
+        if (olderAdminUsersRef.current.length === 0) {
+          setAdminUsersCursor(meta?.lastDoc ?? null);
+          setHasMoreAdminUsers(Boolean(meta?.hasMore));
+          setRegistrations(users);
+        } else {
+          const pageIds = new Set(users.map((u) => u.id));
+          const merged = [
+            ...users,
+            ...olderAdminUsersRef.current.filter((u) => !pageIds.has(u.id)),
+          ];
+          setRegistrations(merged);
+        }
+        setRegistrationsLoading(false);
+      });
+
+      const unsubBookings = subscribeAdminPlatformBookings((fbBookings, meta) => {
+        if (olderAdminBookingsRef.current.length === 0) {
+          setAdminBookingsCursor(meta?.lastDoc ?? null);
+          setHasMoreAdminBookings(Boolean(meta?.hasMore));
+          setAdminBookings(fbBookings);
+        } else {
+          const pageIds = new Set(fbBookings.map((b) => b.id));
+          const merged = [
+            ...fbBookings,
+            ...olderAdminBookingsRef.current.filter((b) => !pageIds.has(b.id)),
+          ];
+          setAdminBookings(merged);
+        }
+      });
+
+      return () => {
+        cancelled = true;
+        unsubUsers();
+        unsubBookings();
+      };
+    }
+    void loadAdminRegistrations();
+  }, [authUser?.role, firebaseUser, loadAdminRegistrations]);
+
+  const platformBookings = useMemo(() => {
+    if (adminBookings.length === 0) {
+      return workspace?.bookings ?? [];
+    }
+    const seenSeedKeys = new Set<string>();
+    const deduped: PatientBooking[] = [];
+    for (const b of adminBookings) {
+      const seedMatch = b.id.match(/_(bk-(?:hist|week|prev|10\d)[^_]*)$/);
+      if (seedMatch) {
+        const seedKey = seedMatch[1];
+        if (seenSeedKeys.has(seedKey)) continue;
+        seenSeedKeys.add(seedKey);
+      }
+      deduped.push(b);
+    }
+    return deduped;
+  }, [adminBookings, workspace?.bookings]);
+
+  const refreshServiceReviews = useCallback(async () => {
+    if (!firebaseUser) {
+      setServiceReviews([]);
+      return;
+    }
+    try {
+      const reviews = await fetchServiceReviews();
+      setServiceReviews(reviews);
+    } catch {
+      // handled inside fetchServiceReviews
+    }
+  }, [firebaseUser]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!firebaseUser) {
+      setServiceReviews([]);
+      return;
+    }
+    void fetchServiceReviews()
+      .then((reviews) => {
+        if (!cancelled) setServiceReviews(reviews);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseUser]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!firebaseUser || authUser?.role !== 'doctor') {
+      setClinicExpenses([]);
+      setClinicExpensesLoading(false);
+      return;
+    }
+    setClinicExpensesLoading(true);
+    void fetchClinicExpenses(firebaseUser.uid)
+      .then((items) => {
+        if (!cancelled) setClinicExpenses(items);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setClinicExpensesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseUser, authUser?.role]);
+
+  useEffect(() => {
+    let unsubWorkspace: (() => void) | undefined;
+    let cancelled = false;
+
+    const unsubAuth = onAuthStateChanged(auth, async (user) => {
+      if (cancelled) return;
+      if (unsubWorkspace) {
+        unsubWorkspace();
+        unsubWorkspace = undefined;
+      }
+
+      if (user && user.emailVerified) {
+        try {
+          const pendingOptions =
+            pendingGoogleOptionsRef.current ??
+            consumePendingEmailProfile(user.email) ??
+            ({ role: 'doctor' as UserRole } as GoogleSignInOptions);
+          pendingGoogleOptionsRef.current = null;
+          const approval = await ensureUserProfiles(user, pendingOptions);
+          if (cancelled) return;
+
+          if (approval.approvalStatus !== 'approved') {
+            await signOut(auth).catch(() => undefined);
+            if (cancelled) return;
+            setFirebaseUser(null);
+            setAuthUser(null);
+            setAuthNotice(
+              approval.approvalStatus === 'rejected'
+                ? `تم رفض طلب تسجيل هذا الحساب من قِبل الإدارة${
+                    approval.rejectionReason ? `: ${approval.rejectionReason}` : '.'
+                  }`
+                : 'تم استلام طلب تسجيل حسابك بنجاح، وهو الآن قيد المراجعة وبانتظار موافقة الأدمن قبل تفعيل الدخول.'
+            );
+            setAuthPanelOpen(true);
+            await loadWorkspace();
+            return;
+          }
+
+          setAuthNotice('');
+          setFirebaseUser(user);
+          const resolvedRole = approval.role;
+          setAuthUser({
+            id: user.uid,
+            role: resolvedRole,
+            clinicType: approval.clinicType,
+            fullName:
+              approval.fullName ||
+              user.displayName ||
+              user.email ||
+              (resolvedRole === 'admin' ? 'إدارة المنصة (الأدمن)' : 'طبيب العيادة'),
+            entityName:
+              approval.entityName ||
+              (resolvedRole === 'admin'
+                ? 'إدارة منصة دكتورى'
+                : `عيادة ${user.displayName || user.email?.split('@')[0] || 'الطبيب'}`),
+            email: user.email || '',
+            phone: approval.phone || user.phoneNumber || '',
+            approvalStatus: 'approved',
+            createdAt: new Date().toISOString(),
+          });
+
+          if (resolvedRole === 'admin') {
+            await loadWorkspace();
+            if (!cancelled) {
+              setActiveSection((prev) => (prev === 'home' ? 'approvals' : prev));
+              setLoading(false);
+            }
+          } else {
+            await seedUserFirestoreIfEmpty(user.uid, Boolean(approval.workspaceSeeded));
+            if (!cancelled) {
+              olderUserBookingsRef.current = [];
+              setBookingsCursor(null);
+              setHasMoreBookings(false);
+              unsubWorkspace = subscribeUserWorkspace(
+                user.uid,
+                {
+                  maintenanceCompanies: INITIAL_WORKSPACE_DATA.maintenanceCompanies,
+                  labs: INITIAL_WORKSPACE_DATA.labs,
+                },
+                (updater) =>
+                  setWorkspace((prev) => {
+                    const next = updater(prev);
+                    if (olderUserBookingsRef.current.length === 0) {
+                      return next;
+                    }
+                    const freshIds = new Set(next.bookings.map((b) => b.id));
+                    const mergedBookings = [
+                      ...next.bookings,
+                      ...olderUserBookingsRef.current.filter((b) => !freshIds.has(b.id)),
+                    ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+                    return { ...next, bookings: mergedBookings };
+                  }),
+                (meta) => {
+                  if (olderUserBookingsRef.current.length === 0) {
+                    setBookingsCursor(meta.lastDoc);
+                    setHasMoreBookings(meta.hasMore);
+                  }
+                }
+              );
+              setActiveSection((prev) =>
+                prev === 'home' ? (resolvedRole === 'doctor' ? 'bookings' : 'requests') : prev
+              );
+              setLoading(false);
+            }
+          }
+        } catch (err) {
+          console.error(err);
+          if (!cancelled) {
+            await loadWorkspace();
+          }
+        }
+      } else {
+        if (user && !user.emailVerified) {
+          await signOut(auth).catch(() => undefined);
+          if (!skipUnverifiedNoticeRef.current && !cancelled) {
+            setAuthNotice(
+              'حسابك غير مفعّل بالبريد الإلكتروني بعد. يُرجى فتح رابط التفعيل المرسل إلى بريدك ثم إعادة تسجيل الدخول.'
+            );
+            setAuthPanelOpen(true);
+          }
+          skipUnverifiedNoticeRef.current = false;
+        }
+        localStorage.removeItem(AUTH_TOKEN_KEY);
+        olderUserBookingsRef.current = [];
+        setBookingsCursor(null);
+        setHasMoreBookings(false);
+        setClinicExpenses([]);
+        setFirebaseUser(null);
+        setAuthUser(null);
+        if (!cancelled) {
+          await loadWorkspace();
+        }
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubAuth();
+      if (unsubWorkspace) unsubWorkspace();
+    };
+  }, [loadWorkspace]);
+
+  function openAuthSidePanel(role: UserRole) {
+    setAuthInitialRole(role);
+    setAuthPanelOpen(true);
+    setMobileNavOpen(false);
+  }
+
+  async function handleGoogleSignIn(options: GoogleSignInOptions) {
+    setAuthNotice('');
+    pendingGoogleOptionsRef.current = options;
+    try {
+      await signInWithPopup(auth, googleProvider);
+      setAuthPanelOpen(false);
+    } catch (err) {
+      pendingGoogleOptionsRef.current = null;
+      throw new Error(formatFirebaseAuthError(err, 'تعذر تسجيل الدخول عبر حساب Google.'));
+    }
+  }
+
+  async function handleEmailSignIn(email: string, password: string) {
+    setAuthNotice('');
+    try {
+      const cred = await signInWithEmailAndPassword(auth, email, password);
+      if (!cred.user.emailVerified) {
+        skipUnverifiedNoticeRef.current = true;
+        await sendEmailVerification(cred.user).catch(() => undefined);
+        await signOut(auth).catch(() => undefined);
+        setAuthNotice(
+          'تم إرسال رابط تفعيل جديد إلى بريدك الإلكتروني. يُرجى تفعيل البريد أولاً ثم إعادة تسجيل الدخول.'
+        );
+        return;
+      }
+      setAuthPanelOpen(false);
+    } catch (err) {
+      throw new Error(formatFirebaseAuthError(err, 'تعذر تسجيل الدخول بالبريد الإلكتروني.'));
+    }
+  }
+
+  async function handleEmailRegister(options: EmailRegisterOptions) {
+    setAuthNotice('');
+    skipUnverifiedNoticeRef.current = true;
+    try {
+      savePendingEmailProfile(options.email, {
+        role: options.role,
+        fullName: options.fullName,
+        entityName: options.entityName,
+        phone: options.phone,
+      });
+      const cred = await createUserWithEmailAndPassword(auth, options.email, options.password);
+      await updateProfile(cred.user, { displayName: options.fullName }).catch(() => undefined);
+      await sendEmailVerification(cred.user);
+      await signOut(auth).catch(() => undefined);
+      setAuthNotice(
+        'تم إنشاء حسابك وإرسال رابط تفعيل إلى بريدك الإلكتروني. بعد الضغط على الرابط يمكنك تسجيل الدخول وسيُعرض طلبك على الأدمن للموافقة.'
+      );
+    } catch (err) {
+      skipUnverifiedNoticeRef.current = false;
+      throw new Error(formatFirebaseAuthError(err, 'تعذر إنشاء الحساب الجديد.'));
+    }
+  }
+
+  async function handleReviewRegistration(
+    userId: string,
+    action: 'approve' | 'reject',
+    rejectionReason?: string
+  ) {
+    if (firebaseUser && authUser?.role === 'admin') {
+      await updateFirestoreUserApproval(userId, action, rejectionReason);
+      const nextStatus = action === 'approve' ? 'approved' : 'rejected';
+      if (olderAdminUsersRef.current.length > 0) {
+        olderAdminUsersRef.current = olderAdminUsersRef.current.map((u) =>
+          u.id === userId
+            ? {
+                ...u,
+                approvalStatus: nextStatus,
+                rejectionReason: action === 'reject' ? rejectionReason : undefined,
+              }
+            : u
+        );
+        setRegistrations((prev) =>
+          prev.map((u) =>
+            u.id === userId
+              ? {
+                  ...u,
+                  approvalStatus: nextStatus,
+                  rejectionReason: action === 'reject' ? rejectionReason : undefined,
+                }
+              : u
+          )
+        );
+      }
+      void refreshPlatformCounts();
+      return;
+    }
+    const res = await fetch(`/api/admin/registrations/${userId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify({ action, rejectionReason }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      user?: AuthUser;
+    };
+    if (!res.ok || !data.user) {
+      throw new Error(data.error || 'تعذر تحديث حالة الحساب.');
+    }
+    setRegistrations((prev) => prev.map((u) => (u.id === userId ? data.user! : u)));
+  }
+
+  async function handleLoadMoreAdminUsers() {
+    if (!firebaseUser || !adminUsersCursor || loadingMoreAdminUsers) return;
+    setLoadingMoreAdminUsers(true);
+    try {
+      const { users: nextUsers, meta } = await loadMoreAdminRegistrations(adminUsersCursor);
+      const existingIds = new Set(olderAdminUsersRef.current.map((u) => u.id));
+      const newOlder = nextUsers.filter((u) => !existingIds.has(u.id));
+      olderAdminUsersRef.current = [...olderAdminUsersRef.current, ...newOlder];
+      setRegistrations((prev) => {
+        const seen = new Set(prev.map((u) => u.id));
+        return [...prev, ...nextUsers.filter((u) => !seen.has(u.id))];
+      });
+      setAdminUsersCursor(meta.lastDoc);
+      setHasMoreAdminUsers(meta.hasMore);
+    } finally {
+      setLoadingMoreAdminUsers(false);
+    }
+  }
+
+  async function handleLoadMoreAdminBookings() {
+    if (!firebaseUser || !adminBookingsCursor || loadingMoreAdminBookings) return;
+    setLoadingMoreAdminBookings(true);
+    try {
+      const { bookings: nextBookings, meta } = await loadMoreAdminBookings(adminBookingsCursor);
+      const existingIds = new Set(olderAdminBookingsRef.current.map((b) => b.id));
+      const newOlder = nextBookings.filter((b) => !existingIds.has(b.id));
+      olderAdminBookingsRef.current = [...olderAdminBookingsRef.current, ...newOlder];
+      setAdminBookings((prev) => {
+        const seen = new Set(prev.map((b) => b.id));
+        return [...prev, ...nextBookings.filter((b) => !seen.has(b.id))];
+      });
+      setAdminBookingsCursor(meta.lastDoc);
+      setHasMoreAdminBookings(meta.hasMore);
+    } finally {
+      setLoadingMoreAdminBookings(false);
+    }
+  }
+
+  async function handleLoadMoreUserBookings() {
+    if (!firebaseUser || !bookingsCursor || loadingMoreBookings) return;
+    setLoadingMoreBookings(true);
+    try {
+      const { bookings: nextBookings, meta } = await loadMoreUserBookings(
+        firebaseUser.uid,
+        bookingsCursor
+      );
+      const existingOlderIds = new Set(olderUserBookingsRef.current.map((b) => b.id));
+      const newOlder = nextBookings.filter((b) => !existingOlderIds.has(b.id));
+      olderUserBookingsRef.current = [...olderUserBookingsRef.current, ...newOlder];
+      setWorkspace((prev) => {
+        if (!prev) return prev;
+        const seen = new Set(prev.bookings.map((b) => b.id));
+        const combined = [...prev.bookings, ...nextBookings.filter((b) => !seen.has(b.id))].sort(
+          (a, b) => b.createdAt.localeCompare(a.createdAt)
+        );
+        return { ...prev, bookings: combined };
+      });
+      setBookingsCursor(meta.lastDoc);
+      setHasMoreBookings(meta.hasMore);
+    } finally {
+      setLoadingMoreBookings(false);
+    }
+  }
+
+  async function handleAddClinicExpense(payload: {
+    title: string;
+    category: ClinicExpenseCategory;
+    amount: number;
+    date: string;
+  }) {
+    if (!firebaseUser) return;
+    const created = await createFirestoreClinicExpense(firebaseUser.uid, payload);
+    setClinicExpenses((prev) => [created, ...prev].sort((a, b) => b.date.localeCompare(a.date)));
+  }
+
+  async function handleDeleteClinicExpense(id: string) {
+    if (!firebaseUser) return;
+    await deleteFirestoreClinicExpense(id);
+    setClinicExpenses((prev) => prev.filter((item) => item.id !== id));
+  }
+
+  async function handleLogout() {
+    if (firebaseUser) {
+      await signOut(auth).catch(() => undefined);
+    }
+    const token = localStorage.getItem(AUTH_TOKEN_KEY);
+    if (token) {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => undefined);
+      localStorage.removeItem(AUTH_TOKEN_KEY);
+    }
+    setAuthUser(null);
+    setAuthNotice('');
+    setRegistrations([]);
+    setRegistrationsError('');
+    setSelectedPatientKey(null);
+    setActiveSection('home');
+    await loadWorkspace();
+  }
+
+  async function handleCreateBooking(payload: {
+    patientName: string;
+    patientPhone: string;
+    patientNationalId?: string;
+    patientAge?: number;
+    doctorName: string;
+    chairNumber: string;
+    date: string;
+    timeSlot: string;
+    visitType?: VisitType;
+    procedure: string;
+    treatmentSite?: string;
+    treatmentTeeth?: number[];
+    treatmentColor?: string;
+    treatmentCost?: number;
+    paidAmount?: number;
+    source: 'استقبال العيادة' | 'حجز إلكتروني';
+    notes?: string;
+  }): Promise<PatientBooking> {
+    if (firebaseUser) {
+      return await createFirestoreBooking(firebaseUser.uid, payload);
+    }
+    const res = await fetch('/api/bookings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'تعذر حفظ الحجز.');
+    }
+    const created = (await res.json()) as PatientBooking;
+    setWorkspace((prev) => (prev ? { ...prev, bookings: [created, ...prev.bookings] } : prev));
+    return created;
+  }
+
+  function applyOlderBookingPatch(id: string, patch: Partial<PatientBooking>) {
+    if (olderUserBookingsRef.current.length === 0) return;
+    let touched = false;
+    olderUserBookingsRef.current = olderUserBookingsRef.current.map((b) => {
+      if (b.id !== id) return b;
+      touched = true;
+      return { ...b, ...patch };
+    });
+    if (touched) {
+      setWorkspace((prev) =>
+        prev
+          ? {
+              ...prev,
+              bookings: prev.bookings.map((b) => (b.id === id ? { ...b, ...patch } : b)),
+            }
+          : prev
+      );
+    }
+  }
+
+  async function handleUpdateBookingStatus(id: string, status: BookingStatus) {
+    if (firebaseUser) {
+      await updateFirestoreBooking(id, { status });
+      applyOlderBookingPatch(id, { status });
+      return;
+    }
+    const res = await fetch(`/api/bookings/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify({ status }),
+    });
+    if (!res.ok) return;
+    const updated = (await res.json()) as PatientBooking;
+    setWorkspace((prev) =>
+      prev
+        ? { ...prev, bookings: prev.bookings.map((b) => (b.id === id ? updated : b)) }
+        : prev
+    );
+  }
+
+  async function handleRescheduleBooking(
+    id: string,
+    payload: { date: string; timeSlot?: string }
+  ) {
+    const updates: { date: string; timeSlot?: string } = {
+      date: payload.date.trim(),
+    };
+    if (payload.timeSlot !== undefined) {
+      updates.timeSlot = payload.timeSlot.trim();
+    }
+    if (firebaseUser) {
+      await updateFirestoreBooking(id, updates);
+      applyOlderBookingPatch(id, updates);
+      return;
+    }
+    const res = await fetch(`/api/bookings/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify(updates),
+    });
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'تعذر تعديل موعد الحجز.');
+    }
+    const updated = (await res.json()) as PatientBooking;
+    setWorkspace((prev) =>
+      prev
+        ? { ...prev, bookings: prev.bookings.map((b) => (b.id === id ? updated : b)) }
+        : prev
+    );
+  }
+
+  async function handleUpdateBookingPayment(
+    id: string,
+    payload: { paidAmount: number; treatmentCost?: number }
+  ) {
+    if (firebaseUser) {
+      await updateFirestoreBooking(id, payload);
+      applyOlderBookingPatch(id, payload);
+      return;
+    }
+    const res = await fetch(`/api/bookings/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) return;
+    const updated = (await res.json()) as PatientBooking;
+    setWorkspace((prev) =>
+      prev
+        ? { ...prev, bookings: prev.bookings.map((b) => (b.id === id ? updated : b)) }
+        : prev
+    );
+  }
+
+  async function handleUpdateBookingXrays(id: string, xrayImages: XrayImageItem[]) {
+    if (firebaseUser) {
+      await updateFirestoreBooking(id, { xrayImages });
+      applyOlderBookingPatch(id, { xrayImages });
+      return;
+    }
+    const res = await fetch(`/api/bookings/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify({ xrayImages }),
+    });
+    if (!res.ok) throw new Error('تعذر حفظ صور الأشعة.');
+    const updated = (await res.json()) as PatientBooking;
+    setWorkspace((prev) =>
+      prev
+        ? { ...prev, bookings: prev.bookings.map((b) => (b.id === id ? updated : b)) }
+        : prev
+    );
+  }
+
+  async function handleUpdateBookingTreatmentSite(
+    id: string,
+    payload: { treatmentSite: string; treatmentTeeth: number[]; treatmentColor: string }
+  ) {
+    const cleanSite = payload.treatmentSite.trim().slice(0, 120);
+    const cleanTeeth = payload.treatmentTeeth.slice(0, 32);
+    const cleanColor = payload.treatmentColor.trim().slice(0, 20);
+    if (firebaseUser) {
+      await updateFirestoreBooking(id, {
+        treatmentSite: cleanSite,
+        treatmentTeeth: cleanTeeth,
+        treatmentColor: cleanColor,
+      });
+      applyOlderBookingPatch(id, {
+        treatmentSite: cleanSite,
+        treatmentTeeth: cleanTeeth,
+        treatmentColor: cleanColor,
+      });
+      return;
+    }
+    const res = await fetch(`/api/bookings/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify({
+        treatmentSite: cleanSite,
+        treatmentTeeth: cleanTeeth,
+        treatmentColor: cleanColor,
+      }),
+    });
+    if (!res.ok) throw new Error('تعذر حفظ موضع العلاج.');
+    const updated = (await res.json()) as PatientBooking;
+    setWorkspace((prev) =>
+      prev
+        ? { ...prev, bookings: prev.bookings.map((b) => (b.id === id ? updated : b)) }
+        : prev
+    );
+  }
+
+  async function handleUpdatePatientNationalId(bookingIds: string[], patientNationalId: string) {
+    const cleanId = patientNationalId.trim().slice(0, 30);
+    const activeIds = bookingIds.filter((id) => {
+      const found = workspace?.bookings.find((b) => b.id === id);
+      return found && found.status !== 'ملغي';
+    });
+    const targets = activeIds.length > 0 ? activeIds : bookingIds.slice(0, 1);
+    if (targets.length === 0) return;
+
+    if (firebaseUser) {
+      await Promise.all(
+        targets.map((id) => updateFirestoreBooking(id, { patientNationalId: cleanId }))
+      );
+      targets.forEach((id) => applyOlderBookingPatch(id, { patientNationalId: cleanId }));
+      return;
+    }
+
+    const updatedList = await Promise.all(
+      targets.map(async (id) => {
+        const res = await fetch(`/api/bookings/${id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+          body: JSON.stringify({ patientNationalId: cleanId }),
+        });
+        if (!res.ok) throw new Error('تعذر حفظ رقم البطاقة.');
+        return (await res.json()) as PatientBooking;
+      })
+    );
+    const updatedMap = new Map(updatedList.map((u) => [u.id, u]));
+    setWorkspace((prev) =>
+      prev
+        ? {
+            ...prev,
+            bookings: prev.bookings.map((b) => updatedMap.get(b.id) ?? b),
+          }
+        : prev
+    );
+  }
+
+  function handleOpenPatientOverview(patientKey: string) {
+    if (authUser?.role !== 'doctor') return;
+    setSelectedPatientKey(patientKey);
+    setActiveSection('patients');
+    setMobileNavOpen(false);
+  }
+
+  async function handleMarkWhatsAppSent(id: string) {
+    const sentAt = new Date().toISOString();
+    if (firebaseUser) {
+      await updateFirestoreBooking(id, {
+        whatsappReminderSent: true,
+        whatsappReminderSentAt: sentAt,
+      });
+      applyOlderBookingPatch(id, {
+        whatsappReminderSent: true,
+        whatsappReminderSentAt: sentAt,
+      });
+      return;
+    }
+    const res = await fetch(`/api/bookings/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify({
+        whatsappReminderSent: true,
+        whatsappReminderSentAt: sentAt,
+      }),
+    });
+    if (!res.ok) return;
+    const updated = (await res.json()) as PatientBooking;
+    setWorkspace((prev) =>
+      prev
+        ? { ...prev, bookings: prev.bookings.map((b) => (b.id === id ? updated : b)) }
+        : prev
+    );
+  }
+
+  async function handleDeleteBooking(id: string) {
+    if (firebaseUser) {
+      await deleteFirestoreBooking(id);
+      if (olderUserBookingsRef.current.some((b) => b.id === id)) {
+        olderUserBookingsRef.current = olderUserBookingsRef.current.filter((b) => b.id !== id);
+        setWorkspace((prev) =>
+          prev ? { ...prev, bookings: prev.bookings.filter((b) => b.id !== id) } : prev
+        );
+      }
+      return;
+    }
+    const res = await fetch(`/api/bookings/${id}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+    });
+    if (!res.ok) return;
+    setWorkspace((prev) =>
+      prev ? { ...prev, bookings: prev.bookings.filter((b) => b.id !== id) } : prev
+    );
+  }
+
+  async function handleCreateSupplyOrder(payload: {
+    supplierId: string;
+    supplierName: string;
+    items: SupplyOrderItem[];
+    deliveryAddress: string;
+    notes?: string;
+  }) {
+    if (firebaseUser) {
+      await createFirestoreSupplyOrder(firebaseUser.uid, payload);
+      return;
+    }
+    const res = await fetch('/api/supply-orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error('تعذر إرسال طلب التوريد.');
+    const created = await res.json();
+    setWorkspace((prev) =>
+      prev ? { ...prev, supplyOrders: [created, ...prev.supplyOrders] } : prev
+    );
+  }
+
+  async function handleUpdateSupplyStatus(id: string, status: SupplyOrderStatus) {
+    if (firebaseUser) {
+      await updateFirestoreSupplyStatus(id, status);
+      return;
+    }
+    const res = await fetch(`/api/supply-orders/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify({ status }),
+    });
+    if (!res.ok) return;
+    const updated = await res.json();
+    setWorkspace((prev) =>
+      prev
+        ? { ...prev, supplyOrders: prev.supplyOrders.map((o) => (o.id === id ? updated : o)) }
+        : prev
+    );
+  }
+
+  async function handleRenameSupplier(id: string, name: string) {
+    if (firebaseUser) {
+      await renameFirestoreSupplier(firebaseUser.uid, id, name);
+      return;
+    }
+    const res = await fetch(`/api/suppliers/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify({ name }),
+    });
+    if (!res.ok) return;
+    const updated = await res.json();
+    setWorkspace((prev) =>
+      prev
+        ? { ...prev, suppliers: prev.suppliers.map((s) => (s.id === id ? updated : s)) }
+        : prev
+    );
+  }
+
+  async function handleCreateMaintenanceTicket(payload: {
+    companyId: string;
+    companyName: string;
+    equipmentType: string;
+    equipmentBrand: string;
+    urgency: MaintenanceUrgency;
+    preferredDate: string;
+    description: string;
+  }) {
+    if (firebaseUser) {
+      await createFirestoreMaintenanceTicket(firebaseUser.uid, payload);
+      return;
+    }
+    const res = await fetch('/api/maintenance-tickets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error('تعذر إرسال بلاغ الصيانة.');
+    const created = await res.json();
+    setWorkspace((prev) =>
+      prev
+        ? { ...prev, maintenanceTickets: [created, ...prev.maintenanceTickets] }
+        : prev
+    );
+  }
+
+  async function handleUpdateMaintenanceStatus(id: string, status: MaintenanceStatus) {
+    if (firebaseUser) {
+      await updateFirestoreMaintenanceStatus(id, status);
+      return;
+    }
+    const res = await fetch(`/api/maintenance-tickets/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify({ status }),
+    });
+    if (!res.ok) return;
+    const updated = await res.json();
+    setWorkspace((prev) =>
+      prev
+        ? {
+            ...prev,
+            maintenanceTickets: prev.maintenanceTickets.map((t) => (t.id === id ? updated : t)),
+          }
+        : prev
+    );
+  }
+
+  async function handleCreateLabOrder(payload: {
+    labId: string;
+    labName: string;
+    patientName: string;
+    toothNumbers: string;
+    material: string;
+    shade: string;
+    digitalImpression: boolean;
+    dueDate: string;
+    unitCount: number;
+    estimatedCost: number;
+    notes?: string;
+  }) {
+    if (firebaseUser) {
+      await createFirestoreLabOrder(firebaseUser.uid, payload);
+      return;
+    }
+    const res = await fetch('/api/lab-orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error('تعذر إرسال طلب المعمل.');
+    const created = await res.json();
+    setWorkspace((prev) =>
+      prev ? { ...prev, labOrders: [created, ...prev.labOrders] } : prev
+    );
+  }
+
+  async function handleUpdateLabStatus(id: string, status: LabOrderStatus) {
+    if (firebaseUser) {
+      await updateFirestoreLabStatus(id, status);
+      return;
+    }
+    const res = await fetch(`/api/lab-orders/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify({ status }),
+    });
+    if (!res.ok) return;
+    const updated = (await res.json()) as LabOrder;
+    setWorkspace((prev) =>
+      prev
+        ? { ...prev, labOrders: prev.labOrders.map((l) => (l.id === id ? updated : l)) }
+        : prev
+    );
+  }
+
+  const canReviewServices = Boolean(
+    firebaseUser && authUser && (authUser.role === 'doctor' || authUser.role === 'admin')
+  );
+
+  async function handleSaveServiceReview(payload: {
+    entityType: ServiceEntityType;
+    entityId: string;
+    entityName: string;
+    rating: number;
+    comment: string;
+  }) {
+    if (!firebaseUser || !authUser) {
+      throw new Error('يجب تسجيل الدخول بحساب طبيب معتمد لإضافة تقييم.');
+    }
+    await upsertFirestoreServiceReview(firebaseUser.uid, {
+      authorName: authUser.fullName,
+      authorEntity: authUser.entityName,
+      ...payload,
+    });
+    await refreshServiceReviews();
+  }
+
+  async function handleDeleteServiceReview(reviewId: string) {
+    if (!firebaseUser) return;
+    await deleteFirestoreServiceReview(reviewId);
+    await refreshServiceReviews();
+  }
+
+  function handleSelectSection(id: NavSection) {
+    if (!allowedSections.includes(id)) return;
+    if (id === 'patients') {
+      setSelectedPatientKey(null);
+    }
+    setActiveSection(id);
+    setMobileNavOpen(false);
+  }
+
+  function handleExecuteAlertAction(action: ClinicAlertAction) {
+    if (action.kind === 'navigate') {
+      handleSelectSection(action.section);
+      return;
+    }
+    if (action.kind === 'requests') {
+      setRequestsTab(action.tab);
+      setActiveSection('requests');
+      setMobileNavOpen(false);
+      return;
+    }
+    handleOpenPatientOverview(action.patientKey);
+  }
+
+  async function handleSaveDoctorProfile(updates: {
+    displayName: string;
+    entityName: string;
+    phone: string;
+    clinicType?: ClinicType;
+  }) {
+    if (!authUser) return;
+    if (firebaseUser) {
+      await updateFirestoreUserProfile(firebaseUser.uid, updates);
+    }
+    setAuthUser((prev) =>
+      prev
+        ? {
+            ...prev,
+            fullName: updates.displayName,
+            entityName: updates.entityName,
+            phone: updates.phone,
+            clinicType: updates.clinicType ?? prev.clinicType,
+          }
+        : prev
+    );
+  }
+
+  const sidebarFooter = (
+    <div className="space-y-3 border-t border-slate-200/80 p-4">
+      {authUser ? (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-teal-200/70 bg-teal-50/40 px-3 py-2.5">
+          <button
+            type="button"
+            onClick={() => openAuthSidePanel(authUser.role)}
+            className="min-w-0 flex-1 text-right"
+          >
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 truncate">
+              <UserCheck className="h-3.5 w-3.5 shrink-0 text-teal-700" />
+              <span className="truncate">{authUser.fullName}</span>
+            </p>
+            <p className="truncate text-[11px] text-teal-800/80">{ROLE_LABELS[authUser.role]}</p>
+          </button>
+          <button
+            type="button"
+            onClick={handleLogout}
+            aria-label="تسجيل الخروج"
+            className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-700 shrink-0"
+          >
+            <LogOut className="h-4 w-4" />
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => openAuthSidePanel('doctor')}
+          className="flex w-full items-center justify-between rounded-xl border border-slate-200/90 bg-slate-50/60 px-3.5 py-2.5 text-right transition-all duration-150 hover:border-teal-600/50 hover:bg-teal-50/50"
+        >
+          <span className="flex items-center gap-2 text-xs font-semibold text-slate-800 whitespace-nowrap">
+            <LogIn className="h-4 w-4 text-teal-700 shrink-0" />
+            <span>تسجيل الدخول</span>
+          </span>
+          <span className="text-[11px] text-slate-500 whitespace-nowrap">دخول / مستخدم جديد</span>
+        </button>
+      )}
+
+      <div className="flex items-center justify-between gap-1 pt-0.5 text-xs text-slate-500">
+        <button
+          type="button"
+          onClick={() => {
+            setMobileNavOpen(false);
+            setShareModalOpen(true);
+          }}
+          className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium text-slate-600 transition-colors hover:bg-emerald-50/70 hover:text-emerald-800 whitespace-nowrap"
+        >
+          <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
+          <span>مشاركة</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setMobileNavOpen(false);
+            setPlayGuideOpen(true);
+          }}
+          className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium text-slate-600 transition-colors hover:bg-teal-50/70 hover:text-teal-800 whitespace-nowrap"
+        >
+          <Smartphone className="h-3.5 w-3.5 text-teal-700" />
+          <span>APK</span>
+        </button>
+
+        {isInstallable && !isInstalled && (
+          <button
+            type="button"
+            onClick={() => void install()}
+            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold text-teal-700 transition-colors hover:bg-teal-50 whitespace-nowrap"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>تثبيت</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="clinical-canvas min-h-screen text-slate-900">
+      <div className="flex min-h-screen">
+        {/* Desktop Sidebar */}
+        <aside className="hidden w-56 shrink-0 flex-col border-l border-slate-200/80 bg-white/95 backdrop-blur-sm lg:flex xl:w-64">
+          <div className="flex h-16 items-center gap-3 border-b border-slate-200/80 px-5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-teal-700 text-white shadow-xs ring-1 ring-teal-900/10">
+              {!brandIconFailed ? (
+                <img
+                  src={MEDIA_ASSETS.clinicManagementIcon}
+                  alt="أيقونة إدارة العيادة — دكتورى"
+                  referrerPolicy="no-referrer"
+                  onError={() => setBrandIconFailed(true)}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <ClinicManagementIcon className="h-5 w-5" />
+              )}
+            </div>
+            <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
+              دكتورى
+            </span>
+          </div>
+
+          <nav className="flex-1 space-y-1 p-3.5" aria-label="التنقل الرئيسي">
+            {isDoctorOrCompanySidebar ? (
+              <>
+                <PWAInstallButton variant="sidebar" />
+
+                <button
+                  type="button"
+                  onClick={() => setContactAdminOpen(true)}
+                  className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-700 transition-all duration-150 hover:bg-teal-50/70 hover:text-teal-900 whitespace-nowrap"
+                >
+                  <Headphones className="h-4 w-4 shrink-0 text-teal-700" />
+                  <span>تواصل مع إدارة الموقع</span>
+                </button>
+              </>
+            ) : (
+              visibleNavItems.map((item) => {
+                const Icon = item.icon;
+                const isActive =
+                  item.id === 'approvals'
+                    ? activeSection === 'approvals' && adminViewMode === 'approvals'
+                    : activeSection === item.id;
+                return (
+                  <div key={item.id} className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (item.id === 'approvals') setAdminViewMode('approvals');
+                        handleSelectSection(item.id);
+                      }}
+                      className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-all duration-150 whitespace-nowrap ${
+                        isActive
+                          ? 'bg-gradient-to-l from-teal-50 to-teal-50/40 font-semibold text-teal-900 ring-1 ring-inset ring-teal-600/20'
+                          : 'font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                      }`}
+                    >
+                      <Icon
+                        className={`h-4 w-4 shrink-0 transition-colors ${
+                          isActive ? 'text-teal-700' : 'text-slate-400'
+                        }`}
+                      />
+                      <span>
+                        {item.id === 'stats' && authUser?.clinicType === 'polyclinic'
+                          ? 'إحصائيات المركز'
+                          : item.label}
+                      </span>
+                      {item.id === 'approvals' && pendingRegistrationsCount > 0 && (
+                        <span className="mr-auto text-xs font-bold tabular-nums text-amber-700">
+                          {pendingRegistrationsCount}
+                        </span>
+                      )}
+                    </button>
+
+                    {item.id === 'approvals' && authUser?.role === 'admin' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAdminViewMode('directory');
+                            handleSelectSection('approvals');
+                          }}
+                          className={`flex w-full items-center gap-2.5 rounded-xl pr-7 pl-3 py-2 text-xs transition-all duration-150 whitespace-nowrap ${
+                            activeSection === 'approvals' && adminViewMode === 'directory'
+                              ? 'bg-gradient-to-l from-teal-50 to-teal-50/40 font-semibold text-teal-900 ring-1 ring-inset ring-teal-600/20'
+                              : 'font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                          }`}
+                        >
+                          <Users
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              activeSection === 'approvals' && adminViewMode === 'directory'
+                                ? 'text-teal-700'
+                                : 'text-slate-400'
+                            }`}
+                          />
+                          <span className="truncate">الأطباء والشركات والمعامل</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAdminViewMode('stats');
+                            handleSelectSection('approvals');
+                          }}
+                          className={`flex w-full items-center gap-2.5 rounded-xl pr-7 pl-3 py-2 text-xs transition-all duration-150 whitespace-nowrap ${
+                            activeSection === 'approvals' && adminViewMode === 'stats'
+                              ? 'bg-gradient-to-l from-teal-50 to-teal-50/40 font-semibold text-teal-900 ring-1 ring-inset ring-teal-600/20'
+                              : 'font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                          }`}
+                        >
+                          <BarChart3
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              activeSection === 'approvals' && adminViewMode === 'stats'
+                                ? 'text-teal-700'
+                                : 'text-slate-400'
+                            }`}
+                          />
+                          <span className="truncate">إحصائيات المنصة</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </nav>
+
+          {sidebarFooter}
+        </aside>
+
+        {/* Mobile Drawer Overlay */}
+        {mobileNavOpen && (
+          <div className="fixed inset-0 z-50 flex lg:hidden">
+            <div
+              className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+              onClick={() => setMobileNavOpen(false)}
+            />
+            <aside className="relative z-10 flex w-72 flex-col bg-white shadow-2xl">
+              <div className="flex h-16 items-center justify-between border-b border-slate-200 px-5">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-teal-700 text-white shadow-xs">
+                    {!brandIconFailed ? (
+                      <img
+                        src={MEDIA_ASSETS.clinicManagementIcon}
+                        alt="أيقونة إدارة العيادة — دكتورى"
+                        referrerPolicy="no-referrer"
+                        onError={() => setBrandIconFailed(true)}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <ClinicManagementIcon className="h-5 w-5" />
+                    )}
+                  </div>
+                  <span className="font-display text-lg font-bold text-slate-900 whitespace-nowrap">
+                    دكتورى
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileNavOpen(false)}
+                  className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                  aria-label="إغلاق القائمة"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+              <nav className="flex-1 space-y-1 overflow-y-auto p-3.5">
+                {isDoctorOrCompanySidebar ? (
+                  <>
+                    <PWAInstallButton
+                      variant="sidebar"
+                      onActionStart={() => setMobileNavOpen(false)}
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileNavOpen(false);
+                        setContactAdminOpen(true);
+                      }}
+                      className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-teal-50/70 hover:text-teal-900 whitespace-nowrap"
+                    >
+                      <Headphones className="h-4 w-4 shrink-0 text-teal-700" />
+                      <span>تواصل مع إدارة الموقع</span>
+                    </button>
+                  </>
+                ) : (
+                  visibleNavItems.map((item) => {
+                    const Icon = item.icon;
+                    const isActive =
+                      item.id === 'approvals'
+                        ? activeSection === 'approvals' && adminViewMode === 'approvals'
+                        : activeSection === item.id;
+                    return (
+                      <div key={item.id} className="space-y-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (item.id === 'approvals') setAdminViewMode('approvals');
+                            handleSelectSection(item.id);
+                          }}
+                          className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors ${
+                            isActive
+                              ? 'bg-teal-50 font-semibold text-teal-900 ring-1 ring-inset ring-teal-600/20'
+                              : 'font-medium text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-teal-700' : 'text-slate-400'}`} />
+                          <span>
+                            {item.id === 'stats' && authUser?.clinicType === 'polyclinic'
+                              ? 'إحصائيات المركز'
+                              : item.label}
+                          </span>
+                          {item.id === 'approvals' && pendingRegistrationsCount > 0 && (
+                            <span className="mr-auto text-xs font-bold tabular-nums text-amber-700">
+                              {pendingRegistrationsCount}
+                            </span>
+                          )}
+                        </button>
+
+                        {item.id === 'approvals' && authUser?.role === 'admin' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAdminViewMode('directory');
+                                handleSelectSection('approvals');
+                              }}
+                              className={`flex w-full items-center gap-2.5 rounded-xl pr-7 pl-3 py-2 text-xs transition-colors ${
+                                activeSection === 'approvals' && adminViewMode === 'directory'
+                                  ? 'bg-teal-50 font-semibold text-teal-900 ring-1 ring-inset ring-teal-600/20'
+                                  : 'font-medium text-slate-600 hover:bg-slate-50'
+                              }`}
+                            >
+                              <Users
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  activeSection === 'approvals' && adminViewMode === 'directory'
+                                    ? 'text-teal-700'
+                                    : 'text-slate-400'
+                                }`}
+                              />
+                              <span className="truncate">الأطباء والشركات والمعامل</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAdminViewMode('stats');
+                                handleSelectSection('approvals');
+                              }}
+                              className={`flex w-full items-center gap-2.5 rounded-xl pr-7 pl-3 py-2 text-xs transition-colors ${
+                                activeSection === 'approvals' && adminViewMode === 'stats'
+                                  ? 'bg-teal-50 font-semibold text-teal-900 ring-1 ring-inset ring-teal-600/20'
+                                  : 'font-medium text-slate-600 hover:bg-slate-50'
+                              }`}
+                            >
+                              <BarChart3
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  activeSection === 'approvals' && adminViewMode === 'stats'
+                                    ? 'text-teal-700'
+                                    : 'text-slate-400'
+                                }`}
+                              />
+                              <span className="truncate">إحصائيات المنصة</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </nav>
+
+              {sidebarFooter}
+            </aside>
+          </div>
+        )}
+
+        {/* Main Content Area */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* Frosted Clean Top Header */}
+          <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-slate-200/80 bg-white/85 px-4 backdrop-blur-md sm:px-6 lg:px-8">
+            <div className="flex min-w-0 items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(true)}
+                className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
+                aria-label="فتح القائمة"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
+              <h1 className="truncate font-display text-base font-bold text-slate-900 sm:text-lg">
+                {activeSection === 'approvals' && adminViewMode === 'stats'
+                  ? 'إحصائيات المنصة'
+                  : activeSection === 'approvals' && adminViewMode === 'directory'
+                    ? 'الأطباء والشركات والمعامل'
+                    : activeSection === 'stats' && authUser?.clinicType === 'polyclinic'
+                      ? 'إحصائيات المركز'
+                      : SECTION_TITLES[activeSection]}
+              </h1>
+            </div>
+
+            <div className="hidden max-w-xs flex-1 md:block">
+              <div className="relative">
+                <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={globalSearch}
+                  onChange={(e) => setGlobalSearch(e.target.value)}
+                  placeholder="بحث سريع..."
+                  className="w-full rounded-xl border border-slate-200/90 bg-slate-50/70 py-2 pr-9 pl-8 text-xs text-slate-900 outline-none transition-all focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-600/10"
+                />
+                {globalSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setGlobalSearch('')}
+                    aria-label="مسح البحث"
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              <PWAInstallButton />
+              {activeSection !== 'home' && authUser?.role === 'doctor' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBookingPrefill(null);
+                    setDoctorBookingPrefill(null);
+                    setBookingModalOpen(true);
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-all duration-150 hover:bg-teal-800 whitespace-nowrap"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>حجز موعد</span>
+                </button>
+              )}
+            </div>
+          </header>
+
+          {/* Main Workspace Viewport */}
+          <div className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col">
+            <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-7">
+              {loading ? (
+                <div className="space-y-5">
+                  <div className="h-40 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+                  <div className="h-64 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+                </div>
+              ) : error ? (
+                <div className="clinical-surface rounded-2xl p-8 text-center">
+                  <p className="text-sm font-semibold text-rose-700">{error}</p>
+                  <button
+                    type="button"
+                    onClick={() => loadWorkspace()}
+                    className="mt-4 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    إعادة المحاولة
+                  </button>
+                </div>
+              ) : workspace ? (
+                <>
+                  {activeSection === 'home' && allowedSections.includes('home') && (
+                    <DoctorSearchHome
+                      bookings={workspace.bookings}
+                      externalQuery={globalSearch}
+                      onBookDoctor={(payload) => {
+                        setBookingPrefill(null);
+                        setDoctorBookingPrefill({
+                          ...payload,
+                          source: 'حجز إلكتروني',
+                        });
+                        setBookingModalOpen(true);
+                      }}
+                    />
+                  )}
+                  {activeSection === 'approvals' && authUser?.role === 'admin' && (
+                    <AdminApprovals
+                      registrations={registrations}
+                      currentAdmin={authUser}
+                      bookings={platformBookings}
+                      suppliers={workspace.suppliers}
+                      maintenanceCompanies={workspace.maintenanceCompanies}
+                      labs={workspace.labs}
+                      platformCounts={platformCounts}
+                      hasMoreUsers={hasMoreAdminUsers}
+                      loadingMoreUsers={loadingMoreAdminUsers}
+                      onLoadMoreUsers={handleLoadMoreAdminUsers}
+                      hasMoreBookings={hasMoreAdminBookings}
+                      loadingMoreBookings={loadingMoreAdminBookings}
+                      onLoadMoreBookings={handleLoadMoreAdminBookings}
+                      initialMode={adminViewMode}
+                      onModeChange={setAdminViewMode}
+                      loading={registrationsLoading}
+                      error={registrationsError}
+                      onRefresh={() => {
+                        if (firebaseUser) {
+                          void refreshPlatformCounts();
+                        } else {
+                          void loadAdminRegistrations();
+                        }
+                      }}
+                      onReviewRegistration={handleReviewRegistration}
+                    />
+                  )}
+                  {activeSection === 'stats' && authUser?.role === 'doctor' && (
+                    <ClinicStats
+                      workspace={workspace}
+                      currentUser={authUser}
+                      onNavigate={handleSelectSection}
+                      cloudExpenses={firebaseUser ? clinicExpenses : undefined}
+                      cloudExpensesLoading={clinicExpensesLoading}
+                      onAddCloudExpense={firebaseUser ? handleAddClinicExpense : undefined}
+                      onDeleteCloudExpense={firebaseUser ? handleDeleteClinicExpense : undefined}
+                    />
+                  )}
+                  {activeSection === 'bookings' && authUser?.role === 'doctor' && (
+                    <BookingsManager
+                      bookings={workspace.bookings}
+                      searchQuery={globalSearch}
+                      onOpenNewBooking={() => {
+                        setBookingPrefill(null);
+                        setDoctorBookingPrefill(null);
+                        setBookingModalOpen(true);
+                      }}
+                      onSelectPatient={handleOpenPatientOverview}
+                      onRescheduleBooking={handleRescheduleBooking}
+                      onDeleteBooking={handleDeleteBooking}
+                      onOpenWhatsAppReminder={(booking, isConfirmation = true) =>
+                        setWhatsAppTarget({ booking, isConfirmation })
+                      }
+                      hasMoreBookings={hasMoreBookings}
+                      loadingMoreBookings={loadingMoreBookings}
+                      onLoadMoreBookings={handleLoadMoreUserBookings}
+                    />
+                  )}
+                  {activeSection === 'patients' && authUser?.role === 'doctor' && (
+                    <PatientOverview
+                      bookings={workspace.bookings}
+                      labOrders={workspace.labOrders}
+                      searchQuery={globalSearch}
+                      initialPatientKey={selectedPatientKey}
+                      onBookFollowUp={(prefill) => {
+                        setDoctorBookingPrefill(null);
+                        setBookingPrefill(prefill);
+                        setBookingModalOpen(true);
+                      }}
+                      onUpdateBookingStatus={handleUpdateBookingStatus}
+                      onUpdateBookingPayment={handleUpdateBookingPayment}
+                      onUpdateBookingTreatmentSite={handleUpdateBookingTreatmentSite}
+                      onUpdateBookingXrays={handleUpdateBookingXrays}
+                      onUpdatePatientNationalId={handleUpdatePatientNationalId}
+                      onOpenWhatsAppReminder={(booking, isConfirmation = true) =>
+                        setWhatsAppTarget({ booking, isConfirmation })
+                      }
+                    />
+                  )}
+                  {activeSection === 'suppliers' && allowedSections.includes('suppliers') && (
+                    <SuppliersDirectory
+                      suppliers={workspace.suppliers}
+                      maintenanceCompanies={
+                        authUser?.role === 'doctor' ? workspace.maintenanceCompanies : undefined
+                      }
+                      labs={authUser?.role === 'doctor' ? workspace.labs : undefined}
+                      searchQuery={globalSearch}
+                      reviews={serviceReviews}
+                      currentUserId={authUser?.id}
+                      canReview={canReviewServices}
+                      alerts={authUser?.role === 'doctor' ? visibleClinicAlerts : undefined}
+                      hasDismissedAlerts={dismissedAlertIds.length > 0}
+                      onDismissAlert={(id) =>
+                        setDismissedAlertIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+                      }
+                      onRestoreAlerts={() => setDismissedAlertIds([])}
+                      onExecuteAlertAction={handleExecuteAlertAction}
+                      onSaveReview={handleSaveServiceReview}
+                      onDeleteReview={handleDeleteServiceReview}
+                      onCreateSupplyOrder={handleCreateSupplyOrder}
+                      onCreateMaintenanceTicket={
+                        authUser?.role === 'doctor' ? handleCreateMaintenanceTicket : undefined
+                      }
+                      onCreateLabOrder={
+                        authUser?.role === 'doctor' ? handleCreateLabOrder : undefined
+                      }
+                      onRenameSupplier={handleRenameSupplier}
+                    />
+                  )}
+                  {activeSection === 'maintenance' && allowedSections.includes('maintenance') && (
+                    <MaintenanceDirectory
+                      companies={workspace.maintenanceCompanies}
+                      searchQuery={globalSearch}
+                      reviews={serviceReviews}
+                      currentUserId={authUser?.id}
+                      canReview={canReviewServices}
+                      onSaveReview={handleSaveServiceReview}
+                      onDeleteReview={handleDeleteServiceReview}
+                      onCreateTicket={handleCreateMaintenanceTicket}
+                    />
+                  )}
+                  {activeSection === 'labs' && allowedSections.includes('labs') && (
+                    <LabsDirectory
+                      labs={workspace.labs}
+                      searchQuery={globalSearch}
+                      reviews={serviceReviews}
+                      currentUserId={authUser?.id}
+                      canReview={canReviewServices}
+                      onSaveReview={handleSaveServiceReview}
+                      onDeleteReview={handleDeleteServiceReview}
+                      onCreateLabOrder={handleCreateLabOrder}
+                    />
+                  )}
+                  {activeSection === 'requests' && allowedSections.includes('requests') && (
+                    <RequestsTracker
+                      supplyOrders={workspace.supplyOrders}
+                      maintenanceTickets={workspace.maintenanceTickets}
+                      labOrders={workspace.labOrders}
+                      initialTab={requestsTab}
+                      onUpdateSupplyStatus={handleUpdateSupplyStatus}
+                      onUpdateMaintenanceStatus={handleUpdateMaintenanceStatus}
+                      onUpdateLabStatus={handleUpdateLabStatus}
+                    />
+                  )}
+                  {activeSection === 'development' && authUser?.role === 'doctor' && (
+                    <ClinicDevelopmentHub
+                      currentUser={authUser}
+                      onNavigate={handleSelectSection}
+                      onSaveProfile={handleSaveDoctorProfile}
+                    />
+                  )}
+                </>
+              ) : null}
+            </main>
+
+            {workspace && !loading && !error && authUser?.role === 'doctor' && (
+              <BottomClinicDock
+                workspace={workspace}
+                currentUser={authUser}
+                activeSection={activeSection}
+                alertCount={visibleClinicAlerts.length}
+                onNavigate={handleSelectSection}
+                onOpenProfile={() =>
+                  setProfileUpgradeModal({ open: true, mode: 'profile' })
+                }
+                onOpenUpgrade={() => handleSelectSection('development')}
+              />
+            )}
+          </div>
+        </div>
+      </div>
+
+      {workspace && (
+        <BookingModal
+          isOpen={bookingModalOpen}
+          onClose={() => {
+            setBookingModalOpen(false);
+            setBookingPrefill(null);
+            setDoctorBookingPrefill(null);
+          }}
+          existingBookings={workspace.bookings}
+          prefillPatient={bookingPrefill}
+          prefillDoctor={doctorBookingPrefill}
+          patientMode={!authUser || Boolean(doctorBookingPrefill)}
+          onSubmit={handleCreateBooking}
+          onTriggerWhatsAppReminder={(booking) =>
+            setWhatsAppTarget({ booking, isConfirmation: true })
+          }
+        />
+      )}
+
+      <WhatsAppReminderModal
+        booking={whatsAppTarget?.booking || null}
+        isConfirmation={whatsAppTarget?.isConfirmation ?? true}
+        onClose={() => setWhatsAppTarget(null)}
+        onMarkSent={handleMarkWhatsAppSent}
+      />
+
+      <ShareAppModal isOpen={shareModalOpen} onClose={() => setShareModalOpen(false)} />
+
+      <GooglePlayGuideModal isOpen={playGuideOpen} onClose={() => setPlayGuideOpen(false)} />
+
+      <ContactAdminModal
+        isOpen={contactAdminOpen}
+        currentUser={authUser}
+        adminEmail={ADMIN_BOOTSTRAP_EMAIL}
+        onClose={() => setContactAdminOpen(false)}
+      />
+
+      <AccountSidePanel
+        isOpen={authPanelOpen}
+        initialRole={authInitialRole}
+        currentUser={authUser}
+        authNotice={authNotice}
+        isCloudSynced={Boolean(firebaseUser)}
+        onClose={() => {
+          setAuthPanelOpen(false);
+          setAuthNotice('');
+        }}
+        onGoogleSignIn={handleGoogleSignIn}
+        onEmailSignIn={handleEmailSignIn}
+        onEmailRegister={handleEmailRegister}
+        onLogout={handleLogout}
+        onNavigateWorkspace={(section, reqTab) => {
+          if (!allowedSections.includes(section)) return;
+          if (reqTab) setRequestsTab(reqTab);
+          setActiveSection(section);
+        }}
+      />
+
+      {authUser?.role === 'doctor' && (
+        <DoctorProfileAndUpgradeModal
+          isOpen={profileUpgradeModal.open}
+          initialMode={profileUpgradeModal.mode}
+          currentUser={authUser}
+          onClose={() =>
+            setProfileUpgradeModal((prev) => ({ ...prev, open: false }))
+          }
+          onSaveProfile={handleSaveDoctorProfile}
+        />
+      )}
+      <PWAAutoInstallBanner />
+      <OfflineIndicator />
+    </div>
+  );
+}

@@ -1,0 +1,1001 @@
+import { useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  CalendarClock,
+  CheckCircle2,
+  Clock,
+  GraduationCap,
+  MapPin,
+  Phone,
+  Search,
+  ShieldCheck,
+  Star,
+  Stethoscope,
+  X,
+} from 'lucide-react';
+import { DOCTOR_PORTRAITS, MEDIA_ASSETS } from '../assets/media.ts';
+import { EGYPT_LOCATIONS, getAreasForCity } from '../data/egyptLocations.ts';
+import {
+  DOCTORS_DIRECTORY,
+  MEDICAL_SPECIALTIES,
+  TODAY_ISO,
+  TOMORROW_ISO,
+} from '../data/seedData.ts';
+import type { DoctorProfile, PatientBooking } from '../types/dental.ts';
+
+const VISITOR_TIME_SLOTS = [
+  '10:00',
+  '10:30',
+  '11:00',
+  '11:30',
+  '12:00',
+  '12:30',
+  '13:00',
+  '13:30',
+  '14:00',
+  '14:30',
+  '15:00',
+  '15:30',
+  '16:00',
+  '16:30',
+  '17:00',
+  '17:30',
+  '18:00',
+  '18:30',
+  '19:00',
+  '19:30',
+];
+
+function normalizeArabicText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/\bدكتور\b|\bد\./g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getInitials(name: string): string {
+  const cleaned = name.replace(/د\.|دكتور/g, '').trim();
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'د';
+  if (parts.length === 1) return parts[0].slice(0, 2);
+  return `${parts[0][0]}${parts[1][0]}`;
+}
+
+export interface VisitorBookDoctorPayload {
+  doctorName: string;
+  date?: string;
+  timeSlot?: string;
+  chairNumber?: string;
+  consultationFee?: number;
+  clinicProfile?: DoctorProfile;
+}
+
+interface DoctorSearchHomeProps {
+  bookings: PatientBooking[];
+  externalQuery?: string;
+  onBookDoctor: (payload: VisitorBookDoctorPayload) => void;
+}
+
+export function DoctorSearchHome({
+  bookings,
+  externalQuery = '',
+  onBookDoctor,
+}: DoctorSearchHomeProps) {
+  const [searchInput, setSearchInput] = useState('');
+  const [selectedSpecialty, setSelectedSpecialty] = useState<string>('الكل');
+  const [selectedCity, setSelectedCity] = useState<string>('كل المدن');
+  const [selectedArea, setSelectedArea] = useState<string>('كل المناطق');
+  const [searchTriggered, setSearchTriggered] = useState(false);
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [previewImgFailed, setPreviewImgFailed] = useState(false);
+  const [failedPortraits, setFailedPortraits] = useState<Record<string, boolean>>({});
+  const [activeDoctorProfile, setActiveDoctorProfile] = useState<DoctorProfile | null>(null);
+
+  const effectiveQuery = searchInput.trim() || externalQuery.trim();
+  const shouldShowResults =
+    searchTriggered ||
+    Boolean(effectiveQuery) ||
+    selectedSpecialty !== 'الكل' ||
+    selectedCity !== 'كل المدن' ||
+    selectedArea !== 'كل المناطق';
+
+  const allDoctors = useMemo<DoctorProfile[]>(() => {
+    const knownLabels = new Set(DOCTORS_DIRECTORY.map((d) => d.fullLabel));
+    const extras: DoctorProfile[] = [];
+    let extraIdx = 1;
+
+    for (const b of bookings) {
+      const label = b.doctorName?.trim();
+      if (!label || knownLabels.has(label)) continue;
+      knownLabels.add(label);
+      const [namePart, specPart] = label.split('—').map((s) => s.trim());
+      const isDentalSub =
+        !specPart || /أسنان|جذور|تقويم|زراعة|تركيبات|فم/i.test(specPart);
+      const normalizedSpecialty = isDentalSub ? 'أسنان' : specPart;
+      extras.push({
+        id: `doc-extra-${extraIdx++}`,
+        fullLabel: label,
+        name: namePart || label,
+        title: specPart ? `طبيب ${specPart}` : 'طبيب أسنان',
+        specialty: normalizedSpecialty,
+        city: 'القاهرة',
+        area: 'العيادة الرئيسية',
+        chairNumber: b.chairNumber || 'عيادة 1',
+        experienceYears: 6,
+        consultationFee: 350,
+        rating: 4.8,
+        reviewCount: 42,
+        workingDays: 'السبت — الخميس',
+        workingHours: '10:00 ص — 08:00 م',
+        languages: ['العربية', 'الإنجليزية'],
+        qualifications: 'بكالوريوس الطب والجراحة',
+        bio: 'رعاية طبية تشخيصية وعلاجية وفق أحدث المعايير المعتمدة.',
+        phone: '01024589100',
+      });
+    }
+
+    return [...DOCTORS_DIRECTORY, ...extras];
+  }, [bookings]);
+
+  const specialties = useMemo(() => {
+    const base: string[] = [...MEDICAL_SPECIALTIES];
+    const seen = new Set(base);
+    const extras = allDoctors
+      .map((d) => d.specialty)
+      .filter((spec) => {
+        if (!spec || seen.has(spec)) return false;
+        seen.add(spec);
+        return true;
+      });
+    return ['الكل', ...base, ...extras];
+  }, [allDoctors]);
+
+  const cities = useMemo(() => {
+    const baseCities = EGYPT_LOCATIONS.map((item) => item.city);
+    const seen = new Set(baseCities);
+    const extras = allDoctors
+      .map((d) => d.city)
+      .filter((city) => {
+        if (!city || seen.has(city)) return false;
+        seen.add(city);
+        return true;
+      });
+    return ['كل المدن', ...baseCities, ...extras];
+  }, [allDoctors]);
+
+  const areas = useMemo(() => {
+    if (selectedCity === 'كل المدن') {
+      const doctorAreas = Array.from(new Set(allDoctors.map((d) => d.area).filter(Boolean)));
+      return ['كل المناطق', ...doctorAreas];
+    }
+    const baseAreas = getAreasForCity(selectedCity);
+    const seen = new Set(baseAreas);
+    const extras = allDoctors
+      .filter((d) => normalizeArabicText(d.city) === normalizeArabicText(selectedCity))
+      .map((d) => d.area)
+      .filter((area) => {
+        if (!area || seen.has(area)) return false;
+        seen.add(area);
+        return true;
+      });
+    return ['كل المناطق', ...baseAreas, ...extras];
+  }, [allDoctors, selectedCity]);
+
+  const doctorAvailability = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        todayOpen: string[];
+        tomorrowOpen: string[];
+        nextLabel: string;
+        nextDate: string;
+        nextSlot: string;
+      }
+    >();
+
+    for (const doc of allDoctors) {
+      const takenToday = new Set(
+        bookings
+          .filter((b) => b.doctorName === doc.fullLabel && b.date === TODAY_ISO && b.status !== 'ملغي')
+          .map((b) => b.timeSlot)
+      );
+      const takenTomorrow = new Set(
+        bookings
+          .filter(
+            (b) => b.doctorName === doc.fullLabel && b.date === TOMORROW_ISO && b.status !== 'ملغي'
+          )
+          .map((b) => b.timeSlot)
+      );
+
+      const todayOpen = VISITOR_TIME_SLOTS.filter((slot) => !takenToday.has(slot));
+      const tomorrowOpen = VISITOR_TIME_SLOTS.filter((slot) => !takenTomorrow.has(slot));
+
+      let nextLabel = 'تواصل لتحديد الموعد';
+      let nextDate = TODAY_ISO;
+      let nextSlot = '16:00';
+
+      if (todayOpen.length > 0) {
+        nextSlot = todayOpen[0];
+        nextDate = TODAY_ISO;
+        nextLabel = `اليوم الساعة ${nextSlot}`;
+      } else if (tomorrowOpen.length > 0) {
+        nextSlot = tomorrowOpen[0];
+        nextDate = TOMORROW_ISO;
+        nextLabel = `غداً الساعة ${nextSlot}`;
+      }
+
+      map.set(doc.fullLabel, {
+        todayOpen,
+        tomorrowOpen,
+        nextLabel,
+        nextDate,
+        nextSlot,
+      });
+    }
+
+    return map;
+  }, [allDoctors, bookings]);
+
+  const filteredDoctors = useMemo(() => {
+    const normQuery = normalizeArabicText(effectiveQuery);
+    return allDoctors.filter((doc) => {
+      if (selectedSpecialty !== 'الكل' && doc.specialty !== selectedSpecialty) {
+        return false;
+      }
+      if (
+        selectedCity !== 'كل المدن' &&
+        normalizeArabicText(doc.city) !== normalizeArabicText(selectedCity)
+      ) {
+        return false;
+      }
+      if (
+        selectedArea !== 'كل المناطق' &&
+        normalizeArabicText(doc.area) !== normalizeArabicText(selectedArea)
+      ) {
+        return false;
+      }
+      if (!normQuery) return true;
+
+      const searchable = normalizeArabicText(
+        `${doc.name} ${doc.fullLabel} ${doc.title} ${doc.specialty} ${doc.city} ${doc.area}`
+      );
+      return normQuery.split(' ').every((token) => searchable.includes(token));
+    });
+  }, [
+    allDoctors,
+    effectiveQuery,
+    selectedSpecialty,
+    selectedCity,
+    selectedArea,
+  ]);
+
+  const MAX_SEARCH_RESULTS = 20;
+  const visibleDoctors = useMemo(
+    () => filteredDoctors.slice(0, MAX_SEARCH_RESULTS),
+    [filteredDoctors]
+  );
+
+  function handleCityChange(city: string) {
+    setSelectedCity(city);
+    setSelectedArea('كل المناطق');
+  }
+
+  function resetFilters() {
+    setSearchInput('');
+    setSelectedSpecialty('الكل');
+    setSelectedCity('كل المدن');
+    setSelectedArea('كل المناطق');
+    setSearchTriggered(false);
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Editorial Clinical Hero + Integrated Search Console */}
+      <section className="relative overflow-hidden rounded-3xl border border-blue-200/80 bg-gradient-to-br from-blue-900 via-blue-700 to-sky-700 text-white shadow-sm">
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_15%_20%,rgba(255,255,255,0.22),transparent_48%),radial-gradient(circle_at_85%_85%,rgba(186,230,253,0.22),transparent_45%)]" />
+
+        <div className="relative p-5 sm:p-8 lg:p-9">
+          <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-12">
+            {/* Value Proposition & Clinical Trust Metrics */}
+            <div className="flex flex-col justify-between gap-6 lg:col-span-8">
+              <div className="space-y-3">
+                <p className="text-xs font-semibold text-sky-100">
+                  دكتورى · الحجز الطبي المباشر في مختلف المحافظات
+                </p>
+                <h2 className="font-display text-2xl font-bold leading-tight text-white sm:text-3xl lg:text-4xl">
+                  اعثر على الطبيب المناسب واحجز موعدك بدقة وسهولة
+                </h2>
+                <p className="max-w-2xl text-sm leading-relaxed text-blue-50">
+                  استكشف الأطباء المعتمدين حسب القسم الطبي والمنطقة الجغرافية، وقارن المواعيد
+                  المتاحة اليوم وغداً مع إمكانية تأكيد الحجز فوراً.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-3 divide-x divide-x-reverse divide-white/25 border-t border-white/25 pt-4">
+                <div className="pl-4">
+                  <p className="font-mono text-xl font-bold tabular-nums text-white sm:text-2xl">
+                    {specialties.length - 1}
+                  </p>
+                  <p className="mt-0.5 text-xs text-blue-100">قسماً وتخصصاً طبياً</p>
+                </div>
+                <div className="px-4">
+                  <p className="font-mono text-xl font-bold tabular-nums text-white sm:text-2xl">
+                    {cities.length - 1}
+                  </p>
+                  <p className="mt-0.5 text-xs text-blue-100">مدينة ومحافظة</p>
+                </div>
+                <div className="pr-4">
+                  <p className="font-mono text-xl font-bold tabular-nums text-white sm:text-2xl">
+                    24/7
+                  </p>
+                  <p className="mt-0.5 text-xs text-blue-100">حجز إلكتروني فوري</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Smaller Framed Modern Hospital Interior Media */}
+            <div className="flex justify-center lg:col-span-4 lg:justify-end">
+              <div className="relative h-40 w-full max-w-[280px] overflow-hidden rounded-2xl border-2 border-white/85 bg-white shadow-lg shadow-blue-950/20 sm:h-44">
+                {!heroImgFailed ? (
+                  <img
+                    src={MEDIA_ASSETS.hospitalInterior}
+                    alt="صورة حديثة من داخل مستشفى دكتورى"
+                    referrerPolicy="no-referrer"
+                    onError={() => setHeroImgFailed(true)}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-blue-800 to-sky-700 p-4 text-center">
+                    <Stethoscope className="h-8 w-8 text-white" />
+                    <p className="font-display text-xs font-bold text-white">دليل مستشفيات وعيادات دكتورى</p>
+                  </div>
+                )}
+                <div className="absolute inset-0 bg-gradient-to-t from-blue-950/75 via-blue-950/10 to-transparent" />
+                <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 px-3 py-2.5">
+                  <p className="truncate text-[11px] font-semibold text-white">رعاية طبية موثوقة</p>
+                  <ShieldCheck className="h-4 w-4 shrink-0 text-sky-200" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Search Console — Departments & Filters in Dropdown Lists */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setSearchTriggered(true);
+            }}
+            className="mt-6 rounded-2xl border border-white/80 bg-white p-3 text-slate-900 shadow-xl shadow-blue-950/20 sm:p-4"
+          >
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:items-end">
+              <div className="lg:col-span-4">
+                <label
+                  htmlFor="doctor-search-query"
+                  className="mb-1.5 block text-[11px] font-semibold text-slate-600"
+                >
+                  اسم الطبيب أو الكلمات المفتاحية
+                </label>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="doctor-search-query"
+                    type="text"
+                    value={searchInput}
+                    onChange={(e) => setSearchInput(e.target.value)}
+                    placeholder="مثال: د. أحمد، علاج الجذور، المعادي..."
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pr-10 pl-9 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-colors duration-150 focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/15"
+                  />
+                  {searchInput && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchInput('');
+                        setSearchTriggered(false);
+                      }}
+                      aria-label="مسح البحث"
+                      className="absolute left-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1 text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-700"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="lg:col-span-2">
+                <label
+                  htmlFor="doctor-specialty-select"
+                  className="mb-1.5 block text-[11px] font-semibold text-slate-600"
+                >
+                  القسم الطبي
+                </label>
+                <select
+                  id="doctor-specialty-select"
+                  value={selectedSpecialty}
+                  onChange={(e) => setSelectedSpecialty(e.target.value)}
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-800 outline-none transition-colors duration-150 focus:border-blue-600 focus:bg-white"
+                >
+                  {specialties.map((spec) => (
+                    <option key={spec} value={spec}>
+                      {spec === 'الكل' ? 'كل الأقسام' : `القسم: ${spec}`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="lg:col-span-2">
+                <label
+                  htmlFor="doctor-city-select"
+                  className="mb-1.5 block text-[11px] font-semibold text-slate-600"
+                >
+                  المحافظة / المدينة
+                </label>
+                <select
+                  id="doctor-city-select"
+                  value={selectedCity}
+                  onChange={(e) => handleCityChange(e.target.value)}
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-800 outline-none transition-colors duration-150 focus:border-blue-600 focus:bg-white"
+                >
+                  {cities.map((city) => (
+                    <option key={city} value={city}>
+                      {city === 'كل المدن' ? 'كل مدن مصر' : city}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="lg:col-span-2">
+                <label
+                  htmlFor="doctor-area-select"
+                  className="mb-1.5 block text-[11px] font-semibold text-slate-600"
+                >
+                  المنطقة
+                </label>
+                <select
+                  id="doctor-area-select"
+                  value={selectedArea}
+                  onChange={(e) => setSelectedArea(e.target.value)}
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-800 outline-none transition-colors duration-150 focus:border-blue-600 focus:bg-white"
+                >
+                  {areas.map((area) => (
+                    <option key={area} value={area}>
+                      {area === 'كل المناطق' && selectedCity !== 'كل المدن'
+                        ? `كل مناطق ${selectedCity}`
+                        : area}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="lg:col-span-2">
+                <button
+                  type="submit"
+                  className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-blue-700 px-4 text-xs font-semibold text-white transition-colors duration-150 hover:bg-blue-800 whitespace-nowrap shrink-0"
+                >
+                  <Search className="h-3.5 w-3.5" />
+                  <span>بحث</span>
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      {/* Pre-Search Inviting Showcase vs. Results */}
+      {!shouldShowResults ? (
+        <section className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-stretch">
+          {/* Editorial 3-Step Patient Flow */}
+          <div className="clinical-surface flex flex-col justify-between rounded-2xl bg-white p-6 sm:p-8 lg:col-span-7">
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-blue-700">تجربة حجز مصممة لراحتك</p>
+              <h3 className="font-display text-xl font-bold text-slate-900 sm:text-2xl">
+                ابدأ البحث لعرض الأطباء والمواعيد المتاحة
+              </h3>
+              <p className="text-sm leading-relaxed text-slate-600">
+                اختر القسم الطبي أو المحافظة من القوائم أعلاه، أو اكتب اسم الطبيب لعرض النتائج
+                المطابقة والمواعيد المفتوحة مباشرة.
+              </p>
+            </div>
+
+            <div className="mt-6 grid grid-cols-1 divide-y divide-slate-200/80 border-y border-slate-200/80 sm:grid-cols-3 sm:divide-y-0 sm:divide-x sm:divide-x-reverse">
+              <div className="py-4 sm:py-5 sm:pl-5">
+                <p className="font-mono text-xs font-semibold tabular-nums text-blue-700">01.</p>
+                <p className="mt-1.5 font-display text-sm font-bold text-slate-900">
+                  حدد القسم والمنطقة
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                  استخدم قائمة الأقسام والمدن لتضييق نطاق البحث حسب موقعك.
+                </p>
+              </div>
+
+              <div className="py-4 sm:px-5 sm:py-5">
+                <p className="font-mono text-xs font-semibold tabular-nums text-blue-700">02.</p>
+                <p className="mt-1.5 font-display text-sm font-bold text-slate-900">
+                  قارن التقييم والكشف
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                  اطلع على المؤهلات وسنوات الخبرة وسعر الكشف بوضوح قبل الحجز.
+                </p>
+              </div>
+
+              <div className="py-4 sm:py-5 sm:pr-5">
+                <p className="font-mono text-xs font-semibold tabular-nums text-blue-700">03.</p>
+                <p className="mt-1.5 font-display text-sm font-bold text-slate-900">
+                  أكّد موعدك فوراً
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                  اختر الساعة المناسبة من مواعيد اليوم أو الغد بخطوة واحدة.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-slate-500">
+                تفضل استعراض الدليل مباشرة؟ اعرض قائمة الأطباء والمواعيد المفتوحة الآن.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchTriggered(true);
+                }}
+                className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white transition-colors duration-150 hover:bg-blue-800 whitespace-nowrap shrink-0"
+              >
+                <CalendarClock className="h-4 w-4" />
+                <span>عرض جميع الأطباء</span>
+                <ArrowLeft className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Visual Highlight Card */}
+          <div className="clinical-surface relative flex flex-col justify-between overflow-hidden rounded-2xl bg-white lg:col-span-5">
+            <div className="relative h-48 overflow-hidden bg-blue-50 sm:h-56 lg:flex-1">
+              {!previewImgFailed ? (
+                <img
+                  src={MEDIA_ASSETS.clinicHero}
+                  alt="عيادات دكتورى المجهزة لاستقبال المرضى"
+                  referrerPolicy="no-referrer"
+                  onError={() => setPreviewImgFailed(true)}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-blue-800 to-sky-700">
+                  <Stethoscope className="h-10 w-10 text-blue-100" />
+                </div>
+              )}
+              <div className="absolute inset-0 bg-gradient-to-t from-blue-950/75 via-blue-950/15 to-transparent" />
+              <div className="absolute inset-x-0 bottom-0 p-5 text-white">
+                <p className="text-[11px] font-medium text-sky-200">جاهز للحجز الفوري</p>
+                <p className="mt-0.5 font-display text-base font-bold">
+                  أطباء متخصصون وتقنيات تشخيص حديثة
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 bg-white px-5 py-4 text-xs text-slate-600">
+              <span>جميع المواعيد محدثة مباشرة من جداول العيادات</span>
+              <span className="font-mono font-semibold tabular-nums text-blue-700 whitespace-nowrap shrink-0">
+                {TODAY_ISO}
+              </span>
+            </div>
+          </div>
+        </section>
+      ) : visibleDoctors.length === 0 ? (
+        <section className="clinical-surface rounded-2xl p-10 text-center">
+          <Stethoscope className="mx-auto h-10 w-10 text-slate-300" />
+          <h3 className="mt-3 font-display text-base font-bold text-slate-900">
+            لم يتم العثور على طبيب مطابق لبحثك
+          </h3>
+          <p className="mt-1 text-xs text-slate-500">
+            {effectiveQuery
+              ? `لا توجد نتائج مطابقة لـ «${effectiveQuery}» ضمن الفلاتر المختارة.`
+              : selectedArea !== 'كل المناطق' && selectedCity !== 'كل المدن'
+                ? `لا يوجد أطباء متاحون حالياً في منطقة ${selectedArea} (${selectedCity}).`
+                : selectedCity !== 'كل المدن'
+                  ? `لا يوجد أطباء متاحون حالياً في ${selectedCity} ضمن القسم المختار.`
+                  : 'جرب تغيير القسم أو المدينة أو المنطقة لعرض الأطباء المتاحين.'}
+          </p>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+            {selectedArea !== 'كل المناطق' && selectedCity !== 'كل المدن' && (
+              <button
+                type="button"
+                onClick={() => setSelectedArea('كل المناطق')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-blue-700 bg-white px-4 py-2.5 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-50 whitespace-nowrap shrink-0"
+              >
+                <span>عرض أطباء {selectedCity}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
+            >
+              <span>مسح البحث</span>
+            </button>
+          </div>
+        </section>
+      ) : (
+        <div className="space-y-4">
+          {/* Active Search Results Header */}
+          <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+              <span className="font-display text-sm font-bold text-slate-900">نتائج البحث</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono font-semibold tabular-nums text-blue-800">
+                {filteredDoctors.length > MAX_SEARCH_RESULTS
+                  ? `عرض ${visibleDoctors.length} من أصل ${filteredDoctors.length} أطباء`
+                  : `${visibleDoctors.length} من ${allDoctors.length} أطباء`}
+              </span>
+              {selectedSpecialty !== 'الكل' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>القسم: {selectedSpecialty}</span>
+                </>
+              )}
+              {selectedCity !== 'كل المدن' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{selectedCity}</span>
+                </>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>مسح البحث</span>
+            </button>
+          </div>
+
+          <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            {visibleDoctors.map((doc) => {
+              const portraitUrl = DOCTOR_PORTRAITS[doc.id];
+              const portraitFailed = Boolean(failedPortraits[doc.id]);
+              const avail = doctorAvailability.get(doc.fullLabel);
+              const todayQuickSlots = avail?.todayOpen.slice(0, 4) ?? [];
+              const tomorrowQuickSlots =
+                todayQuickSlots.length === 0 ? (avail?.tomorrowOpen.slice(0, 4) ?? []) : [];
+              const displaySlots =
+                todayQuickSlots.length > 0 ? todayQuickSlots : tomorrowQuickSlots;
+              const displaySlotsDate = todayQuickSlots.length > 0 ? TODAY_ISO : TOMORROW_ISO;
+              const displaySlotsLabel =
+                todayQuickSlots.length > 0 ? 'مواعيد اليوم' : 'مواعيد الغد';
+
+              return (
+                <article
+                  key={doc.id}
+                  className="clinical-surface flex flex-col justify-between rounded-2xl p-5 transition-colors duration-150 hover:border-blue-600/40 sm:p-6"
+                >
+                  <div>
+                    {/* Top Header: Portrait + Identity */}
+                    <div className="flex items-start gap-4">
+                      <div className="h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+                        {portraitUrl && !portraitFailed ? (
+                          <img
+                            src={portraitUrl}
+                            alt={doc.name}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setFailedPortraits((prev) => ({ ...prev, [doc.id]: true }))
+                            }
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-blue-700 to-blue-900 font-display text-lg font-bold text-white">
+                            {getInitials(doc.name)}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <h3 className="font-display text-lg font-bold text-slate-900">
+                              {doc.name}
+                            </h3>
+                            <p className="text-xs font-medium text-blue-800">{doc.title}</p>
+                          </div>
+
+                          <div className="flex items-center gap-1 text-xs font-semibold text-slate-800">
+                            <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
+                            <span className="font-mono tabular-nums">{doc.rating.toFixed(1)}</span>
+                            <span className="font-mono text-[11px] font-normal tabular-nums text-slate-500">
+                              ({doc.reviewCount})
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Unboxed Metadata Row with typographic separators */}
+                        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+                          <span className="font-semibold text-slate-700">{doc.specialty}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin className="h-3.5 w-3.5 text-slate-400" />
+                            {doc.area}، {doc.city}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums">
+                            خبرة {doc.experienceYears} سنة
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Bio */}
+                    <p className="mt-4 text-xs leading-relaxed text-slate-600">{doc.bio}</p>
+
+                    {/* Fee & Next Available */}
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3.5 text-xs">
+                      <div className="flex items-center gap-1.5 text-slate-700">
+                        <Clock className="h-3.5 w-3.5 text-blue-700" />
+                        <span>أقرب موعد متاح:</span>
+                        <span className="font-mono font-semibold tabular-nums text-blue-800">
+                          {avail?.nextLabel}
+                        </span>
+                      </div>
+                      <div className="font-mono font-semibold tabular-nums text-slate-900">
+                        الكشف: {doc.consultationFee} ج.م
+                      </div>
+                    </div>
+
+                    {/* Interactive Open Slots */}
+                    {displaySlots.length > 0 && (
+                      <div className="mt-3.5 border-t border-slate-100 pt-3.5">
+                        <div className="mb-2 flex items-center justify-between text-[11px] text-slate-500">
+                          <span>{displaySlotsLabel} — اختر ساعة للحجز الفوري:</span>
+                          <span className="font-mono tabular-nums">{doc.workingHours}</span>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {displaySlots.map((slot) => (
+                            <button
+                              key={slot}
+                              type="button"
+                              onClick={() =>
+                                onBookDoctor({
+                                  doctorName: doc.fullLabel,
+                                  date: displaySlotsDate,
+                                  timeSlot: slot,
+                                  chairNumber: doc.chairNumber,
+                                  consultationFee: doc.consultationFee,
+                                  clinicProfile: doc,
+                                })
+                              }
+                              className="rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-1.5 font-mono text-xs font-semibold tabular-nums text-blue-900 transition-colors duration-150 hover:border-blue-700 hover:bg-blue-700 hover:text-white whitespace-nowrap shrink-0"
+                            >
+                              {slot}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Card Actions */}
+                  <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4">
+                    <button
+                      type="button"
+                      onClick={() => setActiveDoctorProfile(doc)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors duration-150 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    >
+                      <GraduationCap className="h-3.5 w-3.5 text-slate-500" />
+                      <span>الملف الكامل والمواعيد</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onBookDoctor({
+                          doctorName: doc.fullLabel,
+                          date: avail?.nextDate || TODAY_ISO,
+                          timeSlot: avail?.nextSlot,
+                          chairNumber: doc.chairNumber,
+                          consultationFee: doc.consultationFee,
+                          clinicProfile: doc,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white transition-colors duration-150 hover:bg-blue-800 whitespace-nowrap shrink-0"
+                    >
+                      <CalendarClock className="h-3.5 w-3.5" />
+                      <span>حجز مع {doc.name}</span>
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+        </div>
+      )}
+
+      {/* Doctor Full Profile Modal */}
+      {activeDoctorProfile && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="visitor-doctor-profile-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setActiveDoctorProfile(null);
+          }}
+        >
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4">
+              <div className="flex items-center gap-3.5">
+                <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+                  {DOCTOR_PORTRAITS[activeDoctorProfile.id] &&
+                  !failedPortraits[activeDoctorProfile.id] ? (
+                    <img
+                      src={DOCTOR_PORTRAITS[activeDoctorProfile.id]}
+                      alt={activeDoctorProfile.name}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center bg-blue-700 font-display text-base font-bold text-white">
+                      {getInitials(activeDoctorProfile.name)}
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <h2
+                    id="visitor-doctor-profile-title"
+                    className="font-display text-lg font-bold text-slate-900"
+                  >
+                    {activeDoctorProfile.name}
+                  </h2>
+                  <p className="text-xs font-medium text-blue-800">{activeDoctorProfile.title}</p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setActiveDoctorProfile(null)}
+                aria-label="إغلاق"
+                className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-5 p-6">
+              <div className="grid grid-cols-2 divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-slate-50/50 sm:grid-cols-4 sm:divide-y-0 sm:divide-x sm:divide-x-reverse">
+                <div className="px-4 py-3">
+                  <p className="text-[11px] text-slate-500">سعر الكشف</p>
+                  <p className="mt-1 font-mono text-sm font-bold tabular-nums text-slate-900">
+                    {activeDoctorProfile.consultationFee} ج.م
+                  </p>
+                </div>
+                <div className="px-4 py-3">
+                  <p className="text-[11px] text-slate-500">سنوات الخبرة</p>
+                  <p className="mt-1 font-mono text-sm font-bold tabular-nums text-slate-900">
+                    {activeDoctorProfile.experienceYears} سنة
+                  </p>
+                </div>
+                <div className="px-4 py-3">
+                  <p className="text-[11px] text-slate-500">التقييم</p>
+                  <p className="mt-1 font-mono text-sm font-bold tabular-nums text-slate-900">
+                    {activeDoctorProfile.rating.toFixed(1)} / 5
+                  </p>
+                </div>
+                <div className="px-4 py-3">
+                  <p className="text-[11px] text-slate-500">موقع العيادة</p>
+                  <p className="mt-1 text-xs font-semibold text-slate-900">
+                    {activeDoctorProfile.area} · {activeDoctorProfile.chairNumber}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="text-xs font-bold text-slate-900">المؤهلات والنبذة الطبية</h3>
+                <p className="text-xs font-medium text-blue-800">
+                  {activeDoctorProfile.qualifications}
+                </p>
+                <p className="text-xs leading-relaxed text-slate-600">
+                  {activeDoctorProfile.bio}
+                </p>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-xs text-slate-500">
+                  <span>أيام العمل: {activeDoctorProfile.workingDays}</span>
+                  <span>·</span>
+                  <span className="font-mono tabular-nums">
+                    الساعات: {activeDoctorProfile.workingHours}
+                  </span>
+                  <span>·</span>
+                  <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                    <Phone className="h-3 w-3" />
+                    {activeDoctorProfile.phone}
+                  </span>
+                </div>
+              </div>
+
+              {/* Today & Tomorrow Slots */}
+              {(() => {
+                const avail = doctorAvailability.get(activeDoctorProfile.fullLabel);
+                const todaySlots = avail?.todayOpen ?? [];
+                const tomorrowSlots = avail?.tomorrowOpen ?? [];
+                return (
+                  <div className="space-y-4 border-t border-slate-200 pt-4">
+                    <div>
+                      <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-blue-700" />
+                        <span>المواعيد المتاحة اليوم ({TODAY_ISO})</span>
+                      </p>
+                      {todaySlots.length === 0 ? (
+                        <p className="text-xs text-slate-500">
+                          لا توجد ساعات متاحة اليوم — يمكنك اختيار موعد غداً.
+                        </p>
+                      ) : (
+                        <div className="flex flex-wrap gap-2">
+                          {todaySlots.slice(0, 10).map((slot) => (
+                            <button
+                              key={`today-${slot}`}
+                              type="button"
+                              onClick={() => {
+                                const doc = activeDoctorProfile;
+                                setActiveDoctorProfile(null);
+                                onBookDoctor({
+                                  doctorName: doc.fullLabel,
+                                  date: TODAY_ISO,
+                                  timeSlot: slot,
+                                  chairNumber: doc.chairNumber,
+                                  consultationFee: doc.consultationFee,
+                                  clinicProfile: doc,
+                                });
+                              }}
+                              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-xs font-semibold tabular-nums text-slate-800 transition-colors duration-150 hover:border-blue-700 hover:bg-blue-700 hover:text-white whitespace-nowrap shrink-0"
+                            >
+                              {slot}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div>
+                      <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                        <CalendarClock className="h-3.5 w-3.5 text-blue-700" />
+                        <span>المواعيد المتاحة غداً ({TOMORROW_ISO})</span>
+                      </p>
+                      {tomorrowSlots.length === 0 ? (
+                        <p className="text-xs text-slate-500">لا توجد ساعات متاحة غداً.</p>
+                      ) : (
+                        <div className="flex flex-wrap gap-2">
+                          {tomorrowSlots.slice(0, 10).map((slot) => (
+                            <button
+                              key={`tomorrow-${slot}`}
+                              type="button"
+                              onClick={() => {
+                                const doc = activeDoctorProfile;
+                                setActiveDoctorProfile(null);
+                                onBookDoctor({
+                                  doctorName: doc.fullLabel,
+                                  date: TOMORROW_ISO,
+                                  timeSlot: slot,
+                                  chairNumber: doc.chairNumber,
+                                  consultationFee: doc.consultationFee,
+                                  clinicProfile: doc,
+                                });
+                              }}
+                              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-xs font-semibold tabular-nums text-slate-800 transition-colors duration-150 hover:border-blue-700 hover:bg-blue-700 hover:text-white whitespace-nowrap shrink-0"
+                            >
+                              {slot}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

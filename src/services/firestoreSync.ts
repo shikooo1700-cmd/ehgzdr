@@ -1,0 +1,1634 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getCountFromServer,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  startAfter,
+  updateDoc,
+  where,
+  writeBatch,
+  type DocumentData,
+  type QueryDocumentSnapshot,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import type { User } from 'firebase/auth';
+import { INITIAL_WORKSPACE_DATA } from '../data/seedData.ts';
+import { db, handleFirestoreError, OperationType } from '../firebase.ts';
+import type {
+  AccountApprovalStatus,
+  AuthUser,
+  BookingStatus,
+  ClinicExpense,
+  ClinicExpenseCategory,
+  ClinicType,
+  DailySummaryNotificationSettings,
+  DentalLab,
+  LabOrder,
+  LabOrderStatus,
+  MaintenanceCompany,
+  MaintenanceStatus,
+  MaintenanceTicket,
+  MaintenanceUrgency,
+  PatientBooking,
+  PlatformAggregateCounts,
+  ServiceEntityType,
+  ServiceReview,
+  SupplierCompany,
+  SupplyOrder,
+  SupplyOrderItem,
+  SupplyOrderStatus,
+  UserRole,
+  VisitType,
+  WorkspaceData,
+  XrayImageItem,
+} from '../types/dental.ts';
+
+export const USER_BOOKINGS_PAGE_SIZE = 150;
+export const USER_ORDERS_PAGE_SIZE = 100;
+export const ADMIN_PAGE_SIZE = 80;
+export const REVIEWS_PAGE_SIZE = 100;
+export const CLINIC_EXPENSES_LIMIT = 200;
+
+export type FirestoreCursor = QueryDocumentSnapshot<DocumentData> | null;
+
+export interface PaginationMeta {
+  lastDoc: FirestoreCursor;
+  hasMore: boolean;
+}
+
+function sanitizeXrayImages(items?: XrayImageItem[]): XrayImageItem[] {
+  if (!Array.isArray(items)) return [];
+  return items.slice(0, 10).map((item) => ({
+    id: clip(item.id, 64, `xray-${Date.now()}`),
+    title: clip(item.title, 120, 'صورة أشعة'),
+    url: clip(item.url, 400),
+    uploadedAt: clip(item.uploadedAt, 64, new Date().toISOString()),
+  }));
+}
+
+function sanitizeTeeth(teeth?: number[]): number[] {
+  if (!Array.isArray(teeth)) return [];
+  return Array.from(
+    new Set(
+      teeth.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 11 && n <= 85)
+    )
+  )
+    .sort((a, b) => a - b)
+    .slice(0, 32);
+}
+
+function clip(value: string | undefined, max: number, fallback = ''): string {
+  const str = (value ?? fallback).trim();
+  return str.length > max ? str.slice(0, max) : str;
+}
+
+function uidPrefix(uid: string): string {
+  return uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 12) || 'usr';
+}
+
+function sanitizeId(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '-');
+  return cleaned.slice(0, 120) || `id-${Date.now()}`;
+}
+
+function toIsoTimestamp(val: unknown): string {
+  if (
+    val &&
+    typeof val === 'object' &&
+    'toDate' in val &&
+    typeof (val as { toDate: () => Date }).toDate === 'function'
+  ) {
+    return (val as { toDate: () => Date }).toDate().toISOString();
+  }
+  if (typeof val === 'string') return val;
+  return new Date().toISOString();
+}
+
+function mapDocToBooking(d: QueryDocumentSnapshot<DocumentData>, includeOwner = false): PatientBooking {
+  const data = d.data();
+  const base: PatientBooking = {
+    id: String(data.id || d.id),
+    patientName: String(data.patientName || ''),
+    patientPhone: String(data.patientPhone || ''),
+    patientNationalId:
+      typeof data.patientNationalId === 'string' && data.patientNationalId.trim()
+        ? data.patientNationalId.trim()
+        : undefined,
+    patientAge: typeof data.patientAge === 'number' ? data.patientAge : undefined,
+    doctorName: String(data.doctorName || ''),
+    chairNumber: String(data.chairNumber || 'عيادة 1'),
+    date: String(data.date || ''),
+    timeSlot: String(data.timeSlot || ''),
+    visitType: data.visitType as VisitType | undefined,
+    procedure: String(data.procedure || ''),
+    treatmentSite:
+      typeof data.treatmentSite === 'string' && data.treatmentSite.trim()
+        ? data.treatmentSite
+        : undefined,
+    treatmentTeeth: Array.isArray(data.treatmentTeeth)
+      ? sanitizeTeeth(data.treatmentTeeth as number[])
+      : undefined,
+    treatmentColor:
+      typeof data.treatmentColor === 'string' && data.treatmentColor.trim()
+        ? data.treatmentColor
+        : undefined,
+    treatmentCost: typeof data.treatmentCost === 'number' ? data.treatmentCost : 0,
+    paidAmount: typeof data.paidAmount === 'number' ? data.paidAmount : 0,
+    status: data.status as BookingStatus,
+    source: data.source as PatientBooking['source'],
+    notes: typeof data.notes === 'string' ? data.notes : undefined,
+    xrayImages: Array.isArray(data.xrayImages) ? (data.xrayImages as XrayImageItem[]) : undefined,
+    whatsappReminderSent: Boolean(data.whatsappReminderSent),
+    whatsappReminderSentAt:
+      typeof data.whatsappReminderSentAt === 'string' ? data.whatsappReminderSentAt : undefined,
+    createdAt: toIsoTimestamp(data.createdAt),
+  };
+  if (includeOwner && typeof data.ownerId === 'string') {
+    base.ownerId = data.ownerId;
+  }
+  return base;
+}
+
+function mapDocToAuthUser(d: QueryDocumentSnapshot<DocumentData>): AuthUser {
+  const data = d.data();
+  const role = (data.role as UserRole) || 'doctor';
+  const clinicType: ClinicType | undefined =
+    role === 'doctor' && (data.clinicType === 'single' || data.clinicType === 'polyclinic')
+      ? (data.clinicType as ClinicType)
+      : undefined;
+  return {
+    id: String(data.uid || d.id),
+    role,
+    clinicType,
+    fullName: String(data.displayName || 'مستخدم'),
+    entityName: String(data.entityName || 'عيادة مسجلة عبر Google'),
+    email: '',
+    phone: String(data.phone || ''),
+    approvalStatus: (data.approvalStatus as AccountApprovalStatus) || 'pending',
+    rejectionReason: typeof data.rejectionReason === 'string' ? data.rejectionReason : undefined,
+    createdAt: toIsoTimestamp(data.createdAt),
+    reviewedAt: toIsoTimestamp(data.updatedAt),
+  };
+}
+
+function mapDocToServiceReview(d: QueryDocumentSnapshot<DocumentData>): ServiceReview {
+  const data = d.data();
+  return {
+    id: String(data.id || d.id),
+    ownerId: String(data.ownerId || ''),
+    authorName: String(data.authorName || 'طبيب'),
+    authorEntity:
+      typeof data.authorEntity === 'string' && data.authorEntity.trim()
+        ? data.authorEntity.trim()
+        : undefined,
+    entityType: data.entityType as ServiceEntityType,
+    entityId: String(data.entityId || ''),
+    entityName: String(data.entityName || ''),
+    rating: Math.max(1, Math.min(5, Math.round(Number(data.rating) || 5))),
+    comment: String(data.comment || ''),
+    createdAt: toIsoTimestamp(data.createdAt),
+    updatedAt: data.updatedAt ? toIsoTimestamp(data.updatedAt) : undefined,
+  };
+}
+
+export const ADMIN_BOOTSTRAP_EMAIL = 'shikooo1700@gmail.com';
+
+export interface FirestoreApprovalResult {
+  approvalStatus: AccountApprovalStatus;
+  role: UserRole;
+  fullName?: string;
+  clinicType?: ClinicType;
+  entityName?: string;
+  phone?: string;
+  rejectionReason?: string;
+  workspaceSeeded?: boolean;
+}
+
+export interface EnsureUserProfileOptions {
+  role?: UserRole;
+  fullName?: string;
+  clinicType?: ClinicType;
+  entityName?: string;
+  phone?: string;
+}
+
+export async function ensureUserProfiles(
+  user: User,
+  options: EnsureUserProfileOptions | UserRole = 'doctor'
+): Promise<FirestoreApprovalResult> {
+  const opts: EnsureUserProfileOptions =
+    typeof options === 'string' ? { role: options } : options;
+  const requestedRole: UserRole =
+    opts.role && ['doctor', 'company', 'supplier'].includes(opts.role) ? opts.role : 'doctor';
+  const requestedClinicType: ClinicType | undefined =
+    requestedRole === 'doctor'
+      ? opts.clinicType === 'polyclinic'
+        ? 'polyclinic'
+        : opts.clinicType === 'single'
+          ? 'single'
+          : undefined
+      : undefined;
+
+  const isBootstrapAdmin =
+    Boolean(user.emailVerified) && user.email?.trim().toLowerCase() === ADMIN_BOOTSTRAP_EMAIL;
+  const userDocRef = doc(db, 'users', user.uid);
+  const privateDocRef = doc(db, 'users', user.uid, 'private', 'profile');
+  const explicitFullName = typeof opts.fullName === 'string' ? opts.fullName.trim() : '';
+  const fallbackDisplayName = clip(
+    explicitFullName || user.displayName || user.email?.split('@')[0],
+    120,
+    'طبيب العيادة'
+  );
+  const email = clip(user.email || '', 160, 'user@sanad.dental');
+  const defaultEntityName =
+    requestedRole === 'doctor'
+      ? requestedClinicType === 'polyclinic'
+        ? `مركز ${fallbackDisplayName}`
+        : `عيادة ${fallbackDisplayName}`
+      : requestedRole === 'company'
+        ? `شركة ${fallbackDisplayName}`
+        : `توريدات ${fallbackDisplayName}`;
+  const requestedEntity = clip(opts.entityName, 140, defaultEntityName);
+  const requestedPhone = clip(opts.phone || user.phoneNumber || '', 30, '');
+
+  let resolvedRole: UserRole = isBootstrapAdmin ? 'admin' : requestedRole;
+  let approvalStatus: AccountApprovalStatus = isBootstrapAdmin ? 'approved' : 'pending';
+  let resolvedClinicType: ClinicType | undefined =
+    resolvedRole === 'doctor' ? requestedClinicType || 'single' : undefined;
+  let resolvedDisplayName = fallbackDisplayName;
+  let resolvedEntityName = isBootstrapAdmin ? 'إدارة منصة دكتورى' : requestedEntity;
+  let resolvedPhone = requestedPhone;
+  let rejectionReason: string | undefined;
+  let workspaceSeeded = isBootstrapAdmin;
+
+  try {
+    const existingUser = await getDoc(userDocRef);
+    if (!existingUser.exists()) {
+      const payload: Record<string, unknown> = {
+        uid: user.uid,
+        displayName: resolvedDisplayName,
+        entityName: resolvedEntityName,
+        role: resolvedRole,
+        approvalStatus,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (resolvedRole === 'doctor' && resolvedClinicType) {
+        payload.clinicType = resolvedClinicType;
+      }
+      if (resolvedPhone) {
+        payload.phone = resolvedPhone;
+      }
+      await setDoc(userDocRef, payload);
+    } else {
+      const data = existingUser.data();
+      const existingRole = data.role as UserRole | undefined;
+      const existingStatus = data.approvalStatus as AccountApprovalStatus | undefined;
+      const existingClinicType: ClinicType | undefined =
+        data.clinicType === 'single' || data.clinicType === 'polyclinic'
+          ? (data.clinicType as ClinicType)
+          : undefined;
+      resolvedRole = isBootstrapAdmin ? 'admin' : existingRole || requestedRole;
+      approvalStatus = isBootstrapAdmin ? 'approved' : existingStatus || 'pending';
+      resolvedClinicType =
+        resolvedRole === 'doctor' ? existingClinicType || requestedClinicType : undefined;
+      const existingName =
+        typeof data.displayName === 'string' && data.displayName.trim()
+          ? data.displayName.trim()
+          : '';
+      resolvedDisplayName = clip(
+        explicitFullName || existingName || user.displayName || user.email?.split('@')[0],
+        120,
+        'طبيب العيادة'
+      );
+      resolvedEntityName =
+        typeof data.entityName === 'string' && data.entityName.trim()
+          ? data.entityName.trim()
+          : resolvedEntityName;
+      resolvedPhone =
+        typeof data.phone === 'string' && data.phone.trim() ? data.phone.trim() : resolvedPhone;
+      rejectionReason =
+        typeof data.rejectionReason === 'string' && data.rejectionReason.trim()
+          ? data.rejectionReason.trim()
+          : undefined;
+
+      if (existingStatus && (!isBootstrapAdmin || existingStatus === 'approved')) {
+        const needsNameUpdate = resolvedDisplayName !== existingName;
+        const needsClinicTypeUpdate =
+          resolvedRole === 'doctor' && !existingClinicType && Boolean(requestedClinicType);
+        if (needsNameUpdate || needsClinicTypeUpdate) {
+          const updatePayload: Record<string, unknown> = {
+            displayName: resolvedDisplayName,
+            updatedAt: serverTimestamp(),
+          };
+          if (needsClinicTypeUpdate && requestedClinicType) {
+            updatePayload.clinicType = requestedClinicType;
+          }
+          await updateDoc(userDocRef, updatePayload);
+        }
+      } else if (isBootstrapAdmin) {
+        await updateDoc(userDocRef, {
+          displayName: resolvedDisplayName,
+          role: 'admin',
+          approvalStatus: 'approved',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+  }
+
+  try {
+    const existingPrivate = await getDoc(privateDocRef);
+    if (!existingPrivate.exists()) {
+      await setDoc(privateDocRef, {
+        uid: user.uid,
+        displayName: resolvedDisplayName,
+        email,
+        role: resolvedRole,
+        workspaceSeeded: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const priv = existingPrivate.data();
+      workspaceSeeded = Boolean(priv.workspaceSeeded);
+      if (priv.displayName !== resolvedDisplayName || priv.email !== email) {
+        await updateDoc(privateDocRef, {
+          displayName: resolvedDisplayName,
+          email,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}/private/profile`);
+  }
+
+  return {
+    approvalStatus,
+    role: resolvedRole,
+    fullName: resolvedDisplayName,
+    clinicType: resolvedClinicType,
+    entityName: resolvedEntityName,
+    phone: resolvedPhone,
+    rejectionReason,
+    workspaceSeeded,
+  };
+}
+
+export function subscribeFirestoreRegistrations(
+  onUpdate: (users: AuthUser[], meta?: PaginationMeta) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'users'),
+    orderBy('createdAt', 'desc'),
+    limit(ADMIN_PAGE_SIZE)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map(mapDocToAuthUser)
+        .filter((u) => u.role !== 'admin')
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+      onUpdate(list, {
+        lastDoc,
+        hasMore: snap.docs.length === ADMIN_PAGE_SIZE,
+      });
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'users')
+  );
+}
+
+export async function loadMoreAdminRegistrations(
+  cursor: QueryDocumentSnapshot<DocumentData>
+): Promise<{ users: AuthUser[]; meta: PaginationMeta }> {
+  try {
+    const q = query(
+      collection(db, 'users'),
+      orderBy('createdAt', 'desc'),
+      startAfter(cursor),
+      limit(ADMIN_PAGE_SIZE)
+    );
+    const snap = await getDocs(q);
+    const users = snap.docs.map(mapDocToAuthUser).filter((u) => u.role !== 'admin');
+    const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+    return {
+      users,
+      meta: { lastDoc, hasMore: snap.docs.length === ADMIN_PAGE_SIZE },
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'users');
+  }
+}
+
+export function subscribeAdminPlatformBookings(
+  onUpdate: (bookings: PatientBooking[], meta?: PaginationMeta) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'bookings'),
+    orderBy('createdAt', 'desc'),
+    limit(ADMIN_PAGE_SIZE)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapDocToBooking(d, true))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+      onUpdate(list, {
+        lastDoc,
+        hasMore: snap.docs.length === ADMIN_PAGE_SIZE,
+      });
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'bookings')
+  );
+}
+
+export async function loadMoreAdminBookings(
+  cursor: QueryDocumentSnapshot<DocumentData>
+): Promise<{ bookings: PatientBooking[]; meta: PaginationMeta }> {
+  try {
+    const q = query(
+      collection(db, 'bookings'),
+      orderBy('createdAt', 'desc'),
+      startAfter(cursor),
+      limit(ADMIN_PAGE_SIZE)
+    );
+    const snap = await getDocs(q);
+    const bookings = snap.docs.map((d) => mapDocToBooking(d, true));
+    const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+    return {
+      bookings,
+      meta: { lastDoc, hasMore: snap.docs.length === ADMIN_PAGE_SIZE },
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'bookings');
+  }
+}
+
+export async function fetchPlatformAggregateCounts(): Promise<PlatformAggregateCounts> {
+  try {
+    const usersCol = collection(db, 'users');
+    const bookingsCol = collection(db, 'bookings');
+    const [
+      totalUsersSnap,
+      pendingUsersSnap,
+      approvedUsersSnap,
+      rejectedUsersSnap,
+      totalBookingsSnap,
+      cancelledBookingsSnap,
+    ] = await Promise.all([
+      getCountFromServer(usersCol),
+      getCountFromServer(query(usersCol, where('approvalStatus', '==', 'pending'))),
+      getCountFromServer(query(usersCol, where('approvalStatus', '==', 'approved'))),
+      getCountFromServer(query(usersCol, where('approvalStatus', '==', 'rejected'))),
+      getCountFromServer(bookingsCol),
+      getCountFromServer(query(bookingsCol, where('status', '==', 'ملغي'))),
+    ]);
+
+    return {
+      totalUsers: totalUsersSnap.data().count,
+      pendingUsers: pendingUsersSnap.data().count,
+      approvedUsers: approvedUsersSnap.data().count,
+      rejectedUsers: rejectedUsersSnap.data().count,
+      totalBookings: totalBookingsSnap.data().count,
+      cancelledBookings: cancelledBookingsSnap.data().count,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'platform_aggregates');
+  }
+}
+
+export async function updateFirestoreUserApproval(
+  uid: string,
+  action: 'approve' | 'reject',
+  rejectionReason?: string
+): Promise<void> {
+  const userDocRef = doc(db, 'users', uid);
+  const approvalStatus: AccountApprovalStatus = action === 'approve' ? 'approved' : 'rejected';
+  const payload: Record<string, unknown> = {
+    approvalStatus,
+    updatedAt: serverTimestamp(),
+  };
+  if (action === 'reject' && rejectionReason?.trim()) {
+    payload.rejectionReason = clip(rejectionReason, 300);
+  }
+  try {
+    await updateDoc(userDocRef, payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
+export async function updateFirestoreUserProfile(
+  uid: string,
+  updates: {
+    displayName?: string;
+    entityName?: string;
+    phone?: string;
+    clinicType?: ClinicType;
+  }
+): Promise<{
+  displayName?: string;
+  entityName?: string;
+  phone?: string;
+  clinicType?: ClinicType;
+}> {
+  const userDocRef = doc(db, 'users', uid);
+  const privateDocRef = doc(db, 'users', uid, 'private', 'profile');
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  const result: {
+    displayName?: string;
+    entityName?: string;
+    phone?: string;
+    clinicType?: ClinicType;
+  } = {};
+
+  if (typeof updates.displayName === 'string' && updates.displayName.trim()) {
+    const cleanName = clip(updates.displayName, 120);
+    payload.displayName = cleanName;
+    result.displayName = cleanName;
+  }
+  if (typeof updates.entityName === 'string' && updates.entityName.trim()) {
+    const cleanEntity = clip(updates.entityName, 140);
+    payload.entityName = cleanEntity;
+    result.entityName = cleanEntity;
+  }
+  if (typeof updates.phone === 'string') {
+    const cleanPhone = clip(updates.phone, 30, '');
+    payload.phone = cleanPhone;
+    result.phone = cleanPhone;
+  }
+  if (updates.clinicType === 'single' || updates.clinicType === 'polyclinic') {
+    payload.clinicType = updates.clinicType;
+    result.clinicType = updates.clinicType;
+  }
+
+  try {
+    await updateDoc(userDocRef, payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+  }
+
+  if (result.displayName) {
+    try {
+      await updateDoc(privateDocRef, {
+        displayName: result.displayName,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${uid}/private/profile`);
+    }
+  }
+
+  return result;
+}
+
+function selectCompactStarterBookings(): typeof INITIAL_WORKSPACE_DATA.bookings {
+  const picks: typeof INITIAL_WORKSPACE_DATA.bookings = [];
+  const usedIds = new Set<string>();
+  const addMatch = (predicate: (b: (typeof INITIAL_WORKSPACE_DATA.bookings)[number]) => boolean) => {
+    const found = INITIAL_WORKSPACE_DATA.bookings.find((b) => !usedIds.has(b.id) && predicate(b));
+    if (found) {
+      usedIds.add(found.id);
+      picks.push(found);
+    }
+  };
+
+  addMatch((b) => Boolean(b.xrayImages?.length && b.treatmentTeeth?.length));
+  addMatch((b) => b.id.startsWith('bk-prev-'));
+  addMatch((b) => b.id.startsWith('bk-week-'));
+  addMatch((b) => b.status === 'مؤكد' && Boolean(b.patientNationalId));
+
+  for (const b of INITIAL_WORKSPACE_DATA.bookings) {
+    if (picks.length >= 7) break;
+    if (!usedIds.has(b.id)) {
+      usedIds.add(b.id);
+      picks.push(b);
+    }
+  }
+  return picks;
+}
+
+export async function seedUserFirestoreIfEmpty(
+  uid: string,
+  alreadySeeded = false
+): Promise<void> {
+  if (alreadySeeded) return;
+
+  const prefix = uidPrefix(uid);
+  const bookingsProbeQuery = query(
+    collection(db, 'bookings'),
+    where('ownerId', '==', uid),
+    limit(1)
+  );
+
+  let existingSnap;
+  try {
+    existingSnap = await getDocs(bookingsProbeQuery);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'bookings');
+  }
+
+  if (!existingSnap.empty) {
+    try {
+      await updateDoc(doc(db, 'users', uid, 'private', 'profile'), {
+        workspaceSeeded: true,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // sentinel update is best-effort
+    }
+    return;
+  }
+
+  const batch = writeBatch(db);
+
+  // Seed <= 10 starter documents total (7 bookings + 1 supplyOrder + 1 ticket + 1 labOrder)
+  // Suppliers are shared globally via INITIAL_WORKSPACE_DATA and only persisted per-user on rename.
+  for (const b of selectCompactStarterBookings()) {
+    const docId = sanitizeId(`${prefix}_${b.id}`);
+    const payload: Record<string, unknown> = {
+      id: docId,
+      ownerId: uid,
+      patientName: clip(b.patientName, 120),
+      patientPhone: clip(b.patientPhone, 30),
+      doctorName: clip(b.doctorName, 140),
+      chairNumber: clip(b.chairNumber, 60),
+      date: clip(b.date, 20),
+      timeSlot: clip(b.timeSlot, 10),
+      procedure: clip(b.procedure, 200),
+      treatmentCost: b.treatmentCost ?? 500,
+      paidAmount: b.paidAmount ?? 0,
+      status: b.status,
+      source: b.source,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (b.patientNationalId) payload.patientNationalId = clip(b.patientNationalId, 30);
+    if (typeof b.patientAge === 'number') payload.patientAge = b.patientAge;
+    if (b.visitType) payload.visitType = b.visitType;
+    if (b.treatmentSite) payload.treatmentSite = clip(b.treatmentSite, 120);
+    if (b.treatmentTeeth && b.treatmentTeeth.length > 0) {
+      payload.treatmentTeeth = sanitizeTeeth(b.treatmentTeeth);
+    }
+    if (b.treatmentColor) payload.treatmentColor = clip(b.treatmentColor, 20);
+    if (b.notes) payload.notes = clip(b.notes, 1000);
+    if (b.xrayImages && b.xrayImages.length > 0) {
+      payload.xrayImages = sanitizeXrayImages(b.xrayImages);
+    }
+    batch.set(doc(db, 'bookings', docId), payload);
+  }
+
+  const starterOrder = INITIAL_WORKSPACE_DATA.supplyOrders[0];
+  if (starterOrder) {
+    const docId = sanitizeId(`${prefix}_${starterOrder.id}`);
+    const payload: Record<string, unknown> = {
+      id: docId,
+      ownerId: uid,
+      supplierId: starterOrder.supplierId,
+      supplierName: clip(starterOrder.supplierName, 140),
+      items: starterOrder.items.slice(0, 25),
+      totalAmount: starterOrder.totalAmount,
+      status: starterOrder.status,
+      deliveryAddress: clip(starterOrder.deliveryAddress, 240),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (starterOrder.notes) payload.notes = clip(starterOrder.notes, 800);
+    batch.set(doc(db, 'supplyOrders', docId), payload);
+  }
+
+  const starterTicket = INITIAL_WORKSPACE_DATA.maintenanceTickets[0];
+  if (starterTicket) {
+    const docId = sanitizeId(`${prefix}_${starterTicket.id}`);
+    batch.set(doc(db, 'maintenanceTickets', docId), {
+      id: docId,
+      ownerId: uid,
+      companyId: starterTicket.companyId,
+      companyName: clip(starterTicket.companyName, 140),
+      equipmentType: clip(starterTicket.equipmentType, 120),
+      equipmentBrand: clip(starterTicket.equipmentBrand, 120),
+      urgency: starterTicket.urgency,
+      preferredDate: clip(starterTicket.preferredDate, 20),
+      description: clip(starterTicket.description, 1000),
+      status: starterTicket.status,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  const starterLab = INITIAL_WORKSPACE_DATA.labOrders[0];
+  if (starterLab) {
+    const docId = sanitizeId(`${prefix}_${starterLab.id}`);
+    const payload: Record<string, unknown> = {
+      id: docId,
+      ownerId: uid,
+      labId: starterLab.labId,
+      labName: clip(starterLab.labName, 140),
+      patientName: clip(starterLab.patientName, 120),
+      toothNumbers: clip(starterLab.toothNumbers, 80),
+      material: clip(starterLab.material, 100),
+      shade: clip(starterLab.shade, 40),
+      digitalImpression: starterLab.digitalImpression,
+      dueDate: clip(starterLab.dueDate, 20),
+      unitCount: starterLab.unitCount,
+      estimatedCost: starterLab.estimatedCost,
+      status: starterLab.status,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (starterLab.notes) payload.notes = clip(starterLab.notes, 1000);
+    batch.set(doc(db, 'labOrders', docId), payload);
+  }
+
+  batch.update(doc(db, 'users', uid, 'private', 'profile'), {
+    workspaceSeeded: true,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'workspace_seed_batch');
+  }
+}
+
+async function loadMergedUserSuppliers(uid: string): Promise<SupplierCompany[]> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'suppliers'), where('ownerId', '==', uid), limit(30))
+    );
+    if (snap.empty) {
+      return INITIAL_WORKSPACE_DATA.suppliers;
+    }
+    const overridesById = new Map<string, Partial<SupplierCompany>>();
+    for (const d of snap.docs) {
+      const data = d.data();
+      const supId = String(data.id || d.id);
+      overridesById.set(supId, {
+        name: typeof data.name === 'string' && data.name.trim() ? data.name.trim() : undefined,
+      });
+    }
+    return INITIAL_WORKSPACE_DATA.suppliers.map((sup) => {
+      const override = overridesById.get(sup.id);
+      return override?.name ? { ...sup, name: override.name } : sup;
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'suppliers');
+  }
+}
+
+export function subscribeUserWorkspace(
+  uid: string,
+  staticDirectories: {
+    maintenanceCompanies: MaintenanceCompany[];
+    labs: DentalLab[];
+  },
+  onUpdate: (updater: (prev: WorkspaceData | null) => WorkspaceData) => void,
+  onBookingsPagination?: (meta: PaginationMeta) => void
+): Unsubscribe {
+  const makeBase = (prev: WorkspaceData | null): WorkspaceData => ({
+    suppliers: prev?.suppliers || INITIAL_WORKSPACE_DATA.suppliers,
+    maintenanceCompanies: staticDirectories.maintenanceCompanies,
+    labs: staticDirectories.labs,
+    bookings: prev?.bookings || [],
+    supplyOrders: prev?.supplyOrders || [],
+    maintenanceTickets: prev?.maintenanceTickets || [],
+    labOrders: prev?.labOrders || [],
+  });
+
+  let cancelled = false;
+  void loadMergedUserSuppliers(uid).then((suppliers) => {
+    if (!cancelled) {
+      onUpdate((prev) => ({ ...makeBase(prev), suppliers }));
+    }
+  });
+
+  const unsubBookings = onSnapshot(
+    query(collection(db, 'bookings'), where('ownerId', '==', uid), limit(USER_BOOKINGS_PAGE_SIZE)),
+    (snap) => {
+      const bookings = snap.docs
+        .map((d) => mapDocToBooking(d, false))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+      onBookingsPagination?.({
+        lastDoc,
+        hasMore: snap.docs.length === USER_BOOKINGS_PAGE_SIZE,
+      });
+
+      onUpdate((prev) => ({ ...makeBase(prev), bookings }));
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'bookings')
+  );
+
+  const unsubSupplyOrders = onSnapshot(
+    query(collection(db, 'supplyOrders'), where('ownerId', '==', uid), limit(USER_ORDERS_PAGE_SIZE)),
+    (snap) => {
+      const supplyOrders: SupplyOrder[] = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: String(data.id || d.id),
+            supplierId: String(data.supplierId || ''),
+            supplierName: String(data.supplierName || ''),
+            items: Array.isArray(data.items) ? data.items : [],
+            totalAmount: Number(data.totalAmount || 0),
+            status: data.status as SupplyOrderStatus,
+            deliveryAddress: String(data.deliveryAddress || ''),
+            notes: typeof data.notes === 'string' ? data.notes : undefined,
+            createdAt: toIsoTimestamp(data.createdAt),
+          };
+        })
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+      onUpdate((prev) => ({ ...makeBase(prev), supplyOrders }));
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'supplyOrders')
+  );
+
+  const unsubTickets = onSnapshot(
+    query(
+      collection(db, 'maintenanceTickets'),
+      where('ownerId', '==', uid),
+      limit(USER_ORDERS_PAGE_SIZE)
+    ),
+    (snap) => {
+      const maintenanceTickets: MaintenanceTicket[] = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: String(data.id || d.id),
+            companyId: String(data.companyId || ''),
+            companyName: String(data.companyName || ''),
+            equipmentType: String(data.equipmentType || ''),
+            equipmentBrand: String(data.equipmentBrand || ''),
+            urgency: data.urgency as MaintenanceUrgency,
+            preferredDate: String(data.preferredDate || ''),
+            description: String(data.description || ''),
+            status: data.status as MaintenanceStatus,
+            createdAt: toIsoTimestamp(data.createdAt),
+          };
+        })
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+      onUpdate((prev) => ({ ...makeBase(prev), maintenanceTickets }));
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'maintenanceTickets')
+  );
+
+  const unsubLabs = onSnapshot(
+    query(collection(db, 'labOrders'), where('ownerId', '==', uid), limit(USER_ORDERS_PAGE_SIZE)),
+    (snap) => {
+      const labOrders: LabOrder[] = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: String(data.id || d.id),
+            labId: String(data.labId || ''),
+            labName: String(data.labName || ''),
+            patientName: String(data.patientName || ''),
+            toothNumbers: String(data.toothNumbers || ''),
+            material: String(data.material || ''),
+            shade: String(data.shade || ''),
+            digitalImpression: Boolean(data.digitalImpression),
+            dueDate: String(data.dueDate || ''),
+            unitCount: Number(data.unitCount || 1),
+            estimatedCost: Number(data.estimatedCost || 0),
+            notes: typeof data.notes === 'string' ? data.notes : undefined,
+            status: data.status as LabOrderStatus,
+            createdAt: toIsoTimestamp(data.createdAt),
+          };
+        })
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+      onUpdate((prev) => ({ ...makeBase(prev), labOrders }));
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'labOrders')
+  );
+
+  return () => {
+    cancelled = true;
+    unsubBookings();
+    unsubSupplyOrders();
+    unsubTickets();
+    unsubLabs();
+  };
+}
+
+export async function loadMoreUserBookings(
+  uid: string,
+  cursor: QueryDocumentSnapshot<DocumentData>
+): Promise<{ bookings: PatientBooking[]; meta: PaginationMeta }> {
+  try {
+    const q = query(
+      collection(db, 'bookings'),
+      where('ownerId', '==', uid),
+      startAfter(cursor),
+      limit(USER_BOOKINGS_PAGE_SIZE)
+    );
+    const snap = await getDocs(q);
+    const bookings = snap.docs.map((d) => mapDocToBooking(d, false));
+    const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+    return {
+      bookings,
+      meta: { lastDoc, hasMore: snap.docs.length === USER_BOOKINGS_PAGE_SIZE },
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'bookings');
+  }
+}
+
+export async function createFirestoreBooking(
+  uid: string,
+  payload: {
+    patientName: string;
+    patientPhone: string;
+    patientNationalId?: string;
+    patientAge?: number;
+    doctorName: string;
+    chairNumber: string;
+    date: string;
+    timeSlot: string;
+    visitType?: VisitType;
+    procedure: string;
+    treatmentSite?: string;
+    treatmentTeeth?: number[];
+    treatmentColor?: string;
+    treatmentCost?: number;
+    paidAmount?: number;
+    source: 'استقبال العيادة' | 'حجز إلكتروني';
+    notes?: string;
+  }
+): Promise<PatientBooking> {
+  const id = sanitizeId(`bk-${Date.now()}`);
+  const treatmentCost = Math.max(0, Math.min(1000000, payload.treatmentCost ?? 500));
+  const paidAmount = Math.max(0, Math.min(treatmentCost, payload.paidAmount ?? 0));
+  const docData: Record<string, unknown> = {
+    id,
+    ownerId: uid,
+    patientName: clip(payload.patientName, 120),
+    patientPhone: clip(payload.patientPhone, 30),
+    doctorName: clip(payload.doctorName, 140),
+    chairNumber: clip(payload.chairNumber || 'عيادة 1', 60),
+    date: clip(payload.date, 20),
+    timeSlot: clip(payload.timeSlot, 10),
+    procedure: clip(payload.procedure || payload.visitType || 'كشف جديد', 200),
+    treatmentCost,
+    paidAmount,
+    status: 'مؤكد',
+    source: payload.source,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (payload.patientNationalId?.trim()) {
+    docData.patientNationalId = clip(payload.patientNationalId, 30);
+  }
+  if (typeof payload.patientAge === 'number' && !Number.isNaN(payload.patientAge)) {
+    docData.patientAge = Math.max(0, Math.min(120, payload.patientAge));
+  }
+  if (payload.visitType) docData.visitType = payload.visitType;
+  if (payload.treatmentSite?.trim()) docData.treatmentSite = clip(payload.treatmentSite, 120);
+  if (payload.treatmentTeeth && payload.treatmentTeeth.length > 0) {
+    docData.treatmentTeeth = sanitizeTeeth(payload.treatmentTeeth);
+  }
+  if (payload.treatmentColor?.trim()) docData.treatmentColor = clip(payload.treatmentColor, 20);
+  if (payload.notes?.trim()) docData.notes = clip(payload.notes, 1000);
+
+  try {
+    await setDoc(doc(db, 'bookings', id), docData);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `bookings/${id}`);
+  }
+
+  return {
+    id,
+    patientName: String(docData.patientName),
+    patientPhone: String(docData.patientPhone),
+    patientNationalId: docData.patientNationalId as string | undefined,
+    patientAge: docData.patientAge as number | undefined,
+    doctorName: String(docData.doctorName),
+    chairNumber: String(docData.chairNumber),
+    date: String(docData.date),
+    timeSlot: String(docData.timeSlot),
+    visitType: payload.visitType,
+    procedure: String(docData.procedure),
+    treatmentSite: docData.treatmentSite as string | undefined,
+    treatmentTeeth: docData.treatmentTeeth as number[] | undefined,
+    treatmentColor: docData.treatmentColor as string | undefined,
+    treatmentCost,
+    paidAmount,
+    status: 'مؤكد',
+    source: payload.source,
+    notes: docData.notes as string | undefined,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+const BOOKING_DATE_REGEX = /^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/;
+const BOOKING_TIME_REGEX = /^([01]?[0-9]|2[0-3]):[0-5][0-9]$/;
+
+export async function updateFirestoreBooking(
+  id: string,
+  updates: Partial<{
+    status: BookingStatus;
+    date: string;
+    timeSlot: string;
+    patientNationalId: string;
+    paidAmount: number;
+    treatmentCost: number;
+    treatmentSite: string;
+    treatmentTeeth: number[];
+    treatmentColor: string;
+    xrayImages: XrayImageItem[];
+    whatsappReminderSent: boolean;
+    whatsappReminderSentAt: string;
+  }>
+): Promise<void> {
+  const path = `bookings/${id}`;
+  const cleanUpdates: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (updates.status !== undefined) cleanUpdates.status = updates.status;
+  if (typeof updates.date === 'string') {
+    const cleanDate = updates.date.trim();
+    if (!BOOKING_DATE_REGEX.test(cleanDate)) {
+      throw new Error('صيغة التاريخ غير صالحة.');
+    }
+    cleanUpdates.date = cleanDate;
+  }
+  if (typeof updates.timeSlot === 'string') {
+    const cleanTime = updates.timeSlot.trim();
+    if (!BOOKING_TIME_REGEX.test(cleanTime)) {
+      throw new Error('صيغة الوقت غير صالحة.');
+    }
+    cleanUpdates.timeSlot = cleanTime;
+  }
+  if (typeof updates.patientNationalId === 'string') {
+    cleanUpdates.patientNationalId = clip(updates.patientNationalId, 30);
+  }
+  if (typeof updates.treatmentCost === 'number') {
+    cleanUpdates.treatmentCost = Math.max(0, Math.min(1000000, updates.treatmentCost));
+  }
+  if (typeof updates.paidAmount === 'number') {
+    cleanUpdates.paidAmount = Math.max(0, Math.min(1000000, updates.paidAmount));
+  }
+  if (typeof updates.treatmentSite === 'string') {
+    cleanUpdates.treatmentSite = clip(updates.treatmentSite, 120);
+  }
+  if (Array.isArray(updates.treatmentTeeth)) {
+    cleanUpdates.treatmentTeeth = sanitizeTeeth(updates.treatmentTeeth);
+  }
+  if (typeof updates.treatmentColor === 'string') {
+    cleanUpdates.treatmentColor = clip(updates.treatmentColor, 20);
+  }
+  if (updates.xrayImages !== undefined) {
+    cleanUpdates.xrayImages = sanitizeXrayImages(updates.xrayImages);
+  }
+  if (typeof updates.whatsappReminderSent === 'boolean') {
+    cleanUpdates.whatsappReminderSent = updates.whatsappReminderSent;
+  }
+  if (typeof updates.whatsappReminderSentAt === 'string') {
+    cleanUpdates.whatsappReminderSentAt = clip(updates.whatsappReminderSentAt, 64);
+  }
+
+  try {
+    await updateDoc(doc(db, 'bookings', id), cleanUpdates);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteFirestoreBooking(id: string): Promise<void> {
+  const path = `bookings/${id}`;
+  try {
+    await deleteDoc(doc(db, 'bookings', id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function renameFirestoreSupplier(
+  uid: string,
+  supplierId: string,
+  name: string
+): Promise<void> {
+  const docId = sanitizeId(`${uidPrefix(uid)}_${supplierId}`);
+  const path = `suppliers/${docId}`;
+  const docRef = doc(db, 'suppliers', docId);
+  const cleanName = clip(name, 140);
+
+  try {
+    const existing = await getDoc(docRef);
+    if (existing.exists()) {
+      await updateDoc(docRef, {
+        name: cleanName,
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    const template = INITIAL_WORKSPACE_DATA.suppliers.find((s) => s.id === supplierId);
+    if (!template) return;
+
+    await setDoc(docRef, {
+      id: template.id,
+      ownerId: uid,
+      name: cleanName,
+      city: clip(template.city, 80),
+      area: clip(template.area, 80),
+      specialties: template.specialties.slice(0, 10).map((s) => clip(s, 80)),
+      deliverySpeed: clip(template.deliverySpeed, 100),
+      rating: template.rating,
+      reviewCount: template.reviewCount,
+      verified: template.verified,
+      minOrder: template.minOrder,
+      phone: clip(template.phone, 30),
+      description: clip(template.description, 600),
+      catalog: template.catalog.slice(0, 20),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function createFirestoreSupplyOrder(
+  uid: string,
+  payload: {
+    supplierId: string;
+    supplierName: string;
+    items: SupplyOrderItem[];
+    deliveryAddress: string;
+    notes?: string;
+  }
+): Promise<void> {
+  const id = sanitizeId(`ord-${Date.now()}`);
+  const items = payload.items.slice(0, 25);
+  const totalAmount = items.reduce((sum, item) => sum + item.price * item.qty, 0);
+  const docData: Record<string, unknown> = {
+    id,
+    ownerId: uid,
+    supplierId: sanitizeId(payload.supplierId),
+    supplierName: clip(payload.supplierName, 140),
+    items,
+    totalAmount,
+    status: 'جديد',
+    deliveryAddress: clip(payload.deliveryAddress, 240),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (payload.notes?.trim()) docData.notes = clip(payload.notes, 800);
+
+  try {
+    await setDoc(doc(db, 'supplyOrders', id), docData);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `supplyOrders/${id}`);
+  }
+}
+
+export async function updateFirestoreSupplyStatus(
+  id: string,
+  status: SupplyOrderStatus
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'supplyOrders', id), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `supplyOrders/${id}`);
+  }
+}
+
+export async function createFirestoreMaintenanceTicket(
+  uid: string,
+  payload: {
+    companyId: string;
+    companyName: string;
+    equipmentType: string;
+    equipmentBrand: string;
+    urgency: MaintenanceUrgency;
+    preferredDate: string;
+    description: string;
+  }
+): Promise<void> {
+  const id = sanitizeId(`tkt-${Date.now()}`);
+  try {
+    await setDoc(doc(db, 'maintenanceTickets', id), {
+      id,
+      ownerId: uid,
+      companyId: sanitizeId(payload.companyId),
+      companyName: clip(payload.companyName, 140),
+      equipmentType: clip(payload.equipmentType, 120),
+      equipmentBrand: clip(payload.equipmentBrand, 120),
+      urgency: payload.urgency,
+      preferredDate: clip(payload.preferredDate, 20),
+      description: clip(payload.description, 1000),
+      status: 'مفتوح',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `maintenanceTickets/${id}`);
+  }
+}
+
+export async function updateFirestoreMaintenanceStatus(
+  id: string,
+  status: MaintenanceStatus
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'maintenanceTickets', id), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `maintenanceTickets/${id}`);
+  }
+}
+
+export async function createFirestoreLabOrder(
+  uid: string,
+  payload: {
+    labId: string;
+    labName: string;
+    patientName: string;
+    toothNumbers: string;
+    material: string;
+    shade: string;
+    digitalImpression: boolean;
+    dueDate: string;
+    unitCount: number;
+    estimatedCost: number;
+    notes?: string;
+  }
+): Promise<void> {
+  const id = sanitizeId(`labo-${Date.now()}`);
+  const docData: Record<string, unknown> = {
+    id,
+    ownerId: uid,
+    labId: sanitizeId(payload.labId),
+    labName: clip(payload.labName, 140),
+    patientName: clip(payload.patientName, 120),
+    toothNumbers: clip(payload.toothNumbers, 80),
+    material: clip(payload.material, 100),
+    shade: clip(payload.shade, 40),
+    digitalImpression: Boolean(payload.digitalImpression),
+    dueDate: clip(payload.dueDate, 20),
+    unitCount: Math.max(1, Math.min(32, payload.unitCount)),
+    estimatedCost: Math.max(0, Math.min(1000000, payload.estimatedCost)),
+    status: 'مرسل للمعمل',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (payload.notes?.trim()) docData.notes = clip(payload.notes, 1000);
+
+  try {
+    await setDoc(doc(db, 'labOrders', id), docData);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `labOrders/${id}`);
+  }
+}
+
+export async function updateFirestoreLabStatus(
+  id: string,
+  status: LabOrderStatus
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'labOrders', id), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `labOrders/${id}`);
+  }
+}
+
+export async function fetchClinicExpenses(uid: string): Promise<ClinicExpense[]> {
+  try {
+    const q = query(
+      collection(db, 'clinicExpenses'),
+      where('ownerId', '==', uid),
+      limit(CLINIC_EXPENSES_LIMIT)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          id: String(data.id || d.id),
+          ownerId: typeof data.ownerId === 'string' ? data.ownerId : uid,
+          title: String(data.title || ''),
+          category: data.category as ClinicExpenseCategory,
+          amount: Number(data.amount || 0),
+          date: String(data.date || ''),
+          createdAt: toIsoTimestamp(data.createdAt),
+        };
+      })
+      .sort((a, b) => b.date.localeCompare(a.date));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'clinicExpenses');
+  }
+}
+
+export async function createFirestoreClinicExpense(
+  uid: string,
+  payload: {
+    title: string;
+    category: ClinicExpenseCategory;
+    amount: number;
+    date: string;
+  }
+): Promise<ClinicExpense> {
+  const id = sanitizeId(`exp-${Date.now()}`);
+  const cleanDate = payload.date.trim();
+  if (!BOOKING_DATE_REGEX.test(cleanDate)) {
+    throw new Error('صيغة تاريخ المصروف غير صالحة.');
+  }
+  const cleanTitle = clip(payload.title, 160, 'مصروف عيادة');
+  const cleanAmount = Math.max(0.01, Math.min(10000000, Number(payload.amount)));
+
+  try {
+    await setDoc(doc(db, 'clinicExpenses', id), {
+      id,
+      ownerId: uid,
+      title: cleanTitle,
+      category: payload.category,
+      amount: cleanAmount,
+      date: cleanDate,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `clinicExpenses/${id}`);
+  }
+
+  return {
+    id,
+    ownerId: uid,
+    title: cleanTitle,
+    category: payload.category,
+    amount: cleanAmount,
+    date: cleanDate,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+export async function deleteFirestoreClinicExpense(id: string): Promise<void> {
+  const safeId = sanitizeId(id);
+  try {
+    await deleteDoc(doc(db, 'clinicExpenses', safeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `clinicExpenses/${safeId}`);
+  }
+}
+
+export async function fetchServiceReviews(): Promise<ServiceReview[]> {
+  try {
+    const q = query(
+      collection(db, 'serviceReviews'),
+      where('rating', '>=', 1),
+      where('rating', '<=', 5),
+      orderBy('rating', 'desc'),
+      limit(REVIEWS_PAGE_SIZE)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map(mapDocToServiceReview)
+      .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'serviceReviews');
+  }
+}
+
+export function subscribeServiceReviews(
+  onUpdate: (reviews: ServiceReview[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'serviceReviews'),
+    where('rating', '>=', 1),
+    where('rating', '<=', 5),
+    orderBy('rating', 'desc'),
+    limit(REVIEWS_PAGE_SIZE)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const reviews = snap.docs
+        .map(mapDocToServiceReview)
+        .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt));
+      onUpdate(reviews);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'serviceReviews')
+  );
+}
+
+export async function upsertFirestoreServiceReview(
+  uid: string,
+  payload: {
+    authorName: string;
+    authorEntity?: string;
+    entityType: ServiceEntityType;
+    entityId: string;
+    entityName: string;
+    rating: number;
+    comment: string;
+  }
+): Promise<void> {
+  const safeEntityId = sanitizeId(payload.entityId);
+  const id = sanitizeId(`${uidPrefix(uid)}_${payload.entityType}_${safeEntityId}`);
+  const rating = Math.max(1, Math.min(5, Math.round(payload.rating)));
+  const docRef = doc(db, 'serviceReviews', id);
+  const existingSnap = await getDoc(docRef);
+
+  const cleanAuthorName = clip(payload.authorName, 120, 'طبيب العيادة');
+  const cleanAuthorEntity = payload.authorEntity?.trim()
+    ? clip(payload.authorEntity, 140)
+    : undefined;
+  const cleanEntityName = clip(payload.entityName, 140);
+  const cleanComment = clip(payload.comment, 600);
+
+  try {
+    if (existingSnap.exists()) {
+      const updatePayload: Record<string, unknown> = {
+        rating,
+        comment: cleanComment,
+        authorName: cleanAuthorName,
+        entityName: cleanEntityName,
+        updatedAt: serverTimestamp(),
+      };
+      if (cleanAuthorEntity) {
+        updatePayload.authorEntity = cleanAuthorEntity;
+      }
+      await updateDoc(docRef, updatePayload);
+    } else {
+      const createPayload: Record<string, unknown> = {
+        id,
+        ownerId: uid,
+        authorName: cleanAuthorName,
+        entityType: payload.entityType,
+        entityId: safeEntityId,
+        entityName: cleanEntityName,
+        rating,
+        comment: cleanComment,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (cleanAuthorEntity) {
+        createPayload.authorEntity = cleanAuthorEntity;
+      }
+      await setDoc(docRef, createPayload);
+    }
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      existingSnap.exists() ? OperationType.UPDATE : OperationType.CREATE,
+      `serviceReviews/${id}`
+    );
+  }
+}
+
+export async function deleteFirestoreServiceReview(reviewId: string): Promise<void> {
+  const safeId = sanitizeId(reviewId);
+  try {
+    await deleteDoc(doc(db, 'serviceReviews', safeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `serviceReviews/${safeId}`);
+  }
+}
+
+const SCHEDULE_TIME_REGEX = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+
+function normalizeScheduleTime(value?: string): string {
+  const candidate = (value ?? '').trim();
+  return SCHEDULE_TIME_REGEX.test(candidate) ? candidate : '08:30';
+}
+
+export function subscribeDailySummarySettings(
+  uid: string,
+  onUpdate: (settings: DailySummaryNotificationSettings | null) => void
+): Unsubscribe {
+  const path = `users/${uid}/notificationSettings/dailySummary`;
+  const docRef = doc(db, 'users', uid, 'notificationSettings', 'dailySummary');
+  return onSnapshot(
+    docRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(null);
+        return;
+      }
+      const data = snap.data();
+      onUpdate({
+        id: 'dailySummary',
+        ownerId: String(data.ownerId || uid),
+        enabled: Boolean(data.enabled),
+        scheduleTime: normalizeScheduleTime(
+          typeof data.scheduleTime === 'string' ? data.scheduleTime : undefined
+        ),
+        includeFinancials:
+          typeof data.includeFinancials === 'boolean' ? data.includeFinancials : true,
+        lastSentDate:
+          typeof data.lastSentDate === 'string' && data.lastSentDate.trim()
+            ? clip(data.lastSentDate, 20)
+            : undefined,
+        lastSentAt:
+          typeof data.lastSentAt === 'string' && data.lastSentAt.trim()
+            ? clip(data.lastSentAt, 64)
+            : undefined,
+        lastSummaryTitle:
+          typeof data.lastSummaryTitle === 'string' && data.lastSummaryTitle.trim()
+            ? clip(data.lastSummaryTitle, 140)
+            : undefined,
+        lastSummaryBody:
+          typeof data.lastSummaryBody === 'string' && data.lastSummaryBody.trim()
+            ? clip(data.lastSummaryBody, 600)
+            : undefined,
+      });
+    },
+    (err) => handleFirestoreError(err, OperationType.GET, path)
+  );
+}
+
+export async function saveDailySummarySettings(
+  uid: string,
+  settings: {
+    enabled: boolean;
+    scheduleTime: string;
+    includeFinancials: boolean;
+    lastSentDate?: string;
+    lastSentAt?: string;
+    lastSummaryTitle?: string;
+    lastSummaryBody?: string;
+  }
+): Promise<void> {
+  const path = `users/${uid}/notificationSettings/dailySummary`;
+  const docRef = doc(db, 'users', uid, 'notificationSettings', 'dailySummary');
+  const scheduleTime = normalizeScheduleTime(settings.scheduleTime);
+
+  const optionalFields: Record<string, string> = {};
+  if (settings.lastSentDate?.trim()) {
+    optionalFields.lastSentDate = clip(settings.lastSentDate, 20);
+  }
+  if (settings.lastSentAt?.trim()) {
+    optionalFields.lastSentAt = clip(settings.lastSentAt, 64);
+  }
+  if (settings.lastSummaryTitle?.trim()) {
+    optionalFields.lastSummaryTitle = clip(settings.lastSummaryTitle, 140);
+  }
+  if (settings.lastSummaryBody?.trim()) {
+    optionalFields.lastSummaryBody = clip(settings.lastSummaryBody, 600);
+  }
+
+  let existsInDb = false;
+  try {
+    const existingSnap = await getDoc(docRef);
+    existsInDb = existingSnap.exists();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+
+  try {
+    if (!existsInDb) {
+      await setDoc(docRef, {
+        id: 'dailySummary',
+        ownerId: uid,
+        enabled: Boolean(settings.enabled),
+        scheduleTime,
+        includeFinancials: Boolean(settings.includeFinancials),
+        ...optionalFields,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(docRef, {
+        enabled: Boolean(settings.enabled),
+        scheduleTime,
+        includeFinancials: Boolean(settings.includeFinancials),
+        ...optionalFields,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      existsInDb ? OperationType.UPDATE : OperationType.CREATE,
+      path
+    );
+  }
+}

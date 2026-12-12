@@ -1,0 +1,289 @@
+export type BookingStatus = 'مؤكد' | 'في الانتظار' | 'قيد الكشف' | 'مكتمل' | 'ملغي';
+
+export type VisitType = 'كشف جديد' | 'متابعة';
+
+export type SupplyOrderStatus = 'جديد' | 'قيد التجهيز' | 'في الطريق' | 'تم التسليم';
+
+export type MaintenanceUrgency = 'طارئ' | 'عاجل' | 'صيانة دورية';
+
+export type MaintenanceStatus = 'مفتوح' | 'تم تعيين مهندس' | 'جاري الإصلاح' | 'مكتمل';
+
+export type LabOrderStatus = 'مرسل للمعمل' | 'قيد التصنيع' | 'جاهز للتسليم' | 'تم الاستلام';
+
+export interface SupplyProduct {
+  id: string;
+  name: string;
+  brand: string;
+  category: string;
+  unit: string;
+  price: number;
+  inStock: boolean;
+}
+
+export interface SupplierCompany {
+  id: string;
+  name: string;
+  city: string;
+  area: string;
+  specialties: string[];
+  deliverySpeed: string;
+  rating: number;
+  reviewCount: number;
+  verified: boolean;
+  minOrder: number;
+  phone: string;
+  description: string;
+  catalog: SupplyProduct[];
+}
+
+export interface MaintenancePackage {
+  id: string;
+  title: string;
+  price: number;
+  includes: string;
+}
+
+export interface MaintenanceCompany {
+  id: string;
+  name: string;
+  city: string;
+  responseTime: string;
+  warrantyMonths: number;
+  rating: number;
+  reviewCount: number;
+  emergency24h: boolean;
+  phone: string;
+  description: string;
+  supportedEquipment: string[];
+  servicePackages: MaintenancePackage[];
+}
+
+export interface LabServicePrice {
+  id: string;
+  serviceName: string;
+  material: string;
+  pricePerUnit: number;
+  warrantyYears: number;
+}
+
+export interface DentalLab {
+  id: string;
+  name: string;
+  city: string;
+  turnaroundDays: number;
+  digitalScanSupport: boolean;
+  rating: number;
+  reviewCount: number;
+  phone: string;
+  description: string;
+  specialties: string[];
+  pricing: LabServicePrice[];
+}
+
+export interface XrayImageItem {
+  id: string;
+  title: string;
+  url: string;
+  uploadedAt: string;
+}
+
+export interface PatientBooking {
+  id: string;
+  ownerId?: string;
+  patientName: string;
+  patientPhone: string;
+  patientNationalId?: string;
+  patientAge?: number;
+  doctorName: string;
+  chairNumber: string;
+  date: string;
+  timeSlot: string;
+  visitType?: VisitType;
+  procedure: string;
+  treatmentSite?: string;
+  treatmentTeeth?: number[];
+  treatmentColor?: string;
+  treatmentCost?: number;
+  paidAmount?: number;
+  status: BookingStatus;
+  source: 'استقبال العيادة' | 'حجز إلكتروني';
+  notes?: string;
+  xrayImages?: XrayImageItem[];
+  whatsappReminderSent?: boolean;
+  whatsappReminderSentAt?: string;
+  createdAt: string;
+}
+
+export interface SupplyOrderItem {
+  productId: string;
+  name: string;
+  unit: string;
+  qty: number;
+  price: number;
+}
+
+export interface SupplyOrder {
+  id: string;
+  ownerId?: string;
+  supplierId: string;
+  supplierName: string;
+  items: SupplyOrderItem[];
+  totalAmount: number;
+  status: SupplyOrderStatus;
+  deliveryAddress: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface MaintenanceTicket {
+  id: string;
+  ownerId?: string;
+  companyId: string;
+  companyName: string;
+  equipmentType: string;
+  equipmentBrand: string;
+  urgency: MaintenanceUrgency;
+  preferredDate: string;
+  description: string;
+  status: MaintenanceStatus;
+  createdAt: string;
+}
+
+export interface LabOrder {
+  id: string;
+  ownerId?: string;
+  labId: string;
+  labName: string;
+  patientName: string;
+  toothNumbers: string;
+  material: string;
+  shade: string;
+  digitalImpression: boolean;
+  dueDate: string;
+  unitCount: number;
+  estimatedCost: number;
+  notes?: string;
+  status: LabOrderStatus;
+  createdAt: string;
+}
+
+export interface WorkspaceData {
+  suppliers: SupplierCompany[];
+  maintenanceCompanies: MaintenanceCompany[];
+  labs: DentalLab[];
+  bookings: PatientBooking[];
+  supplyOrders: SupplyOrder[];
+  maintenanceTickets: MaintenanceTicket[];
+  labOrders: LabOrder[];
+}
+
+export type NavSection =
+  | 'home'
+  | 'stats'
+  | 'bookings'
+  | 'patients'
+  | 'suppliers'
+  | 'maintenance'
+  | 'labs'
+  | 'requests'
+  | 'development'
+  | 'approvals';
+
+export type UserRole = 'doctor' | 'company' | 'supplier' | 'admin';
+
+export type ClinicType = 'single' | 'polyclinic';
+
+export type AccountApprovalStatus = 'pending' | 'approved' | 'rejected';
+
+export interface AuthUser {
+  id: string;
+  role: UserRole;
+  fullName: string;
+  entityName: string;
+  email: string;
+  phone: string;
+  clinicType?: ClinicType;
+  companyType?: 'maintenance' | 'lab';
+  approvalStatus?: AccountApprovalStatus;
+  reviewedAt?: string;
+  rejectionReason?: string;
+  createdAt: string;
+}
+
+export interface DoctorProfile {
+  id: string;
+  fullLabel: string;
+  name: string;
+  title: string;
+  specialty: string;
+  city: string;
+  area: string;
+  chairNumber: string;
+  experienceYears: number;
+  consultationFee: number;
+  rating: number;
+  reviewCount: number;
+  workingDays: string;
+  workingHours: string;
+  languages: string[];
+  qualifications: string;
+  bio: string;
+  phone: string;
+}
+
+export type ServiceEntityType = 'supplier' | 'lab' | 'maintenance';
+
+export interface ServiceReview {
+  id: string;
+  ownerId: string;
+  authorName: string;
+  authorEntity?: string;
+  entityType: ServiceEntityType;
+  entityId: string;
+  entityName: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface DailySummaryNotificationSettings {
+  id: string;
+  ownerId: string;
+  enabled: boolean;
+  scheduleTime: string;
+  includeFinancials: boolean;
+  lastSentDate?: string;
+  lastSentAt?: string;
+  lastSummaryTitle?: string;
+  lastSummaryBody?: string;
+}
+
+export interface DailyPushToast {
+  title: string;
+  body: string;
+  sentAt: string;
+  deliveredViaBrowser: boolean;
+  isAutomatic: boolean;
+}
+
+export type ClinicExpenseCategory = 'إيجار' | 'رواتب' | 'صيانة' | 'مرافق' | 'أخرى';
+
+export interface ClinicExpense {
+  id: string;
+  ownerId?: string;
+  title: string;
+  category: ClinicExpenseCategory;
+  amount: number;
+  date: string;
+  createdAt?: string;
+}
+
+export interface PlatformAggregateCounts {
+  totalUsers: number;
+  pendingUsers: number;
+  approvedUsers: number;
+  rejectedUsers: number;
+  totalBookings: number;
+  cancelledBookings: number;
+}

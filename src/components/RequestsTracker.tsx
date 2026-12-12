@@ -1,0 +1,261 @@
+import { useEffect, useState } from 'react';
+import type {
+  LabOrder,
+  LabOrderStatus,
+  MaintenanceStatus,
+  MaintenanceTicket,
+  SupplyOrder,
+  SupplyOrderStatus,
+} from '../types/dental.ts';
+import { StatusText } from './StatusText.tsx';
+
+export type RequestsTab = 'supplies' | 'maintenance' | 'labs';
+
+interface RequestsTrackerProps {
+  supplyOrders: SupplyOrder[];
+  maintenanceTickets: MaintenanceTicket[];
+  labOrders: LabOrder[];
+  initialTab?: RequestsTab;
+  onUpdateSupplyStatus: (id: string, status: SupplyOrderStatus) => Promise<void>;
+  onUpdateMaintenanceStatus: (id: string, status: MaintenanceStatus) => Promise<void>;
+  onUpdateLabStatus: (id: string, status: LabOrderStatus) => Promise<void>;
+}
+
+export function RequestsTracker({
+  supplyOrders,
+  maintenanceTickets,
+  labOrders,
+  initialTab = 'supplies',
+  onUpdateSupplyStatus,
+  onUpdateMaintenanceStatus,
+  onUpdateLabStatus,
+}: RequestsTrackerProps) {
+  const [activeTab, setActiveTab] = useState<RequestsTab>(initialTab);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+  return (
+    <div className="space-y-5">
+      {/* Clean Underline Tabs */}
+      <div className="flex flex-wrap items-center gap-6 border-b border-slate-200/80 pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('supplies')}
+          className={`relative pb-3 -mb-3.5 text-sm font-semibold transition-colors whitespace-nowrap ${
+            activeTab === 'supplies'
+              ? 'border-b-2 border-teal-700 text-teal-900'
+              : 'text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          طلبات الخامات ({supplyOrders.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('maintenance')}
+          className={`relative pb-3 -mb-3.5 text-sm font-semibold transition-colors whitespace-nowrap ${
+            activeTab === 'maintenance'
+              ? 'border-b-2 border-teal-700 text-teal-900'
+              : 'text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          بلاغات الصيانة ({maintenanceTickets.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('labs')}
+          className={`relative pb-3 -mb-3.5 text-sm font-semibold transition-colors whitespace-nowrap ${
+            activeTab === 'labs'
+              ? 'border-b-2 border-teal-700 text-teal-900'
+              : 'text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          حالات المعامل ({labOrders.length})
+        </button>
+      </div>
+
+      {/* Supply Orders Table */}
+      {activeTab === 'supplies' && (
+        <div className="clinical-surface overflow-hidden rounded-2xl">
+          {supplyOrders.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500">
+              لا توجد طلبات توريد حالياً.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-right text-xs sm:text-sm">
+                <thead className="border-b border-slate-200/80 bg-slate-50/80 text-xs font-semibold text-slate-600">
+                  <tr>
+                    <th className="px-4 py-3.5 whitespace-nowrap">شركة التوريد</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap">الأصناف</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap">الإجمالي</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap">الحالة</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap">تحديث</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {supplyOrders.map((order) => (
+                    <tr key={order.id} className="transition-colors hover:bg-slate-50/80">
+                      <td className="px-4 py-3.5 font-semibold text-slate-900">
+                        {order.supplierName}
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-slate-600">
+                        {order.items.map((it) => `${it.name} (×${it.qty})`).join(' · ')}
+                      </td>
+                      <td className="px-4 py-3.5 font-mono text-xs font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                        {order.totalAmount.toLocaleString('en-US')} ج.م
+                      </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <StatusText status={order.status} />
+                      </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <select
+                          value={order.status}
+                          onChange={(e) =>
+                            onUpdateSupplyStatus(order.id, e.target.value as SupplyOrderStatus)
+                          }
+                          aria-label={`تحديث حالة طلب ${order.id}`}
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-teal-600"
+                        >
+                          <option value="جديد">جديد</option>
+                          <option value="قيد التجهيز">قيد التجهيز</option>
+                          <option value="في الطريق">في الطريق</option>
+                          <option value="تم التسليم">تم التسليم</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Maintenance Tickets Table */}
+      {activeTab === 'maintenance' && (
+        <div className="clinical-surface overflow-hidden rounded-2xl">
+          {maintenanceTickets.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500">
+              لا توجد بلاغات صيانة حالياً.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-right text-sm">
+                <thead className="border-b border-slate-200/80 bg-slate-50/80 text-xs font-semibold text-slate-600">
+                  <tr>
+                    <th className="px-4 py-3.5 whitespace-nowrap">الجهاز</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap">شركة الصيانة</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap">الأولوية</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap">الحالة</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap">تحديث</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {maintenanceTickets.map((tkt) => (
+                    <tr key={tkt.id} className="transition-colors hover:bg-slate-50/80">
+                      <td className="px-4 py-3.5">
+                        <div className="font-semibold text-slate-900">{tkt.equipmentType}</div>
+                        <div className="text-xs text-slate-500">{tkt.equipmentBrand}</div>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs font-medium text-slate-800">
+                        {tkt.companyName}
+                      </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <StatusText status={tkt.urgency} />
+                      </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <StatusText status={tkt.status} />
+                      </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <select
+                          value={tkt.status}
+                          onChange={(e) =>
+                            onUpdateMaintenanceStatus(tkt.id, e.target.value as MaintenanceStatus)
+                          }
+                          aria-label={`تحديث حالة بلاغ ${tkt.id}`}
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-teal-600"
+                        >
+                          <option value="مفتوح">مفتوح</option>
+                          <option value="تم تعيين مهندس">تم تعيين مهندس</option>
+                          <option value="جاري الإصلاح">جاري الإصلاح</option>
+                          <option value="مكتمل">مكتمل</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Lab Orders Table */}
+      {activeTab === 'labs' && (
+        <div className="clinical-surface overflow-hidden rounded-2xl">
+          {labOrders.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500">
+              لا توجد حالات معامل حالياً.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-right text-sm">
+                <thead className="border-b border-slate-200/80 bg-slate-50/80 text-xs font-semibold text-slate-600">
+                  <tr>
+                    <th className="px-4 py-3.5 whitespace-nowrap">المريض</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap">المعمل</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap">الخامة</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap">التكلفة</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap">الحالة</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap">تحديث</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {labOrders.map((order) => (
+                    <tr key={order.id} className="transition-colors hover:bg-slate-50/80">
+                      <td className="px-4 py-3.5">
+                        <div className="font-semibold text-slate-900">{order.patientName}</div>
+                        <div className="font-mono text-xs tabular-nums text-slate-500">
+                          أسنان {order.toothNumbers}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs font-medium text-slate-800">
+                        {order.labName}
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-slate-600">
+                        {order.material} · {order.shade}
+                      </td>
+                      <td className="px-4 py-3.5 font-mono text-xs font-semibold tabular-nums text-teal-700 whitespace-nowrap">
+                        {order.estimatedCost.toLocaleString('en-US')} ج.م
+                      </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <StatusText status={order.status} />
+                      </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <select
+                          value={order.status}
+                          onChange={(e) =>
+                            onUpdateLabStatus(order.id, e.target.value as LabOrderStatus)
+                          }
+                          aria-label={`تحديث حالة معمل ${order.id}`}
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-teal-600"
+                        >
+                          <option value="مرسل للمعمل">مرسل للمعمل</option>
+                          <option value="قيد التصنيع">قيد التصنيع</option>
+                          <option value="جاهز للتسليم">جاهز للتسليم</option>
+                          <option value="تم الاستلام">تم الاستلام</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

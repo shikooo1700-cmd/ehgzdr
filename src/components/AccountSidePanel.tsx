@@ -1,0 +1,762 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  Building2,
+  Clock,
+  Lock,
+  LogIn,
+  LogOut,
+  Mail,
+  Package,
+  ShieldCheck,
+  Stethoscope,
+  UserCheck,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import type { AuthUser, ClinicType, NavSection, UserRole } from '../types/dental.ts';
+import type { RequestsTab } from './RequestsTracker.tsx';
+
+export type AuthPortalMode = 'login' | 'register';
+
+export interface GoogleSignInOptions {
+  role: UserRole;
+  fullName?: string;
+  clinicType?: ClinicType;
+  entityName?: string;
+  phone?: string;
+}
+
+export interface EmailRegisterOptions {
+  role: UserRole;
+  fullName: string;
+  entityName: string;
+  phone: string;
+  email: string;
+  password: string;
+}
+
+interface AccountSidePanelProps {
+  isOpen: boolean;
+  initialRole: UserRole;
+  currentUser: AuthUser | null;
+  authNotice?: string;
+  onClose: () => void;
+  onLogout: () => Promise<void>;
+  onGoogleSignIn: (options: GoogleSignInOptions) => Promise<void>;
+  onEmailSignIn: (email: string, password: string) => Promise<void>;
+  onEmailRegister: (options: EmailRegisterOptions) => Promise<void>;
+  isCloudSynced?: boolean;
+  onNavigateWorkspace: (section: NavSection, reqTab?: RequestsTab) => void;
+}
+
+const ROLE_OPTIONS: Array<{
+  id: UserRole;
+  label: string;
+  nameLabel: string;
+  namePlaceholder: string;
+  entityLabel: string;
+  entityPlaceholder: string;
+  icon: typeof Stethoscope;
+}> = [
+  {
+    id: 'doctor',
+    label: 'طبيب',
+    nameLabel: 'اسم الطبيب الكامل',
+    namePlaceholder: 'مثال: د. أحمد محمود',
+    entityLabel: 'اسم العيادة / المركز',
+    entityPlaceholder: 'مثال: عيادة سَنَد التخصصية',
+    icon: Stethoscope,
+  },
+  {
+    id: 'company',
+    label: 'شركة صيانة / معمل',
+    nameLabel: 'اسم المسؤول الكامل',
+    namePlaceholder: 'مثال: م. خالد سعيد',
+    entityLabel: 'اسم الشركة أو المعمل',
+    entityPlaceholder: 'مثال: بايو تك للصيانة الطبية',
+    icon: Building2,
+  },
+  {
+    id: 'supplier',
+    label: 'مورد خامات',
+    nameLabel: 'اسم المسؤول الكامل',
+    namePlaceholder: 'مثال: أ. كريم حسن',
+    entityLabel: 'اسم شركة التوريد',
+    entityPlaceholder: 'مثال: النخبة للتجهيزات الطبية',
+    icon: Package,
+  },
+];
+
+const ROLE_LABELS: Record<UserRole, string> = {
+  doctor: 'طبيب',
+  company: 'شركة صيانة / معمل',
+  supplier: 'مورد خامات',
+  admin: 'أدمن المنصة',
+};
+
+function GoogleMark() {
+  return (
+    <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#ffffff"
+        d="M21.35 11.1h-9.17v2.98h5.27c-.23 1.24-.93 2.29-1.98 2.99v2.48h3.2c1.87-1.72 2.95-4.26 2.95-7.25 0-.41-.04-.81-.11-1.2z"
+      />
+      <path
+        fill="#ffffff"
+        fillOpacity="0.9"
+        d="M12.18 22c2.68 0 4.93-.89 6.57-2.41l-3.2-2.48c-.89.6-2.02.95-3.37.95-2.59 0-4.79-1.75-5.57-4.1H3.3v2.56C4.93 19.77 8.29 22 12.18 22z"
+      />
+      <path
+        fill="#ffffff"
+        fillOpacity="0.8"
+        d="M6.61 13.96a5.96 5.96 0 0 1 0-3.92V7.48H3.3a9.98 9.98 0 0 0 0 9.04l3.31-2.56z"
+      />
+      <path
+        fill="#ffffff"
+        fillOpacity="0.95"
+        d="M12.18 5.94c1.46 0 2.77.5 3.8 1.49l2.85-2.85C17.1 2.97 14.86 2 12.18 2 8.29 2 4.93 4.23 3.3 7.48l3.31 2.56c.78-2.35 2.98-4.1 5.57-4.1z"
+      />
+    </svg>
+  );
+}
+
+export function AccountSidePanel({
+  isOpen,
+  initialRole,
+  currentUser,
+  authNotice = '',
+  onClose,
+  onLogout,
+  onGoogleSignIn,
+  onEmailSignIn,
+  onEmailRegister,
+  isCloudSynced = false,
+  onNavigateWorkspace,
+}: AccountSidePanelProps) {
+  const [authMode, setAuthMode] = useState<AuthPortalMode>('login');
+  const [selectedRole, setSelectedRole] = useState<UserRole>(
+    initialRole === 'admin' ? 'doctor' : initialRole
+  );
+  const [fullName, setFullName] = useState('');
+  const [entityName, setEntityName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (isOpen) {
+      setSelectedRole(initialRole === 'admin' ? 'doctor' : initialRole);
+      setError('');
+    }
+  }, [isOpen, initialRole]);
+
+  if (!isOpen) return null;
+
+  const activeRoleMeta =
+    ROLE_OPTIONS.find((r) => r.id === selectedRole) || ROLE_OPTIONS[0];
+
+  function switchMode(nextMode: AuthPortalMode) {
+    setAuthMode(nextMode);
+    setError('');
+  }
+
+  function validateRegistrationBasics(): string | null {
+    if (!fullName.trim()) {
+      return 'يُرجى إدخال الاسم الكامل أولاً.';
+    }
+    if (!entityName.trim()) {
+      return `يُرجى إدخال ${activeRoleMeta.entityLabel}.`;
+    }
+    if (!phone.trim() || phone.trim().length < 7) {
+      return 'يُرجى إدخال رقم هاتف صحيح للتواصل.';
+    }
+    return null;
+  }
+
+  async function handleGoogleLoginClick() {
+    setError('');
+    setSubmitting(true);
+    try {
+      await onGoogleSignIn({ role: 'doctor' });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر تسجيل الدخول عبر حساب Google.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleGoogleRegisterClick() {
+    setError('');
+    const validationError = validateRegistrationBasics();
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await onGoogleSignIn({
+        role: selectedRole,
+        fullName: fullName.trim(),
+        entityName: entityName.trim(),
+        phone: phone.trim(),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر إتمام التسجيل عبر حساب Google.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleEmailLoginSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError('');
+    if (!email.trim() || !password) {
+      setError('يُرجى إدخال البريد الإلكتروني وكلمة المرور.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await onEmailSignIn(email.trim(), password);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر تسجيل الدخول بالبريد الإلكتروني.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleEmailRegisterSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError('');
+    const validationError = validateRegistrationBasics();
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    if (!email.trim()) {
+      setError('يُرجى إدخال البريد الإلكتروني.');
+      return;
+    }
+    if (password.length < 6) {
+      setError('يجب أن تتكون كلمة المرور من 6 أحرف على الأقل.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await onEmailRegister({
+        role: selectedRole,
+        fullName: fullName.trim(),
+        entityName: entityName.trim(),
+        phone: phone.trim(),
+        email: email.trim(),
+        password,
+      });
+      setPassword('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر إنشاء الحساب الجديد.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="side-auth-title"
+    >
+      <div className="fixed inset-0" onClick={onClose} />
+
+      <aside className="relative z-10 flex h-full w-full max-w-sm flex-col border-r border-slate-200 bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+          <div className="flex items-center gap-2">
+            {currentUser ? (
+              <UserCheck className="h-4 w-4 text-teal-700" />
+            ) : authMode === 'register' ? (
+              <UserPlus className="h-4 w-4 text-teal-700" />
+            ) : (
+              <LogIn className="h-4 w-4 text-teal-700" />
+            )}
+            <h2 id="side-auth-title" className="font-display text-base font-bold text-slate-900">
+              {currentUser
+                ? 'حسابي'
+                : authMode === 'register'
+                  ? 'تسجيل مستخدم جديد'
+                  : 'تسجيل الدخول'}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+            aria-label="إغلاق القائمة الجانبية"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-5 overflow-y-auto p-5">
+          {currentUser ? (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-teal-200 bg-teal-50/50 p-4">
+                <div className="flex items-center gap-2 text-xs font-semibold text-teal-800">
+                  <UserCheck className="h-4 w-4" />
+                  <span>مسجل الدخول كـ {ROLE_LABELS[currentUser.role]}</span>
+                </div>
+                <p className="mt-2 text-base font-bold text-slate-900">{currentUser.fullName}</p>
+                <p className="mt-0.5 text-xs font-medium text-slate-700">
+                  {currentUser.entityName}
+                </p>
+                {currentUser.role === 'doctor' && currentUser.clinicType && (
+                  <p className="mt-1 inline-flex items-center gap-1.5 rounded-md border border-teal-200/70 bg-white/80 px-2 py-0.5 text-[11px] font-semibold text-teal-800">
+                    {currentUser.clinicType === 'polyclinic'
+                      ? 'مجموعة عيادات (بولي كلينيك)'
+                      : 'عيادة شخصية (طبيب واحد)'}
+                  </p>
+                )}
+                <p className="mt-1 font-mono text-xs text-slate-500">{currentUser.email}</p>
+                {isCloudSynced && (
+                  <p className="mt-2 text-[11px] font-semibold text-emerald-700">
+                    حساب موثّق ومتصل بقاعدة البيانات السحابية
+                  </p>
+                )}
+              </div>
+
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                <div className="border-b border-slate-200 px-4 py-2.5 text-xs font-bold text-slate-900">
+                  الانتقال السريع حسب الصلاحية
+                </div>
+                <div className="divide-y divide-slate-100">
+                  {currentUser.role === 'doctor' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onNavigateWorkspace('stats');
+                          onClose();
+                        }}
+                        className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
+                      >
+                        <span>
+                          {currentUser.clinicType === 'polyclinic'
+                            ? 'إحصائيات المركز'
+                            : 'إحصائيات العيادة'}
+                        </span>
+                        <span className="text-teal-700">فتح</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onNavigateWorkspace('bookings');
+                          onClose();
+                        }}
+                        className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
+                      >
+                        <span>جدول حجوزات المرضى</span>
+                        <span className="text-teal-700">فتح</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onNavigateWorkspace('patients');
+                          onClose();
+                        }}
+                        className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
+                      >
+                        <span>ملفات المرضى</span>
+                        <span className="text-teal-700">فتح</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onNavigateWorkspace('suppliers');
+                          onClose();
+                        }}
+                        className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
+                      >
+                        <span>طلب خامات طبية</span>
+                        <span className="text-teal-700">فتح</span>
+                      </button>
+                    </>
+                  )}
+                  {currentUser.role === 'company' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onNavigateWorkspace('requests', 'maintenance');
+                          onClose();
+                        }}
+                        className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
+                      >
+                        <span>بلاغات الصيانة الواردة</span>
+                        <span className="text-teal-700">متابعة</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onNavigateWorkspace('requests', 'labs');
+                          onClose();
+                        }}
+                        className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
+                      >
+                        <span>حالات المعامل الواردة</span>
+                        <span className="text-teal-700">متابعة</span>
+                      </button>
+                    </>
+                  )}
+                  {currentUser.role === 'supplier' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onNavigateWorkspace('requests', 'supplies');
+                          onClose();
+                        }}
+                        className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
+                      >
+                        <span>طلبات التوريد الواردة</span>
+                        <span className="text-teal-700">متابعة</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onNavigateWorkspace('suppliers');
+                          onClose();
+                        }}
+                        className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
+                      >
+                        <span>دليل الموردين والكتالوج</span>
+                        <span className="text-teal-700">عرض</span>
+                      </button>
+                    </>
+                  )}
+                  {currentUser.role === 'admin' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onNavigateWorkspace('approvals');
+                        onClose();
+                      }}
+                      className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
+                    >
+                      <span>طلبات الموافقة على الحسابات</span>
+                      <span className="text-teal-700">مراجعة</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={onLogout}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>تسجيل الخروج</span>
+              </button>
+            </div>
+          ) : (
+            <>
+              {/* Mode Switcher: Sign In vs Register New User */}
+              <div
+                role="tablist"
+                aria-label="بوابة الحساب"
+                className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authMode === 'login'}
+                  onClick={() => switchMode('login')}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                    authMode === 'login'
+                      ? 'bg-white text-teal-800 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <LogIn className="h-3.5 w-3.5 shrink-0" />
+                  <span>تسجيل الدخول</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authMode === 'register'}
+                  onClick={() => switchMode('register')}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                    authMode === 'register'
+                      ? 'bg-white text-teal-800 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <UserPlus className="h-3.5 w-3.5 shrink-0" />
+                  <span>تسجيل مستخدم جديد</span>
+                </button>
+              </div>
+
+              {authNotice && (
+                <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-3 text-xs font-medium leading-relaxed text-amber-900">
+                  <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                  <span>{authNotice}</span>
+                </div>
+              )}
+
+              {error && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800">
+                  {error}
+                </div>
+              )}
+
+              {authMode === 'login' ? (
+                <div className="space-y-4">
+                  <div className="rounded-xl border border-teal-200 bg-teal-50/50 p-3.5">
+                    <div className="flex items-center gap-2 text-xs font-bold text-teal-950">
+                      <ShieldCheck className="h-4 w-4 shrink-0 text-teal-700" />
+                      <span>الدخول السريع لحسابك المسجّل</span>
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-teal-900/80">
+                      إذا كان لديك حساب معتمد مسبقاً يمكنك تسجيل الدخول مباشرة عبر Google أو البريد الإلكتروني.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={handleGoogleLoginClick}
+                    className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-teal-700 px-4 py-3 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-800 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <GoogleMark />
+                    <span>
+                      {submitting ? 'جاري تسجيل الدخول...' : 'تسجيل الدخول بحساب Google'}
+                    </span>
+                  </button>
+
+                  <div className="relative flex items-center py-1">
+                    <div className="flex-1 border-t border-slate-200" />
+                    <span className="px-3 text-[11px] font-medium text-slate-400">
+                      أو بالبريد الإلكتروني
+                    </span>
+                    <div className="flex-1 border-t border-slate-200" />
+                  </div>
+
+                  <form onSubmit={handleEmailLoginSubmit} className="space-y-3">
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                        البريد الإلكتروني
+                      </label>
+                      <div className="relative">
+                        <Mail className="pointer-events-none absolute top-2.5 right-3 h-3.5 w-3.5 text-slate-400" />
+                        <input
+                          type="email"
+                          dir="ltr"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="doctor@clinic.com"
+                          className="w-full rounded-lg border border-slate-300 py-2 pr-9 pl-3 text-left font-mono text-xs text-slate-900 outline-none focus:border-teal-600"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                        كلمة المرور
+                      </label>
+                      <div className="relative">
+                        <Lock className="pointer-events-none absolute top-2.5 right-3 h-3.5 w-3.5 text-slate-400" />
+                        <input
+                          type="password"
+                          dir="ltr"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full rounded-lg border border-slate-300 py-2 pr-9 pl-3 text-left text-xs text-slate-900 outline-none focus:border-teal-600"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-60"
+                    >
+                      <LogIn className="h-3.5 w-3.5 text-teal-700" />
+                      <span>{submitting ? 'جاري التحقق...' : 'تسجيل الدخول'}</span>
+                    </button>
+                  </form>
+
+                  <div className="border-t border-slate-200 pt-3 text-center">
+                    <button
+                      type="button"
+                      onClick={() => switchMode('register')}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-700 transition-colors hover:text-teal-900"
+                    >
+                      <UserPlus className="h-3.5 w-3.5" />
+                      <span>مستخدم جديد؟ تسجيل مستخدم جديد</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {/* Role Selector */}
+                  <div>
+                    <p className="mb-2 text-xs font-semibold text-slate-700">نوع الحساب</p>
+                    <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-slate-100 p-1">
+                      {ROLE_OPTIONS.map((role) => {
+                        const Icon = role.icon;
+                        const active = selectedRole === role.id;
+                        return (
+                          <button
+                            key={role.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedRole(role.id);
+                              setError('');
+                            }}
+                            className={`flex flex-col items-center gap-1 rounded-md px-1.5 py-2 text-[11px] font-semibold transition-colors ${
+                              active
+                                ? 'bg-white text-teal-800 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            <Icon className="h-3.5 w-3.5" />
+                            <span className="max-w-full truncate">{role.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Registration Identity Fields */}
+                  <div className="space-y-3">
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                        {activeRoleMeta.nameLabel}
+                      </label>
+                      <input
+                        type="text"
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder={activeRoleMeta.namePlaceholder}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-teal-600"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                        {activeRoleMeta.entityLabel}
+                      </label>
+                      <input
+                        type="text"
+                        value={entityName}
+                        onChange={(e) => setEntityName(e.target.value)}
+                        placeholder={activeRoleMeta.entityPlaceholder}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-teal-600"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                        رقم الهاتف
+                      </label>
+                      <input
+                        type="tel"
+                        dir="ltr"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder="010XXXXXXXX"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Primary: Register via Google */}
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={handleGoogleRegisterClick}
+                    className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-teal-700 px-4 py-3 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-800 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <GoogleMark />
+                    <span>
+                      {submitting ? 'جاري إرسال الطلب...' : 'تسجيل مستخدم جديد بحساب Google'}
+                    </span>
+                  </button>
+
+                  <div className="relative flex items-center py-1">
+                    <div className="flex-1 border-t border-slate-200" />
+                    <span className="px-3 text-[11px] font-medium text-slate-400">
+                      أو بالبريد الإلكتروني
+                    </span>
+                    <div className="flex-1 border-t border-slate-200" />
+                  </div>
+
+                  {/* Secondary: Email/Password Registration */}
+                  <form onSubmit={handleEmailRegisterSubmit} className="space-y-3">
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                        البريد الإلكتروني
+                      </label>
+                      <div className="relative">
+                        <Mail className="pointer-events-none absolute top-2.5 right-3 h-3.5 w-3.5 text-slate-400" />
+                        <input
+                          type="email"
+                          dir="ltr"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="doctor@clinic.com"
+                          className="w-full rounded-lg border border-slate-300 py-2 pr-9 pl-3 text-left font-mono text-xs text-slate-900 outline-none focus:border-teal-600"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                        كلمة المرور (6 أحرف على الأقل)
+                      </label>
+                      <div className="relative">
+                        <Lock className="pointer-events-none absolute top-2.5 right-3 h-3.5 w-3.5 text-slate-400" />
+                        <input
+                          type="password"
+                          dir="ltr"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full rounded-lg border border-slate-300 py-2 pr-9 pl-3 text-left text-xs text-slate-900 outline-none focus:border-teal-600"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-teal-700/30 bg-teal-50/70 px-4 py-2.5 text-xs font-semibold text-teal-900 transition-colors hover:bg-teal-100/70 disabled:opacity-60"
+                    >
+                      <UserPlus className="h-3.5 w-3.5 text-teal-700" />
+                      <span>{submitting ? 'جاري إنشاء الحساب...' : 'إنشاء حساب بالبريد الإلكتروني'}</span>
+                    </button>
+                  </form>
+
+                  <p className="text-[11px] leading-relaxed text-slate-500">
+                    تُرسل طلبات التسجيل الجديدة لمراجعة الأدمن وتُفعّل فور الاعتماد.
+                  </p>
+
+                  <div className="border-t border-slate-200 pt-3 text-center">
+                    <button
+                      type="button"
+                      onClick={() => switchMode('login')}
+                      className="text-xs font-bold text-teal-700 transition-colors hover:text-teal-900"
+                    >
+                      لديك حساب بالفعل؟ تسجيل الدخول
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}

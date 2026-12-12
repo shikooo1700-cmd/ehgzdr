@@ -1,0 +1,6 @@
+{
+  "name": "سَنَد للأسنان — منصة إدارة العيادات والخدمات الطبية",
+  "description": "منصة متكاملة لأطباء الأسنان لعرض شركات توريد الخامات الطبية، شركات صيانة الأجهزة، المعامل الفنية، وتنظيم حجوزات المرضى.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
