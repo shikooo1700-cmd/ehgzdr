@@ -1,4 +1,5 @@
 import tailwindcss from '@tailwindcss/vite';
+import legacy from '@vitejs/plugin-legacy';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import {defineConfig} from 'vite';
@@ -9,6 +10,9 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      legacy({
+        targets: ['chrome >= 80'],
+      }),
       VitePWA({
         registerType: 'autoUpdate',
         useCredentials: true,
@@ -54,7 +58,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
           navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//],
           runtimeCaching: [
@@ -94,9 +98,6 @@ export default defineConfig(() => {
         },
       }),
     ],
-    build: {
-      target: ['es2015', 'chrome80'],
-    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
