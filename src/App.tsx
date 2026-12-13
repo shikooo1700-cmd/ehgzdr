@@ -174,7 +174,19 @@ function formatFirebaseAuthError(err: unknown, fallback: string): string {
     case 'auth/too-many-requests':
       return 'تم تجاوز عدد المحاولات المسموح بها مؤقتاً. يُرجى المحاولة بعد قليل.';
     case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
       return 'تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية.';
+    case 'auth/popup-blocked':
+      return 'قام المتصفح بحظر نافذة تسجيل الدخول المنبثقة. يُرجى السماح بالنوافذ المنبثقة لهذا الموقع ثم إعادة المحاولة.';
+    case 'auth/network-request-failed':
+      return 'تعذر الاتصال بخدمة المصادقة. تأكد من اتصال الإنترنت ثم أعد المحاولة.';
+    case 'auth/unauthorized-domain': {
+      const currentHost =
+        typeof window !== 'undefined' && window.location?.hostname
+          ? window.location.hostname
+          : 'النطاق الحالي';
+      return `النطاق (${currentHost}) غير مضاف ضمن النطاقات المصرح بها في إعدادات المصادقة (Firebase Authentication > Authorized domains). يُرجى إضافته من لوحة تحكم Firebase ثم إعادة المحاولة.`;
+    }
     default:
       return err instanceof Error && err.message ? err.message : fallback;
   }
@@ -234,7 +246,7 @@ const NAV_ITEMS: Array<{
 ];
 
 const SECTION_TITLES: Record<NavSection, string> = {
-  home: 'دكتورى — البحث عن طبيب',
+  home: 'احجز — البحث عن طبيب',
   approvals: 'موافقات تسجيل الحسابات',
   bookings: 'المواعيد والحجوزات',
   patients: 'ملفات المرضى',
@@ -597,7 +609,7 @@ export default function App() {
             entityName:
               approval.entityName ||
               (resolvedRole === 'admin'
-                ? 'إدارة منصة دكتورى'
+                ? 'إدارة منصة احجز'
                 : `عيادة ${user.displayName || user.email?.split('@')[0] || 'الطبيب'}`),
             email: user.email || '',
             phone: approval.phone || user.phoneNumber || '',
@@ -1501,7 +1513,7 @@ export default function App() {
               {!brandIconFailed ? (
                 <img
                   src={MEDIA_ASSETS.clinicManagementIcon}
-                  alt="أيقونة إدارة العيادة — دكتورى"
+                  alt="شعار منصة احجز للخدمات الطبية"
                   referrerPolicy="no-referrer"
                   onError={() => setBrandIconFailed(true)}
                   className="h-full w-full object-cover"
@@ -1511,7 +1523,7 @@ export default function App() {
               )}
             </div>
             <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
-              دكتورى
+              احجز
             </span>
           </div>
 
@@ -1637,7 +1649,7 @@ export default function App() {
                     {!brandIconFailed ? (
                       <img
                         src={MEDIA_ASSETS.clinicManagementIcon}
-                        alt="أيقونة إدارة العيادة — دكتورى"
+                        alt="شعار منصة احجز للخدمات الطبية"
                         referrerPolicy="no-referrer"
                         onError={() => setBrandIconFailed(true)}
                         className="h-full w-full object-cover"
@@ -1647,7 +1659,7 @@ export default function App() {
                     )}
                   </div>
                   <span className="font-display text-lg font-bold text-slate-900 whitespace-nowrap">
-                    دكتورى
+                    احجز
                   </span>
                 </div>
                 <button

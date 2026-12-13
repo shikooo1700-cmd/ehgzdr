@@ -83,7 +83,7 @@ function getSeededDefaultUsers(): StoredUser[] {
       id: 'usr-admin-1',
       role: 'admin',
       fullName: 'إدارة المنصة (الأدمن)',
-      entityName: 'إدارة دكتورى',
+      entityName: 'إدارة احجز',
       email: 'admin@sanad.dental',
       phone: '01000000000',
       password: '123456',

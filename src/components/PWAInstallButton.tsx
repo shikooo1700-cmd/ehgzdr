@@ -82,10 +82,10 @@ export function PWAInstallButton({
                   <Smartphone className="h-5 w-5 text-teal-700" />
                   <h3 id="pwa-install-guide-title" className="text-base font-bold text-slate-900">
                     {isIOS
-                      ? 'تثبيت دكتورى على iPhone / iPad'
+                      ? 'تثبيت احجز على iPhone / iPad'
                       : isInIframe
                         ? 'افتح التطبيق للتثبيت الفوري'
-                        : 'تثبيت تطبيق دكتورى'}
+                        : 'تثبيت تطبيق احجز'}
                   </h3>
                 </div>
                 <button
@@ -263,11 +263,12 @@ export function PWAAutoInstallBanner() {
         <div className="flex min-w-0 items-center gap-3">
           <img
             src="/pwa-192x192.png"
-            alt="دكتورى"
+            alt="احجز"
+            referrerPolicy="no-referrer"
             className="h-10 w-10 shrink-0 rounded-xl border border-slate-200 object-cover"
           />
           <div className="min-w-0">
-            <p className="truncate text-xs font-bold text-slate-900">تثبيت تطبيق دكتورى</p>
+            <p className="truncate text-xs font-bold text-slate-900">تثبيت تطبيق احجز</p>
             <p className="truncate text-[11px] text-slate-500">
               ثبّت التطبيق على جهازك للوصول السريع والعمل بسلاسة
             </p>
@@ -314,7 +315,7 @@ export function PWAAutoInstallBanner() {
                 <div className="flex items-center gap-2">
                   <Smartphone className="h-5 w-5 text-teal-700" />
                   <h3 id="pwa-ios-banner-guide-title" className="text-base font-bold text-slate-900">
-                    تثبيت دكتورى على iPhone / iPad
+                    تثبيت احجز على iPhone / iPad
                   </h3>
                 </div>
                 <button

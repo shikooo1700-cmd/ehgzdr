@@ -305,7 +305,7 @@ export function DoctorSearchHome({
             <div className="flex flex-col justify-between gap-6 lg:col-span-8">
               <div className="space-y-3">
                 <p className="text-xs font-semibold text-sky-100">
-                  دكتورى · الحجز الطبي المباشر في مختلف المحافظات
+                  احجز · الحجز الطبي المباشر في مختلف المحافظات
                 </p>
                 <h2 className="font-display text-2xl font-bold leading-tight text-white sm:text-3xl lg:text-4xl">
                   اعثر على الطبيب المناسب واحجز موعدك بدقة وسهولة
@@ -344,7 +344,7 @@ export function DoctorSearchHome({
                 {!heroImgFailed ? (
                   <img
                     src={MEDIA_ASSETS.hospitalInterior}
-                    alt="صورة حديثة من داخل مستشفى دكتورى"
+                    alt="صورة حديثة من داخل مستشفى احجز"
                     referrerPolicy="no-referrer"
                     onError={() => setHeroImgFailed(true)}
                     className="h-full w-full object-cover"
@@ -352,7 +352,7 @@ export function DoctorSearchHome({
                 ) : (
                   <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-blue-800 to-sky-700 p-4 text-center">
                     <Stethoscope className="h-8 w-8 text-white" />
-                    <p className="font-display text-xs font-bold text-white">دليل مستشفيات وعيادات دكتورى</p>
+                    <p className="font-display text-xs font-bold text-white">دليل مستشفيات وعيادات احجز</p>
                   </div>
                 )}
                 <div className="absolute inset-0 bg-gradient-to-t from-blue-950/75 via-blue-950/10 to-transparent" />
@@ -557,7 +557,7 @@ export function DoctorSearchHome({
               {!previewImgFailed ? (
                 <img
                   src={MEDIA_ASSETS.clinicHero}
-                  alt="عيادات دكتورى المجهزة لاستقبال المرضى"
+                  alt="عيادات احجز المجهزة لاستقبال المرضى"
                   referrerPolicy="no-referrer"
                   onError={() => setPreviewImgFailed(true)}
                   className="h-full w-full object-cover"

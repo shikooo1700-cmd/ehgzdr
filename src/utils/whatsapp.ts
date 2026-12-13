@@ -59,7 +59,7 @@ export function buildWhatsAppUrl(rawPhone: string, message: string): string {
 
 export function buildAppShareMessage(appUrl: string): string {
   const lines = [
-    'منصة «دكتورى» — إدارة العيادات والخدمات الطبية لطب الأسنان',
+    'منصة «احجز» — إدارة العيادات والخدمات الطبية لطب الأسنان',
     '',
     'منصة متكاملة لأطباء وعيادات الأسنان تشمل:',
     '- شركات توريد الخامات الطبية والمستلزمات',

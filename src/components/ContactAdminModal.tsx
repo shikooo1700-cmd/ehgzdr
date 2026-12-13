@@ -61,7 +61,7 @@ export function ContactAdminModal({
     .filter(Boolean)
     .join('\n');
 
-  const mailtoSubject = encodeURIComponent(`[منصة دكتورى] ${topic}`);
+  const mailtoSubject = encodeURIComponent(`[منصة احجز] ${topic}`);
   const mailtoBody = encodeURIComponent(fullBody);
   const mailtoHref = `mailto:${adminEmail}?subject=${mailtoSubject}&body=${mailtoBody}`;
 
@@ -107,7 +107,7 @@ export function ContactAdminModal({
                 تواصل مع إدارة الموقع
               </h2>
               <p className="text-xs text-slate-500">
-                فريق إدارة منصة «دكتورى» للدعم الفني وطلبات الأطباء والشركات
+                فريق إدارة منصة «احجز» للدعم الفني وطلبات الأطباء والشركات
               </p>
             </div>
           </div>

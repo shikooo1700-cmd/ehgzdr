@@ -73,7 +73,7 @@ export function ShareAppModal({ isOpen, onClose }: ShareAppModalProps) {
                 مشاركة التطبيق عبر واتساب
               </h2>
               <p className="text-xs text-slate-500">
-                أرسل رابط منصة «دكتورى» للزملاء أو الأطباء أو فريق العيادة
+                أرسل رابط منصة «احجز» للزملاء أو الأطباء أو فريق العيادة
               </p>
             </div>
           </div>

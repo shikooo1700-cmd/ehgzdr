@@ -263,7 +263,7 @@ export async function ensureUserProfiles(
   let resolvedClinicType: ClinicType | undefined =
     resolvedRole === 'doctor' ? requestedClinicType || 'single' : undefined;
   let resolvedDisplayName = fallbackDisplayName;
-  let resolvedEntityName = isBootstrapAdmin ? 'إدارة منصة دكتورى' : requestedEntity;
+  let resolvedEntityName = isBootstrapAdmin ? 'إدارة منصة احجز' : requestedEntity;
   let resolvedPhone = requestedPhone;
   let rejectionReason: string | undefined;
   let workspaceSeeded = isBootstrapAdmin;
