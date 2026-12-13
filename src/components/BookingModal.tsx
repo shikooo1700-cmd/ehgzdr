@@ -499,9 +499,9 @@ export function BookingModal({
     >
       <div className="flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xl">
         {/* Refined Header */}
-        <div className="flex items-center justify-between border-b border-slate-200/80 bg-gradient-to-l from-teal-50/75 via-white to-white px-5 py-4 sm:px-6">
+        <div className="flex items-center justify-between border-b border-slate-200/80 bg-gradient-to-l from-blue-50/75 via-white to-white px-5 py-4 sm:px-6">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-700 text-white shadow-xs">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-700 text-white shadow-xs">
               <CalendarPlus className="h-5 w-5" />
             </div>
             <div>
@@ -535,28 +535,28 @@ export function BookingModal({
           {isPatientBooking && (
             <div className="space-y-4">
               {/* Clinic Details Card */}
-              <div className="rounded-2xl border border-teal-200/80 bg-teal-50/45 p-4 space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-2 border-b border-teal-200/60 pb-3">
+              <div className="rounded-2xl border border-blue-200/80 bg-blue-50/45 p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2 border-b border-blue-200/60 pb-3">
                   <div className="flex items-start gap-2.5 min-w-0">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-700 text-white">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-700 text-white">
                       <Stethoscope className="h-4 w-4" />
                     </div>
                     <div className="min-w-0">
-                      <p className="text-[11px] font-semibold text-teal-800">بيانات العيادة والطبيب</p>
+                      <p className="text-[11px] font-semibold text-blue-800">بيانات العيادة والطبيب</p>
                       <h3 className="truncate font-display text-sm font-bold text-slate-900">
                         {selectedClinicInfo.name}
                       </h3>
                       <p className="truncate text-xs text-slate-600">{selectedClinicInfo.title}</p>
                     </div>
                   </div>
-                  <span className="font-mono text-xs font-bold tabular-nums text-teal-800 whitespace-nowrap shrink-0">
+                  <span className="font-mono text-xs font-bold tabular-nums text-blue-800 whitespace-nowrap shrink-0">
                     الكشف: {selectedClinicInfo.consultationFee} ج.م
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 gap-2.5 text-xs text-slate-700 sm:grid-cols-2">
                   <div className="flex items-start gap-2">
-                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-700" />
+                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-700" />
                     <span>
                       {selectedClinicInfo.area}، {selectedClinicInfo.city} ·{' '}
                       <span className="font-semibold text-slate-900">
@@ -565,18 +565,18 @@ export function BookingModal({
                     </span>
                   </div>
                   <div className="flex items-start gap-2">
-                    <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-700" />
+                    <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-700" />
                     <span className="tabular-nums">
                       {selectedClinicInfo.workingDays} ({selectedClinicInfo.workingHours})
                     </span>
                   </div>
                   <div className="flex items-center gap-2 sm:col-span-2">
-                    <Phone className="h-3.5 w-3.5 shrink-0 text-teal-700" />
+                    <Phone className="h-3.5 w-3.5 shrink-0 text-blue-700" />
                     <span>هاتف العيادة:</span>
                     <a
                       href={`tel:${selectedClinicInfo.phone}`}
                       dir="ltr"
-                      className="font-mono font-bold tabular-nums text-teal-800 hover:underline"
+                      className="font-mono font-bold tabular-nums text-blue-800 hover:underline"
                     >
                       {selectedClinicInfo.phone}
                     </a>
@@ -595,13 +595,13 @@ export function BookingModal({
                     onClick={() => setBookingChannel('website')}
                     className={`flex items-start gap-3 rounded-xl border p-3.5 text-right transition-all duration-150 ${
                       bookingChannel === 'website'
-                        ? 'border-teal-700 bg-teal-50/75 ring-1 ring-teal-700/20'
+                        ? 'border-blue-700 bg-blue-50/75 ring-1 ring-blue-700/20'
                         : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70'
                     }`}
                   >
                     <Globe
                       className={`mt-0.5 h-4 w-4 shrink-0 ${
-                        bookingChannel === 'website' ? 'text-teal-700' : 'text-slate-400'
+                        bookingChannel === 'website' ? 'text-blue-700' : 'text-slate-400'
                       }`}
                     />
                     <div className="min-w-0">
@@ -617,13 +617,13 @@ export function BookingModal({
                     onClick={() => setBookingChannel('clinic')}
                     className={`flex items-start gap-3 rounded-xl border p-3.5 text-right transition-all duration-150 ${
                       bookingChannel === 'clinic'
-                        ? 'border-teal-700 bg-teal-50/75 ring-1 ring-teal-700/20'
+                        ? 'border-blue-700 bg-blue-50/75 ring-1 ring-blue-700/20'
                         : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70'
                     }`}
                   >
                     <Building2
                       className={`mt-0.5 h-4 w-4 shrink-0 ${
-                        bookingChannel === 'clinic' ? 'text-teal-700' : 'text-slate-400'
+                        bookingChannel === 'clinic' ? 'text-blue-700' : 'text-slate-400'
                       }`}
                     />
                     <div className="min-w-0">
@@ -670,7 +670,7 @@ export function BookingModal({
                 </div>
                 <div className="flex items-center justify-between gap-3 px-4 py-3">
                   <span className="text-slate-500">قيمة الكشف</span>
-                  <span className="font-mono font-bold tabular-nums text-teal-800">
+                  <span className="font-mono font-bold tabular-nums text-blue-800">
                     {selectedClinicInfo.consultationFee} ج.م
                   </span>
                 </div>
@@ -683,7 +683,7 @@ export function BookingModal({
               </div>
 
               {date && timeSlot && (
-                <p className="text-xs text-teal-800">
+                <p className="text-xs text-blue-800">
                   الموعد المقترح عند التواصل مع العيادة:{' '}
                   <span className="font-mono font-semibold tabular-nums">
                     {date} الساعة {timeSlot}
@@ -695,7 +695,7 @@ export function BookingModal({
                 <div className="flex flex-wrap items-center gap-2">
                   <a
                     href={`tel:${selectedClinicInfo.phone}`}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-teal-800 whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
                   >
                     <Phone className="h-3.5 w-3.5" />
                     <span>اتصال مباشر بالعيادة</span>
@@ -710,7 +710,7 @@ export function BookingModal({
                     className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0"
                   >
                     {copiedPhone ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-700" />
+                      <Check className="h-3.5 w-3.5 text-sky-700" />
                     ) : (
                       <Copy className="h-3.5 w-3.5 text-slate-500" />
                     )}
@@ -722,7 +722,7 @@ export function BookingModal({
                   <button
                     type="button"
                     onClick={() => setBookingChannel('website')}
-                    className="rounded-xl border border-teal-200 bg-white px-3.5 py-2 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-50 whitespace-nowrap shrink-0"
+                    className="rounded-xl border border-blue-200 bg-white px-3.5 py-2 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-50 whitespace-nowrap shrink-0"
                   >
                     الحجز عبر الموقع
                   </button>
@@ -755,7 +755,7 @@ export function BookingModal({
                 }}
                 className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
                   visitType === 'كشف جديد'
-                    ? 'bg-white text-teal-800 shadow-xs ring-1 ring-slate-200/80'
+                    ? 'bg-white text-blue-800 shadow-xs ring-1 ring-slate-200/80'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -773,7 +773,7 @@ export function BookingModal({
                 }}
                 className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
                   visitType === 'متابعة'
-                    ? 'bg-white text-teal-800 shadow-xs ring-1 ring-slate-200/80'
+                    ? 'bg-white text-blue-800 shadow-xs ring-1 ring-slate-200/80'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -801,7 +801,7 @@ export function BookingModal({
                     if (dismissedSuggestions) setDismissedSuggestions(false);
                   }}
                   placeholder="مثال: عبد الرحمن سامي"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-all focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-600/15"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-all focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/15"
                 />
               </div>
 
@@ -820,16 +820,16 @@ export function BookingModal({
                     if (dismissedSuggestions) setDismissedSuggestions(false);
                   }}
                   placeholder="010XXXXXXXX"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-right font-mono text-sm tabular-nums text-slate-900 outline-none transition-all focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-600/15"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-right font-mono text-sm tabular-nums text-slate-900 outline-none transition-all focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/15"
                 />
               </div>
             </div>
 
             {/* Linked Existing Patient File Confirmation */}
             {!isPatientBooking && linkedPatientFile && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2 text-xs">
-                <div className="flex items-center gap-2 text-teal-900">
-                  <UserCheck className="h-4 w-4 shrink-0 text-teal-700" />
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2 text-xs">
+                <div className="flex items-center gap-2 text-blue-900">
+                  <UserCheck className="h-4 w-4 shrink-0 text-blue-700" />
                   <span>
                     ملف مريض مسجل:{' '}
                     <strong className="font-semibold">{linkedPatientFile.patientName}</strong> ·{' '}
@@ -848,7 +848,7 @@ export function BookingModal({
                     setPatientNationalId('');
                     setPatientAge('');
                   }}
-                  className="text-[11px] font-semibold text-teal-800 hover:underline whitespace-nowrap"
+                  className="text-[11px] font-semibold text-blue-800 hover:underline whitespace-nowrap"
                 >
                   تغيير المريض
                 </button>
@@ -857,10 +857,10 @@ export function BookingModal({
 
             {/* Live Search Results from Existing Patient Files */}
             {hasSearchInput && matchedPatientFiles.length > 0 && (
-              <div className="overflow-hidden rounded-xl border border-teal-200/90 bg-white shadow-sm">
-                <div className="flex items-center justify-between border-b border-slate-100 bg-teal-50/50 px-3.5 py-2">
-                  <span className="flex items-center gap-1.5 text-[11px] font-bold text-teal-900">
-                    <Search className="h-3.5 w-3.5 text-teal-700" />
+              <div className="overflow-hidden rounded-xl border border-blue-200/90 bg-white shadow-sm">
+                <div className="flex items-center justify-between border-b border-slate-100 bg-blue-50/50 px-3.5 py-2">
+                  <span className="flex items-center gap-1.5 text-[11px] font-bold text-blue-900">
+                    <Search className="h-3.5 w-3.5 text-blue-700" />
                     <span>
                       نتائج البحث في ملفات المرضى ({matchedPatientFiles.length})
                     </span>
@@ -879,11 +879,11 @@ export function BookingModal({
                       key={patient.key}
                       type="button"
                       onClick={() => handleSelectPatientFile(patient)}
-                      className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-right transition-colors hover:bg-teal-50/50"
+                      className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-right transition-colors hover:bg-blue-50/50"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <FileText className="h-3.5 w-3.5 shrink-0 text-teal-700" />
+                          <FileText className="h-3.5 w-3.5 shrink-0 text-blue-700" />
                           <span className="truncate text-xs font-bold text-slate-900">
                             {patient.patientName}
                           </span>
@@ -901,7 +901,7 @@ export function BookingModal({
                           </span>
                         </p>
                       </div>
-                      <span className="shrink-0 rounded-lg border border-teal-200 bg-teal-50/70 px-2.5 py-1 text-[11px] font-semibold text-teal-800 whitespace-nowrap">
+                      <span className="shrink-0 rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1 text-[11px] font-semibold text-blue-800 whitespace-nowrap">
                         اختيار الملف
                       </span>
                     </button>
@@ -939,7 +939,7 @@ export function BookingModal({
                     setTreatmentCost(String(found.consultationFee));
                   }
                 }}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-all focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-600/15"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-all focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/15"
               >
                 {(DOCTORS_LIST.includes(doctorName)
                   ? DOCTORS_LIST
@@ -959,7 +959,7 @@ export function BookingModal({
               <select
                 value={chairNumber}
                 onChange={(e) => setChairNumber(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-all focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-600/15"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-all focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/15"
               >
                 {CHAIRS_LIST.map((chair) => (
                   <option key={chair} value={chair}>
@@ -974,9 +974,9 @@ export function BookingModal({
           <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Clock className="h-4 w-4 text-teal-700" />
+                <Clock className="h-4 w-4 text-blue-700" />
                 <span className="text-xs font-semibold text-slate-800">اختر اليوم والساعة</span>
-                <span className="font-mono text-[11px] font-medium tabular-nums text-teal-700">
+                <span className="font-mono text-[11px] font-medium tabular-nums text-blue-700">
                   ({availableCount} متاح)
                 </span>
               </div>
@@ -987,7 +987,7 @@ export function BookingModal({
                   onClick={() => setDate(todayIso)}
                   className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
                     date === todayIso
-                      ? 'bg-teal-700 text-white shadow-xs'
+                      ? 'bg-blue-700 text-white shadow-xs'
                       : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
                   }`}
                 >
@@ -998,7 +998,7 @@ export function BookingModal({
                   onClick={() => setDate(tomorrowIso)}
                   className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
                     date === tomorrowIso
-                      ? 'bg-teal-700 text-white shadow-xs'
+                      ? 'bg-blue-700 text-white shadow-xs'
                       : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
                   }`}
                 >
@@ -1009,7 +1009,7 @@ export function BookingModal({
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
                   aria-label="تاريخ الحجز"
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-xs tabular-nums text-slate-800 outline-none focus:border-teal-600"
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-xs tabular-nums text-slate-800 outline-none focus:border-blue-600"
                 />
               </div>
             </div>
@@ -1045,8 +1045,8 @@ export function BookingModal({
                           : isTaken
                             ? 'border-amber-200 bg-amber-50/75 text-amber-800 hover:border-amber-400 hover:bg-amber-100/70'
                             : isSelected
-                              ? 'border-teal-700 bg-teal-700 font-semibold text-white shadow-xs ring-2 ring-teal-700/15'
-                              : 'border-slate-200/90 bg-white text-slate-700 hover:border-teal-500 hover:text-teal-800'
+                              ? 'border-blue-700 bg-blue-700 font-semibold text-white shadow-xs ring-2 ring-blue-700/15'
+                              : 'border-slate-200/90 bg-white text-slate-700 hover:border-blue-500 hover:text-blue-800'
                     }`}
                   >
                     <span>{slot}</span>
@@ -1170,7 +1170,7 @@ export function BookingModal({
               className="flex w-full items-center justify-between px-4 py-2.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-50/70 hover:text-slate-900"
             >
               <span className="flex items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 text-teal-700" />
+                <Sparkles className="h-3.5 w-3.5 text-blue-700" />
                 <span>خيارات إضافية (موضع العلاج، السن، التكلفة، ملاحظات)</span>
               </span>
               {showAdvanced ? (
@@ -1190,7 +1190,7 @@ export function BookingModal({
                     <button
                       type="button"
                       onClick={() => setChartOpen(true)}
-                      className="rounded-lg border border-teal-200 bg-teal-50/70 px-2.5 py-1 text-[11px] font-semibold text-teal-800 transition-colors hover:bg-teal-100 whitespace-nowrap"
+                      className="rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1 text-[11px] font-semibold text-blue-800 transition-colors hover:bg-blue-100 whitespace-nowrap"
                     >
                       تحديد من dental chart
                     </button>
@@ -1211,7 +1211,7 @@ export function BookingModal({
                         value={treatmentSite}
                         onChange={(e) => setTreatmentSite(e.target.value)}
                         placeholder="مثال: ضرس سفلي أيمن (#46)"
-                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 outline-none focus:border-teal-600"
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600"
                       />
                     </div>
                   </div>
@@ -1229,7 +1229,7 @@ export function BookingModal({
                       value={patientNationalId}
                       onChange={(e) => setPatientNationalId(e.target.value)}
                       placeholder="29XXXXXXXXXXXX"
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-right font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-right font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
                     />
                   </div>
                   <div>
@@ -1243,7 +1243,7 @@ export function BookingModal({
                       value={patientAge}
                       onChange={(e) => setPatientAge(e.target.value)}
                       placeholder="32"
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
                     />
                   </div>
                 </div>
@@ -1258,7 +1258,7 @@ export function BookingModal({
                       min={0}
                       value={treatmentCost}
                       onChange={(e) => setTreatmentCost(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-right font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-right font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
                     />
                   </div>
                   <div>
@@ -1270,7 +1270,7 @@ export function BookingModal({
                       min={0}
                       value={paidAmount}
                       onChange={(e) => setPaidAmount(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-right font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-right font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
                     />
                   </div>
                 </div>
@@ -1284,7 +1284,7 @@ export function BookingModal({
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder="مثال: حساسية من البنسلين، مراجعة أشعة سابقة..."
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600"
                   />
                 </div>
               </div>
@@ -1292,16 +1292,16 @@ export function BookingModal({
           </div>
 
           {/* Sleek Single-Line WhatsApp Toggle */}
-          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-emerald-200/80 bg-emerald-50/50 px-4 py-2.5 transition-colors hover:bg-emerald-50">
-            <span className="flex items-center gap-2 text-xs font-semibold text-emerald-900">
-              <MessageCircle className="h-4 w-4 shrink-0 text-emerald-700" />
+          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-sky-200/80 bg-sky-50/50 px-4 py-2.5 transition-colors hover:bg-sky-50">
+            <span className="flex items-center gap-2 text-xs font-semibold text-sky-900">
+              <MessageCircle className="h-4 w-4 shrink-0 text-sky-700" />
               <span>تجهيز تذكير واتساب للمريض بعد الحفظ</span>
             </span>
             <input
               type="checkbox"
               checked={sendWhatsAppAuto}
               onChange={(e) => setSendWhatsAppAuto(e.target.checked)}
-              className="h-4 w-4 rounded border-emerald-300 text-emerald-700 focus:ring-emerald-600"
+              className="h-4 w-4 rounded border-sky-300 text-sky-700 focus:ring-sky-600"
             />
           </label>
 
@@ -1325,7 +1325,7 @@ export function BookingModal({
               <button
                 type="submit"
                 disabled={submitting}
-                className="rounded-xl bg-teal-700 px-5 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:bg-teal-800 disabled:opacity-60 whitespace-nowrap"
+                className="rounded-xl bg-blue-700 px-5 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
               >
                 {submitting
                   ? 'جاري الحفظ...'

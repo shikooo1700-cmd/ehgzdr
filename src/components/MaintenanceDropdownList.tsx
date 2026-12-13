@@ -119,7 +119,7 @@ export function MaintenanceDropdownList({
   return (
     <div className="space-y-4">
       {successMsg && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
+        <div className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-medium text-sky-800">
           <Check className="h-4 w-4 shrink-0" />
           <span>{successMsg}</span>
         </div>
@@ -145,7 +145,7 @@ export function MaintenanceDropdownList({
                 aria-label="اختر شركة صيانة من القائمة المنسدلة"
                 value={selectedDropdownId}
                 onChange={(e) => handleDropdownSelect(e.target.value)}
-                className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-teal-500/60 focus:border-teal-600 focus:bg-white sm:w-56"
+                className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-blue-500/60 focus:border-blue-600 focus:bg-white sm:w-56"
               >
                 <option value="all">كل شركات الصيانة ({companies.length})</option>
                 {companies.map((c) => (
@@ -165,7 +165,7 @@ export function MaintenanceDropdownList({
                   setSelectedCity(e.target.value);
                   setSelectedDropdownId('all');
                 }}
-                className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-teal-500/60 focus:border-teal-600 focus:bg-white sm:w-40"
+                className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-blue-500/60 focus:border-blue-600 focus:bg-white sm:w-40"
               >
                 <option value="all">كل المدن</option>
                 {cities.map((city) => (
@@ -205,7 +205,7 @@ export function MaintenanceDropdownList({
                     aria-expanded={isExpanded}
                     aria-controls={`maintenance-dropdown-${company.id}`}
                     className={`group flex w-full items-center gap-3 px-4 py-3.5 text-right transition-colors sm:px-5 ${
-                      isExpanded ? 'bg-teal-50/60' : 'hover:bg-slate-50/80'
+                      isExpanded ? 'bg-blue-50/60' : 'hover:bg-slate-50/80'
                     }`}
                   >
                     <span className="w-5 shrink-0 font-mono text-xs font-semibold tabular-nums text-slate-400">
@@ -223,7 +223,7 @@ export function MaintenanceDropdownList({
                         />
                       ) : (
                         <div className="flex h-full w-full items-center justify-center">
-                          <Wrench className="h-4 w-4 text-teal-700" />
+                          <Wrench className="h-4 w-4 text-blue-700" />
                         </div>
                       )}
                     </div>
@@ -235,7 +235,7 @@ export function MaintenanceDropdownList({
                             {company.name}
                           </h3>
                           {company.emergency24h && (
-                            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-teal-700">
+                            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-blue-700">
                               <ShieldCheck className="h-3 w-3" />
                               طوارئ ٢٤ ساعة
                             </span>
@@ -259,7 +259,7 @@ export function MaintenanceDropdownList({
 
                     <ChevronDown
                       className={`h-4 w-4 shrink-0 text-slate-500 transition-transform duration-150 ${
-                        isExpanded ? 'rotate-180 text-teal-700' : 'group-hover:text-slate-700'
+                        isExpanded ? 'rotate-180 text-blue-700' : 'group-hover:text-slate-700'
                       }`}
                     />
                   </button>
@@ -315,7 +315,7 @@ export function MaintenanceDropdownList({
                               setEquipmentType(company.supportedEquipment[0] || 'كراسي الأسنان');
                               setPreferredDate(todayIso);
                             }}
-                            className="rounded-xl bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-800 whitespace-nowrap"
+                            className="rounded-xl bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap"
                           >
                             طلب صيانة
                           </button>
@@ -334,7 +334,7 @@ export function MaintenanceDropdownList({
                               </p>
                               <p className="truncate text-xs text-slate-500">{pkg.includes}</p>
                             </div>
-                            <span className="font-mono text-sm font-semibold tabular-nums text-teal-700 whitespace-nowrap">
+                            <span className="font-mono text-sm font-semibold tabular-nums text-blue-700 whitespace-nowrap">
                               {pkg.price.toLocaleString('en-US')} ج.م
                             </span>
                           </div>
@@ -378,7 +378,7 @@ export function MaintenanceDropdownList({
                   <select
                     value={equipmentType}
                     onChange={(e) => setEquipmentType(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600"
                   >
                     {selectedCompany.supportedEquipment.map((eq) => (
                       <option key={eq} value={eq}>
@@ -394,7 +394,7 @@ export function MaintenanceDropdownList({
                     value={equipmentBrand}
                     onChange={(e) => setEquipmentBrand(e.target.value)}
                     placeholder="مثال: Sirona C8+"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600"
                   />
                 </div>
               </div>
@@ -405,7 +405,7 @@ export function MaintenanceDropdownList({
                   <select
                     value={urgency}
                     onChange={(e) => setUrgency(e.target.value as MaintenanceUrgency)}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600"
                   >
                     <option value="طارئ">طارئ</option>
                     <option value="عاجل">عاجل</option>
@@ -418,7 +418,7 @@ export function MaintenanceDropdownList({
                     type="date"
                     value={preferredDate}
                     onChange={(e) => setPreferredDate(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
                   />
                 </div>
               </div>
@@ -431,7 +431,7 @@ export function MaintenanceDropdownList({
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="اشرح العطل المطلوب صيانته..."
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-teal-600"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600"
                 />
               </div>
 
@@ -446,7 +446,7 @@ export function MaintenanceDropdownList({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="rounded-xl bg-teal-700 px-5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
+                  className="rounded-xl bg-blue-700 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
                 >
                   {submitting ? 'جاري الإرسال...' : 'إرسال البلاغ'}
                 </button>

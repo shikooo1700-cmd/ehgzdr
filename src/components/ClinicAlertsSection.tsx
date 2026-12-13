@@ -42,24 +42,24 @@ interface ClinicAlertsSectionProps {
 }
 
 const TONE_CARD_STYLES: Record<AlertTone, string> = {
-  critical: 'border-rose-200/90 bg-rose-50/45 hover:border-rose-300',
+  critical: 'border-red-200/90 bg-red-50/45 hover:border-red-300',
   warning: 'border-amber-200/90 bg-amber-50/45 hover:border-amber-300',
   info: 'border-sky-200/85 bg-sky-50/40 hover:border-sky-300',
-  teal: 'border-teal-200/85 bg-teal-50/40 hover:border-teal-300',
+  teal: 'border-blue-200/85 bg-blue-50/40 hover:border-blue-300',
 };
 
 const TONE_ICON_STYLES: Record<AlertTone, string> = {
-  critical: 'bg-rose-100/90 text-rose-700',
+  critical: 'bg-red-100/90 text-red-700',
   warning: 'bg-amber-100/90 text-amber-800',
   info: 'bg-sky-100/90 text-sky-700',
-  teal: 'bg-teal-100/90 text-teal-800',
+  teal: 'bg-blue-100/90 text-blue-800',
 };
 
 const TONE_LABEL_STYLES: Record<AlertTone, string> = {
-  critical: 'text-rose-800',
+  critical: 'text-red-800',
   warning: 'text-amber-900',
   info: 'text-sky-800',
-  teal: 'text-teal-900',
+  teal: 'text-blue-900',
 };
 
 function getAlertIcon(id: string) {
@@ -188,7 +188,7 @@ export function ClinicAlertsSection({
             className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
               alerts.length > 0
                 ? 'bg-amber-100 text-amber-800'
-                : 'bg-emerald-50 text-emerald-700'
+                : 'bg-blue-50 text-blue-700'
             }`}
           >
             {alerts.length > 0 ? (
@@ -213,7 +213,7 @@ export function ClinicAlertsSection({
           <button
             type="button"
             onClick={onRestoreAlerts}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-teal-700 transition-colors hover:border-teal-500/50 hover:bg-teal-50/60 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 transition-colors hover:border-blue-500/50 hover:bg-blue-50/60 whitespace-nowrap"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span>إظهار كل التنبيهات</span>
@@ -278,7 +278,7 @@ export function ClinicAlertsSection({
                   <button
                     type="button"
                     onClick={() => onExecuteAction(alert.action)}
-                    className="shrink-0 text-[11px] font-bold text-teal-800 hover:text-teal-950 hover:underline whitespace-nowrap"
+                    className="shrink-0 text-[11px] font-bold text-blue-800 hover:text-blue-950 hover:underline whitespace-nowrap"
                   >
                     {alert.actionLabel}
                   </button>

@@ -30,7 +30,7 @@ export function StatusText({ status }: { status: AnyStatus }) {
     case 'تم الاستلام':
     case 'جاهز للتسليم':
       return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 whitespace-nowrap">
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-700 whitespace-nowrap">
           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
           <span>{status}</span>
         </span>
@@ -48,7 +48,7 @@ export function StatusText({ status }: { status: AnyStatus }) {
       );
     case 'في الطريق':
       return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-700 whitespace-nowrap">
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-700 whitespace-nowrap">
           <Truck className="w-3.5 h-3.5 shrink-0" />
           <span>{status}</span>
         </span>
@@ -74,7 +74,7 @@ export function StatusText({ status }: { status: AnyStatus }) {
     case 'طارئ':
     case 'ملغي':
       return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-rose-700 whitespace-nowrap">
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-red-700 whitespace-nowrap">
           {status === 'طارئ' ? (
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
           ) : (

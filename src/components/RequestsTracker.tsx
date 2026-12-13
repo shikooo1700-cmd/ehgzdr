@@ -45,7 +45,7 @@ export function RequestsTracker({
           onClick={() => setActiveTab('supplies')}
           className={`relative pb-3 -mb-3.5 text-sm font-semibold transition-colors whitespace-nowrap ${
             activeTab === 'supplies'
-              ? 'border-b-2 border-teal-700 text-teal-900'
+              ? 'border-b-2 border-blue-700 text-blue-900'
               : 'text-slate-500 hover:text-slate-900'
           }`}
         >
@@ -56,7 +56,7 @@ export function RequestsTracker({
           onClick={() => setActiveTab('maintenance')}
           className={`relative pb-3 -mb-3.5 text-sm font-semibold transition-colors whitespace-nowrap ${
             activeTab === 'maintenance'
-              ? 'border-b-2 border-teal-700 text-teal-900'
+              ? 'border-b-2 border-blue-700 text-blue-900'
               : 'text-slate-500 hover:text-slate-900'
           }`}
         >
@@ -67,7 +67,7 @@ export function RequestsTracker({
           onClick={() => setActiveTab('labs')}
           className={`relative pb-3 -mb-3.5 text-sm font-semibold transition-colors whitespace-nowrap ${
             activeTab === 'labs'
-              ? 'border-b-2 border-teal-700 text-teal-900'
+              ? 'border-b-2 border-blue-700 text-blue-900'
               : 'text-slate-500 hover:text-slate-900'
           }`}
         >
@@ -116,7 +116,7 @@ export function RequestsTracker({
                             onUpdateSupplyStatus(order.id, e.target.value as SupplyOrderStatus)
                           }
                           aria-label={`تحديث حالة طلب ${order.id}`}
-                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-teal-600"
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-blue-600"
                         >
                           <option value="جديد">جديد</option>
                           <option value="قيد التجهيز">قيد التجهيز</option>
@@ -175,7 +175,7 @@ export function RequestsTracker({
                             onUpdateMaintenanceStatus(tkt.id, e.target.value as MaintenanceStatus)
                           }
                           aria-label={`تحديث حالة بلاغ ${tkt.id}`}
-                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-teal-600"
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-blue-600"
                         >
                           <option value="مفتوح">مفتوح</option>
                           <option value="تم تعيين مهندس">تم تعيين مهندس</option>
@@ -227,7 +227,7 @@ export function RequestsTracker({
                       <td className="px-4 py-3.5 text-xs text-slate-600">
                         {order.material} · {order.shade}
                       </td>
-                      <td className="px-4 py-3.5 font-mono text-xs font-semibold tabular-nums text-teal-700 whitespace-nowrap">
+                      <td className="px-4 py-3.5 font-mono text-xs font-semibold tabular-nums text-blue-700 whitespace-nowrap">
                         {order.estimatedCost.toLocaleString('en-US')} ج.م
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap">
@@ -240,7 +240,7 @@ export function RequestsTracker({
                             onUpdateLabStatus(order.id, e.target.value as LabOrderStatus)
                           }
                           aria-label={`تحديث حالة معمل ${order.id}`}
-                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-teal-600"
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-blue-600"
                         >
                           <option value="مرسل للمعمل">مرسل للمعمل</option>
                           <option value="قيد التصنيع">قيد التصنيع</option>

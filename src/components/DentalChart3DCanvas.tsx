@@ -26,8 +26,8 @@ type ToothKind = 'molar' | 'premolar' | 'canine' | 'incisor';
 
 const _targetColor = new THREE.Color();
 const _baseEnamelColor = new THREE.Color('#fbf7ed');
-const _hoverEnamelColor = new THREE.Color('#ccfbf1');
-const _hoverEmissive = new THREE.Color('#0f766e');
+const _hoverEnamelColor = new THREE.Color('#dbeafe');
+const _hoverEmissive = new THREE.Color('#1d4ed8');
 const _zeroEmissive = new THREE.Color('#000000');
 
 function getToothKind(fdi: number): ToothKind {

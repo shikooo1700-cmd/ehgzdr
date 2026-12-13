@@ -133,7 +133,7 @@ export function LabsDropdownList({
   return (
     <div className="space-y-4">
       {successMsg && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
+        <div className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-medium text-sky-800">
           <Check className="h-4 w-4 shrink-0" />
           <span>{successMsg}</span>
         </div>
@@ -159,7 +159,7 @@ export function LabsDropdownList({
                 aria-label="اختر معمل تركيبات من القائمة المنسدلة"
                 value={selectedDropdownId}
                 onChange={(e) => handleDropdownSelect(e.target.value)}
-                className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-teal-500/60 focus:border-teal-600 focus:bg-white sm:w-56"
+                className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-blue-500/60 focus:border-blue-600 focus:bg-white sm:w-56"
               >
                 <option value="all">كل معامل التركيبات ({labs.length})</option>
                 {labs.map((lab) => (
@@ -179,7 +179,7 @@ export function LabsDropdownList({
                   setSelectedCity(e.target.value);
                   setSelectedDropdownId('all');
                 }}
-                className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-teal-500/60 focus:border-teal-600 focus:bg-white sm:w-40"
+                className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-blue-500/60 focus:border-blue-600 focus:bg-white sm:w-40"
               >
                 <option value="all">كل المدن</option>
                 {cities.map((city) => (
@@ -219,7 +219,7 @@ export function LabsDropdownList({
                     aria-expanded={isExpanded}
                     aria-controls={`lab-dropdown-${lab.id}`}
                     className={`group flex w-full items-center gap-3 px-4 py-3.5 text-right transition-colors sm:px-5 ${
-                      isExpanded ? 'bg-teal-50/60' : 'hover:bg-slate-50/80'
+                      isExpanded ? 'bg-blue-50/60' : 'hover:bg-slate-50/80'
                     }`}
                   >
                     <span className="w-5 shrink-0 font-mono text-xs font-semibold tabular-nums text-slate-400">
@@ -237,7 +237,7 @@ export function LabsDropdownList({
                         />
                       ) : (
                         <div className="flex h-full w-full items-center justify-center">
-                          <FlaskConical className="h-4 w-4 text-teal-700" />
+                          <FlaskConical className="h-4 w-4 text-blue-700" />
                         </div>
                       )}
                     </div>
@@ -247,7 +247,7 @@ export function LabsDropdownList({
                         <div className="flex min-w-0 items-center gap-2">
                           <h3 className="truncate text-sm font-bold text-slate-900">{lab.name}</h3>
                           {lab.digitalScanSupport && (
-                            <span className="shrink-0 text-[11px] font-medium text-teal-700">
+                            <span className="shrink-0 text-[11px] font-medium text-blue-700">
                               يدعم المسح الرقمي STL
                             </span>
                           )}
@@ -271,7 +271,7 @@ export function LabsDropdownList({
 
                     <ChevronDown
                       className={`h-4 w-4 shrink-0 text-slate-500 transition-transform duration-150 ${
-                        isExpanded ? 'rotate-180 text-teal-700' : 'group-hover:text-slate-700'
+                        isExpanded ? 'rotate-180 text-blue-700' : 'group-hover:text-slate-700'
                       }`}
                     />
                   </button>
@@ -328,7 +328,7 @@ export function LabsDropdownList({
                                 shiftIsoDate(todayIso, Math.max(1, lab.turnaroundDays || 4))
                               );
                             }}
-                            className="rounded-xl bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-800 whitespace-nowrap"
+                            className="rounded-xl bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap"
                           >
                             إرسال حالة
                           </button>
@@ -349,7 +349,7 @@ export function LabsDropdownList({
                                 {item.material} · ضمان {item.warrantyYears} سنوات
                               </p>
                             </div>
-                            <span className="font-mono text-sm font-semibold tabular-nums text-teal-700 whitespace-nowrap">
+                            <span className="font-mono text-sm font-semibold tabular-nums text-blue-700 whitespace-nowrap">
                               {item.pricePerUnit.toLocaleString('en-US')} ج.م
                             </span>
                           </div>
@@ -398,7 +398,7 @@ export function LabsDropdownList({
                     value={patientName}
                     onChange={(e) => setPatientName(e.target.value)}
                     placeholder="اسم المريض"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600"
                   />
                 </div>
                 <div>
@@ -410,7 +410,7 @@ export function LabsDropdownList({
                     value={toothNumbers}
                     onChange={(e) => setToothNumbers(e.target.value)}
                     placeholder="11, 21"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-right font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-right font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
                   />
                 </div>
               </div>
@@ -421,7 +421,7 @@ export function LabsDropdownList({
                   <select
                     value={selectedServiceId}
                     onChange={(e) => setSelectedServiceId(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600"
                   >
                     {selectedLab.pricing.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -438,7 +438,7 @@ export function LabsDropdownList({
                     max={28}
                     value={unitCount}
                     onChange={(e) => setUnitCount(Number(e.target.value) || 1)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
                   />
                 </div>
               </div>
@@ -449,7 +449,7 @@ export function LabsDropdownList({
                   <select
                     value={shade}
                     onChange={(e) => setShade(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 outline-none focus:border-blue-600"
                   >
                     {SHADES.map((s) => (
                       <option key={s} value={s}>
@@ -464,7 +464,7 @@ export function LabsDropdownList({
                     type="date"
                     value={dueDate}
                     onChange={(e) => setDueDate(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
                   />
                 </div>
                 <div className="flex items-end pb-2">
@@ -473,7 +473,7 @@ export function LabsDropdownList({
                       type="checkbox"
                       checked={digitalImpression}
                       onChange={(e) => setDigitalImpression(e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-600"
+                      className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
                     />
                     <span>مسح STL</span>
                   </label>
@@ -482,7 +482,7 @@ export function LabsDropdownList({
 
               <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm">
                 <span className="text-slate-700">التكلفة التقديرية</span>
-                <span className="font-mono font-bold tabular-nums text-teal-700">
+                <span className="font-mono font-bold tabular-nums text-blue-700">
                   {estimatedCost.toLocaleString('en-US')} ج.م
                 </span>
               </div>
@@ -498,7 +498,7 @@ export function LabsDropdownList({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="rounded-xl bg-teal-700 px-5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
+                  className="rounded-xl bg-blue-700 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
                 >
                   {submitting ? 'جاري الإرسال...' : 'إرسال الحالة'}
                 </button>

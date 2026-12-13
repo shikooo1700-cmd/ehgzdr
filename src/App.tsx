@@ -1429,17 +1429,17 @@ export default function App() {
   const sidebarFooter = (
     <div className="space-y-3 border-t border-slate-200/80 p-4">
       {authUser ? (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-teal-200/70 bg-teal-50/40 px-3 py-2.5">
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-blue-200/70 bg-blue-50/40 px-3 py-2.5">
           <button
             type="button"
             onClick={() => openAuthSidePanel(authUser.role)}
             className="min-w-0 flex-1 text-right"
           >
             <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 truncate">
-              <UserCheck className="h-3.5 w-3.5 shrink-0 text-teal-700" />
+              <UserCheck className="h-3.5 w-3.5 shrink-0 text-blue-700" />
               <span className="truncate">{authUser.fullName}</span>
             </p>
-            <p className="truncate text-[11px] text-teal-800/80">{ROLE_LABELS[authUser.role]}</p>
+            <p className="truncate text-[11px] text-blue-800/80">{ROLE_LABELS[authUser.role]}</p>
           </button>
           <button
             type="button"
@@ -1454,10 +1454,10 @@ export default function App() {
         <button
           type="button"
           onClick={() => openAuthSidePanel('doctor')}
-          className="flex w-full items-center justify-between rounded-xl border border-slate-200/90 bg-slate-50/60 px-3.5 py-2.5 text-right transition-all duration-150 hover:border-teal-600/50 hover:bg-teal-50/50"
+          className="flex w-full items-center justify-between rounded-xl border border-slate-200/90 bg-slate-50/60 px-3.5 py-2.5 text-right transition-all duration-150 hover:border-blue-600/50 hover:bg-blue-50/50"
         >
           <span className="flex items-center gap-2 text-xs font-semibold text-slate-800 whitespace-nowrap">
-            <LogIn className="h-4 w-4 text-teal-700 shrink-0" />
+            <LogIn className="h-4 w-4 text-blue-700 shrink-0" />
             <span>تسجيل الدخول</span>
           </span>
           <span className="text-[11px] text-slate-500 whitespace-nowrap">دخول / مستخدم جديد</span>
@@ -1471,9 +1471,9 @@ export default function App() {
             setMobileNavOpen(false);
             setShareModalOpen(true);
           }}
-          className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium text-slate-600 transition-colors hover:bg-emerald-50/70 hover:text-emerald-800 whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium text-slate-600 transition-colors hover:bg-sky-50/70 hover:text-sky-800 whitespace-nowrap"
         >
-          <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
+          <MessageCircle className="h-3.5 w-3.5 text-sky-600" />
           <span>مشاركة</span>
         </button>
 
@@ -1483,9 +1483,9 @@ export default function App() {
             setMobileNavOpen(false);
             setPlayGuideOpen(true);
           }}
-          className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium text-slate-600 transition-colors hover:bg-teal-50/70 hover:text-teal-800 whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium text-slate-600 transition-colors hover:bg-blue-50/70 hover:text-blue-800 whitespace-nowrap"
         >
-          <Smartphone className="h-3.5 w-3.5 text-teal-700" />
+          <Smartphone className="h-3.5 w-3.5 text-blue-700" />
           <span>APK</span>
         </button>
 
@@ -1493,7 +1493,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => void install()}
-            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold text-teal-700 transition-colors hover:bg-teal-50 whitespace-nowrap"
+            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold text-blue-700 transition-colors hover:bg-blue-50 whitespace-nowrap"
           >
             <Download className="h-3.5 w-3.5" />
             <span>تثبيت</span>
@@ -1540,9 +1540,9 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setContactAdminOpen(true)}
-                  className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-700 transition-all duration-150 hover:bg-teal-50/70 hover:text-teal-900 whitespace-nowrap"
+                  className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-700 transition-all duration-150 hover:bg-blue-50/70 hover:text-blue-900 whitespace-nowrap"
                 >
-                  <Headphones className="h-4 w-4 shrink-0 text-teal-700" />
+                  <Headphones className="h-4 w-4 shrink-0 text-blue-700" />
                   <span>تواصل مع إدارة الموقع</span>
                 </button>
               </>
@@ -1563,13 +1563,13 @@ export default function App() {
                       }}
                       className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-all duration-150 whitespace-nowrap ${
                         isActive
-                          ? 'bg-gradient-to-l from-teal-50 to-teal-50/40 font-semibold text-teal-900 ring-1 ring-inset ring-teal-600/20'
+                          ? 'bg-gradient-to-l from-blue-50 to-blue-50/40 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
                           : 'font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                       }`}
                     >
                       <Icon
                         className={`h-4 w-4 shrink-0 transition-colors ${
-                          isActive ? 'text-teal-700' : 'text-slate-400'
+                          isActive ? 'text-blue-700' : 'text-slate-400'
                         }`}
                       />
                       <span>
@@ -1594,14 +1594,14 @@ export default function App() {
                           }}
                           className={`flex w-full items-center gap-2.5 rounded-xl pr-7 pl-3 py-2 text-xs transition-all duration-150 whitespace-nowrap ${
                             activeSection === 'approvals' && adminViewMode === 'directory'
-                              ? 'bg-gradient-to-l from-teal-50 to-teal-50/40 font-semibold text-teal-900 ring-1 ring-inset ring-teal-600/20'
+                              ? 'bg-gradient-to-l from-blue-50 to-blue-50/40 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
                               : 'font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                           }`}
                         >
                           <Users
                             className={`h-3.5 w-3.5 shrink-0 ${
                               activeSection === 'approvals' && adminViewMode === 'directory'
-                                ? 'text-teal-700'
+                                ? 'text-blue-700'
                                 : 'text-slate-400'
                             }`}
                           />
@@ -1616,14 +1616,14 @@ export default function App() {
                           }}
                           className={`flex w-full items-center gap-2.5 rounded-xl pr-7 pl-3 py-2 text-xs transition-all duration-150 whitespace-nowrap ${
                             activeSection === 'approvals' && adminViewMode === 'stats'
-                              ? 'bg-gradient-to-l from-teal-50 to-teal-50/40 font-semibold text-teal-900 ring-1 ring-inset ring-teal-600/20'
+                              ? 'bg-gradient-to-l from-blue-50 to-blue-50/40 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
                               : 'font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                           }`}
                         >
                           <BarChart3
                             className={`h-3.5 w-3.5 shrink-0 ${
                               activeSection === 'approvals' && adminViewMode === 'stats'
-                                ? 'text-teal-700'
+                                ? 'text-blue-700'
                                 : 'text-slate-400'
                             }`}
                           />
@@ -1695,9 +1695,9 @@ export default function App() {
                         setMobileNavOpen(false);
                         setContactAdminOpen(true);
                       }}
-                      className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-teal-50/70 hover:text-teal-900 whitespace-nowrap"
+                      className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-blue-50/70 hover:text-blue-900 whitespace-nowrap"
                     >
-                      <Headphones className="h-4 w-4 shrink-0 text-teal-700" />
+                      <Headphones className="h-4 w-4 shrink-0 text-blue-700" />
                       <span>تواصل مع إدارة الموقع</span>
                     </button>
                   </>
@@ -1718,11 +1718,11 @@ export default function App() {
                           }}
                           className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors ${
                             isActive
-                              ? 'bg-teal-50 font-semibold text-teal-900 ring-1 ring-inset ring-teal-600/20'
+                              ? 'bg-blue-50 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
                               : 'font-medium text-slate-600 hover:bg-slate-50'
                           }`}
                         >
-                          <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-teal-700' : 'text-slate-400'}`} />
+                          <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-blue-700' : 'text-slate-400'}`} />
                           <span>
                             {item.id === 'stats' && authUser?.clinicType === 'polyclinic'
                               ? 'إحصائيات المركز'
@@ -1745,14 +1745,14 @@ export default function App() {
                               }}
                               className={`flex w-full items-center gap-2.5 rounded-xl pr-7 pl-3 py-2 text-xs transition-colors ${
                                 activeSection === 'approvals' && adminViewMode === 'directory'
-                                  ? 'bg-teal-50 font-semibold text-teal-900 ring-1 ring-inset ring-teal-600/20'
+                                  ? 'bg-blue-50 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
                                   : 'font-medium text-slate-600 hover:bg-slate-50'
                               }`}
                             >
                               <Users
                                 className={`h-3.5 w-3.5 shrink-0 ${
                                   activeSection === 'approvals' && adminViewMode === 'directory'
-                                    ? 'text-teal-700'
+                                    ? 'text-blue-700'
                                     : 'text-slate-400'
                                 }`}
                               />
@@ -1767,14 +1767,14 @@ export default function App() {
                               }}
                               className={`flex w-full items-center gap-2.5 rounded-xl pr-7 pl-3 py-2 text-xs transition-colors ${
                                 activeSection === 'approvals' && adminViewMode === 'stats'
-                                  ? 'bg-teal-50 font-semibold text-teal-900 ring-1 ring-inset ring-teal-600/20'
+                                  ? 'bg-blue-50 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
                                   : 'font-medium text-slate-600 hover:bg-slate-50'
                               }`}
                             >
                               <BarChart3
                                 className={`h-3.5 w-3.5 shrink-0 ${
                                   activeSection === 'approvals' && adminViewMode === 'stats'
-                                    ? 'text-teal-700'
+                                    ? 'text-blue-700'
                                     : 'text-slate-400'
                                 }`}
                               />
@@ -1825,7 +1825,7 @@ export default function App() {
                   value={globalSearch}
                   onChange={(e) => setGlobalSearch(e.target.value)}
                   placeholder="بحث سريع..."
-                  className="w-full rounded-xl border border-slate-200/90 bg-slate-50/70 py-2 pr-9 pl-8 text-xs text-slate-900 outline-none transition-all focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-600/10"
+                  className="w-full rounded-xl border border-slate-200/90 bg-slate-50/70 py-2 pr-9 pl-8 text-xs text-slate-900 outline-none transition-all focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/10"
                 />
                 {globalSearch && (
                   <button
@@ -1850,7 +1850,7 @@ export default function App() {
                     setDoctorBookingPrefill(null);
                     setBookingModalOpen(true);
                   }}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-all duration-150 hover:bg-teal-800 whitespace-nowrap"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-all duration-150 hover:bg-blue-800 whitespace-nowrap"
                 >
                   <Plus className="h-4 w-4" />
                   <span>حجز موعد</span>

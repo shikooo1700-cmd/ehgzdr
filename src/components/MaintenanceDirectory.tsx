@@ -127,7 +127,7 @@ export function MaintenanceDirectory({
             onClick={() => setEquipmentFilter(eq)}
             className={`rounded-xl px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
               equipmentFilter === eq
-                ? 'bg-teal-700 text-white shadow-xs'
+                ? 'bg-blue-700 text-white shadow-xs'
                 : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
             }`}
           >
@@ -148,7 +148,7 @@ export function MaintenanceDirectory({
       </div>
 
       {successMsg && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
+        <div className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-medium text-sky-800">
           <Check className="h-4 w-4 shrink-0" />
           <span>{successMsg}</span>
         </div>
@@ -187,7 +187,7 @@ export function MaintenanceDirectory({
                           />
                         ) : (
                           <div className="flex h-full w-full items-center justify-center">
-                            <Wrench className="h-4 w-4 text-teal-700" />
+                            <Wrench className="h-4 w-4 text-blue-700" />
                           </div>
                         )}
                       </div>
@@ -209,7 +209,7 @@ export function MaintenanceDirectory({
                             }
                           />
                           {company.emergency24h && (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-700">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700">
                               <ShieldCheck className="h-3 w-3" />
                               طوارئ ٢٤ ساعة
                             </span>
@@ -259,7 +259,7 @@ export function MaintenanceDirectory({
                           setEquipmentType(company.supportedEquipment[0] || 'كراسي الأسنان');
                           setPreferredDate(todayIso);
                         }}
-                        className="rounded-xl bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-800 whitespace-nowrap"
+                        className="rounded-xl bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap"
                       >
                         طلب صيانة
                       </button>
@@ -278,7 +278,7 @@ export function MaintenanceDirectory({
                               <span className="font-semibold text-slate-900">{pkg.title}</span>
                               <span className="mr-2 text-slate-500">· {pkg.includes}</span>
                             </div>
-                            <span className="font-mono font-semibold tabular-nums text-teal-700 whitespace-nowrap">
+                            <span className="font-mono font-semibold tabular-nums text-blue-700 whitespace-nowrap">
                               {pkg.price.toLocaleString('en-US')} ج.م
                             </span>
                           </div>
@@ -323,7 +323,7 @@ export function MaintenanceDirectory({
                   <select
                     value={equipmentType}
                     onChange={(e) => setEquipmentType(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600"
                   >
                     {selectedCompany.supportedEquipment.map((eq) => (
                       <option key={eq} value={eq}>
@@ -339,7 +339,7 @@ export function MaintenanceDirectory({
                     value={equipmentBrand}
                     onChange={(e) => setEquipmentBrand(e.target.value)}
                     placeholder="مثال: Sirona C8+"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600"
                   />
                 </div>
               </div>
@@ -350,7 +350,7 @@ export function MaintenanceDirectory({
                   <select
                     value={urgency}
                     onChange={(e) => setUrgency(e.target.value as MaintenanceUrgency)}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600"
                   >
                     <option value="طارئ">طارئ</option>
                     <option value="عاجل">عاجل</option>
@@ -363,7 +363,7 @@ export function MaintenanceDirectory({
                     type="date"
                     value={preferredDate}
                     onChange={(e) => setPreferredDate(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
                   />
                 </div>
               </div>
@@ -376,7 +376,7 @@ export function MaintenanceDirectory({
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="اشرح العطل المطلوب صيانته..."
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-teal-600"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600"
                 />
               </div>
 
@@ -391,7 +391,7 @@ export function MaintenanceDirectory({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="rounded-xl bg-teal-700 px-5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
+                  className="rounded-xl bg-blue-700 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
                 >
                   {submitting ? 'جاري الإرسال...' : 'إرسال البلاغ'}
                 </button>

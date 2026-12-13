@@ -3,11 +3,11 @@ import { Box, Check, Eraser, MapPin, Palette, RotateCcw, X } from 'lucide-react'
 import { DentalChart3DCanvas, type DentalChartCameraView } from './DentalChart3DCanvas.tsx';
 
 export const TREATMENT_SITE_COLORS = [
-  { hex: '#e11d48', label: 'أحمر · عصب / جراحة' },
-  { hex: '#0d9488', label: 'تركوازي · حشو / علاج' },
-  { hex: '#d97706', label: 'كهرماني · تاج / تركيبة' },
+  { hex: '#dc2626', label: 'أحمر · عصب / جراحة' },
+  { hex: '#0284c7', label: 'أزرق سماوي · حشو / علاج' },
+  { hex: '#eab308', label: 'أصفر · تاج / تركيبة' },
   { hex: '#2563eb', label: 'أزرق · زراعة' },
-  { hex: '#7c3aed', label: 'بنفسجي · تقويم' },
+  { hex: '#1e3a8a', label: 'أزرق داكن · تقويم' },
 ] as const;
 
 export const DEFAULT_TREATMENT_COLOR = '#e11d48';
@@ -503,9 +503,9 @@ export function DentalChartPickerModal({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200/80 bg-gradient-to-l from-teal-50/70 via-white to-white px-5 py-4">
+        <div className="flex items-center justify-between border-b border-slate-200/80 bg-gradient-to-l from-blue-50/70 via-white to-white px-5 py-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-700 text-white shadow-xs">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-700 text-white shadow-xs">
               <MapPin className="h-5 w-5" />
             </div>
             <div>
@@ -559,21 +559,21 @@ export function DentalChartPickerModal({
               <button
                 type="button"
                 onClick={() => selectArch('upper')}
-                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-teal-600 hover:text-teal-800 whitespace-nowrap"
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-blue-600 hover:text-blue-800 whitespace-nowrap"
               >
                 الفك العلوي
               </button>
               <button
                 type="button"
                 onClick={() => selectArch('lower')}
-                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-teal-600 hover:text-teal-800 whitespace-nowrap"
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-blue-600 hover:text-blue-800 whitespace-nowrap"
               >
                 الفك السفلي
               </button>
               <button
                 type="button"
                 onClick={() => selectArch('both')}
-                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-teal-600 hover:text-teal-800 whitespace-nowrap"
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-blue-600 hover:text-blue-800 whitespace-nowrap"
               >
                 كامل الفكين
               </button>
@@ -591,7 +591,7 @@ export function DentalChartPickerModal({
           {/* Interactive 3D Dental Chart Viewport (with SVG fallback) */}
           <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/75 p-3 sm:p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-teal-800">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-800">
                 <Box className="h-3.5 w-3.5" />
                 <span>نموذج dental chart مجسم 3D</span>
               </div>
@@ -614,8 +614,8 @@ export function DentalChartPickerModal({
                         onClick={() => selectCameraView(preset.id)}
                         className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
                           active
-                            ? 'bg-teal-700 text-white shadow-xs'
-                            : 'border border-slate-200 bg-white text-slate-600 hover:border-teal-500 hover:text-teal-800'
+                            ? 'bg-blue-700 text-white shadow-xs'
+                            : 'border border-slate-200 bg-white text-slate-600 hover:border-blue-500 hover:text-blue-800'
                         }`}
                       >
                         {preset.label}
@@ -627,7 +627,7 @@ export function DentalChartPickerModal({
                     onClick={() => selectCameraView('perspective')}
                     title="إعادة ضبط زاوية العرض"
                     aria-label="إعادة ضبط زاوية العرض"
-                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 transition-colors hover:border-teal-500 hover:text-teal-800"
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 transition-colors hover:border-blue-500 hover:text-blue-800"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                   </button>
@@ -694,11 +694,11 @@ export function DentalChartPickerModal({
                   {defs.map((def) => {
                     const isSelected = selectedSet.has(def.fdi);
                     const isHovered = hoveredTooth?.fdi === def.fdi;
-                    const fill = isSelected ? selectedColor : isHovered ? '#e6fffa' : '#ffffff';
+                    const fill = isSelected ? selectedColor : isHovered ? '#eff6ff' : '#ffffff';
                     const stroke = isSelected
                       ? selectedColor
                       : isHovered
-                        ? '#0f766e'
+                        ? '#1d4ed8'
                         : '#64748b';
                     const numY = def.arch === 'upper' ? def.h * 0.72 : def.h * 0.34;
 
@@ -757,7 +757,7 @@ export function DentalChartPickerModal({
                     ? 'اسحب للتدوير والتقريب · اضغط على أي سن للتحديد'
                     : 'مرّر المؤشر أو اضغط على أي سن'}
               </span>
-              <span className="font-mono tabular-nums text-teal-800">
+              <span className="font-mono tabular-nums text-blue-800">
                 {selectedTeeth.length > 0 ? `${selectedTeeth.length} محدد` : 'بلا تحديد'}
               </span>
             </div>
@@ -800,7 +800,7 @@ export function DentalChartPickerModal({
                             className={`h-6 min-w-[26px] rounded-md border px-1 font-mono text-[11px] font-bold transition-colors ${
                               active
                                 ? 'text-white shadow-xs'
-                                : 'border-slate-200 bg-white text-slate-700 hover:border-teal-600 hover:text-teal-800'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-blue-600 hover:text-blue-800'
                             }`}
                           >
                             {fdi}
@@ -828,7 +828,7 @@ export function DentalChartPickerModal({
                             className={`h-6 min-w-[26px] rounded-md border px-1 font-mono text-[11px] font-bold transition-colors ${
                               active
                                 ? 'text-white shadow-xs'
-                                : 'border-slate-200 bg-white text-slate-700 hover:border-teal-600 hover:text-teal-800'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-blue-600 hover:text-blue-800'
                             }`}
                           >
                             {fdi}
@@ -845,7 +845,7 @@ export function DentalChartPickerModal({
           {/* Distinct Marker Color Palette */}
           <div className="space-y-2">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-              <Palette className="h-3.5 w-3.5 text-teal-700" />
+              <Palette className="h-3.5 w-3.5 text-blue-700" />
               <span>لون تحديد موضع العلاج</span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -889,7 +889,7 @@ export function DentalChartPickerModal({
               value={siteText}
               onChange={(e) => setSiteText(e.target.value)}
               placeholder="مثال: ضرس سفلي أيمن (#46)"
-              className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-600/15"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/15"
             />
           </div>
         </div>
@@ -918,7 +918,7 @@ export function DentalChartPickerModal({
               type="button"
               disabled={saving}
               onClick={() => void handleConfirm()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-teal-800 disabled:opacity-60 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
             >
               <Check className="h-3.5 w-3.5" />
               <span>{saving ? 'جاري الحفظ...' : 'حفظ موضع العلاج'}</span>

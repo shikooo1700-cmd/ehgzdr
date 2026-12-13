@@ -99,7 +99,7 @@ export function ContactAdminModal({
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
               <Headphones className="h-5 w-5" />
             </div>
             <div>
@@ -122,19 +122,19 @@ export function ContactAdminModal({
         </div>
 
         <div className="space-y-4 p-6">
-          <div className="rounded-xl border border-teal-200/80 bg-teal-50/50 p-3.5">
-            <p className="mb-1.5 text-xs font-semibold text-teal-950">
+          <div className="rounded-xl border border-blue-200/80 bg-blue-50/50 p-3.5">
+            <p className="mb-1.5 text-xs font-semibold text-blue-950">
               البريد الرسمي لإدارة المنصة
             </p>
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
-                <Mail className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-teal-700" />
+                <Mail className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-blue-700" />
                 <input
                   type="text"
                   readOnly
                   dir="ltr"
                   value={adminEmail}
-                  className="w-full rounded-lg border border-teal-200 bg-white py-2 pr-9 pl-3 text-left font-mono text-xs text-slate-900 outline-none"
+                  className="w-full rounded-lg border border-blue-200 bg-white py-2 pr-9 pl-3 text-left font-mono text-xs text-slate-900 outline-none"
                 />
               </div>
               <button
@@ -144,7 +144,7 @@ export function ContactAdminModal({
               >
                 {copiedEmail ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    <Check className="h-3.5 w-3.5 text-sky-600" />
                     <span>تم النسخ</span>
                   </>
                 ) : (
@@ -164,7 +164,7 @@ export function ContactAdminModal({
             <select
               value={topic}
               onChange={(e) => setTopic(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-900 outline-none focus:border-teal-600"
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-900 outline-none focus:border-blue-600"
             >
               {CONTACT_TOPICS.map((item) => (
                 <option key={item} value={item}>
@@ -183,7 +183,7 @@ export function ContactAdminModal({
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               placeholder="اكتب رسالتك لإدارة الموقع وسيتم تضمين بيانات حسابك تلقائياً..."
-              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm leading-relaxed text-slate-900 outline-none focus:border-teal-600"
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm leading-relaxed text-slate-900 outline-none focus:border-blue-600"
             />
           </div>
 
@@ -195,7 +195,7 @@ export function ContactAdminModal({
             >
               {copiedMessage ? (
                 <>
-                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  <Check className="h-3.5 w-3.5 text-sky-600" />
                   <span>تم نسخ الرسالة</span>
                 </>
               ) : (
@@ -208,7 +208,7 @@ export function ContactAdminModal({
 
             <a
               href={mailtoHref}
-              className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-5 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-800 whitespace-nowrap"
+              className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap"
             >
               <Send className="h-3.5 w-3.5" />
               <span>إرسال عبر البريد الإلكتروني</span>

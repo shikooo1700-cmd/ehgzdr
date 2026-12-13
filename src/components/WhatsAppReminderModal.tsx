@@ -92,7 +92,7 @@ export function WhatsAppReminderModal({
       <div className="w-full max-w-xl rounded-xl border border-slate-200 bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <div className="flex items-center gap-2.5">
-            <MessageCircle className="h-5 w-5 text-emerald-700" />
+            <MessageCircle className="h-5 w-5 text-sky-700" />
             <div>
               <h2 id="whatsapp-modal-title" className="text-base font-bold text-slate-900">
                 إرسال تذكير واتساب للمريض
@@ -143,7 +143,7 @@ export function WhatsAppReminderModal({
               rows={9}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm leading-relaxed text-slate-900 outline-none transition-colors focus:border-teal-600 focus:ring-2 focus:ring-teal-600/15"
+              className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm leading-relaxed text-slate-900 outline-none transition-colors focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
             />
           </div>
 
@@ -155,7 +155,7 @@ export function WhatsAppReminderModal({
             >
               {copied ? (
                 <>
-                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  <Check className="h-3.5 w-3.5 text-sky-600" />
                   <span>تم نسخ الرسالة</span>
                 </>
               ) : (
@@ -171,7 +171,7 @@ export function WhatsAppReminderModal({
                 type="button"
                 onClick={handleConfirmSent}
                 disabled={saving}
-                className="rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 whitespace-nowrap"
+                className="rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-800 transition-colors hover:bg-sky-100 whitespace-nowrap"
               >
                 {saving ? 'جاري التحديث...' : 'حفظ كـ «تم الإرسال»'}
               </button>
@@ -183,7 +183,7 @@ export function WhatsAppReminderModal({
                 onClick={() => {
                   void onMarkSent(booking.id);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-sky-800 whitespace-nowrap"
               >
                 <MessageCircle className="h-4 w-4" />
                 <span>فتح وإرسال عبر واتساب</span>

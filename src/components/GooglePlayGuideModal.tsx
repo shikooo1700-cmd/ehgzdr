@@ -40,7 +40,7 @@ export function GooglePlayGuideModal({ isOpen, onClose }: GooglePlayGuideModalPr
       <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <div className="flex items-center gap-2.5">
-            <Smartphone className="h-5 w-5 text-teal-700" />
+            <Smartphone className="h-5 w-5 text-blue-700" />
             <div>
               <h2 id="play-publish-title" className="text-base font-bold text-slate-900">
                 تشغيل التطبيق على الموبايل (APK / تثبيت مباشر) والنشر
@@ -62,12 +62,12 @@ export function GooglePlayGuideModal({ isOpen, onClose }: GooglePlayGuideModalPr
 
         <div className="max-h-[75vh] space-y-4 overflow-y-auto p-6">
           {/* Direct Mobile Install Option */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-teal-200 bg-teal-50/70 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50/70 px-4 py-3">
             <div className="min-w-0">
-              <p className="text-xs font-bold text-teal-900">
+              <p className="text-xs font-bold text-blue-900">
                 أسرع طريقة للموبايل (بدون ملف APK)
               </p>
-              <p className="mt-0.5 text-xs text-teal-800">
+              <p className="mt-0.5 text-xs text-blue-800">
                 {isInstalled
                   ? 'التطبيق مثبت ويعمل حالياً بوضع التطبيق المستقل على جهازك.'
                   : isIOS
@@ -79,7 +79,7 @@ export function GooglePlayGuideModal({ isOpen, onClose }: GooglePlayGuideModalPr
               <button
                 type="button"
                 onClick={() => void install()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>تثبيت الآن</span>
@@ -107,7 +107,7 @@ export function GooglePlayGuideModal({ isOpen, onClose }: GooglePlayGuideModalPr
               >
                 {copiedUrl ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    <Check className="h-3.5 w-3.5 text-sky-600" />
                     <span>تم النسخ</span>
                   </>
                 ) : (
@@ -151,7 +151,7 @@ export function GooglePlayGuideModal({ isOpen, onClose }: GooglePlayGuideModalPr
                   onClick={() => void copyText(bubblewrapCmd, setCopiedCmd)}
                   className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                 >
-                  {copiedCmd ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedCmd ? <Check className="h-3.5 w-3.5 text-sky-600" /> : <Copy className="h-3.5 w-3.5" />}
                   <span>{copiedCmd ? 'نسخ' : 'نسخ الأمر'}</span>
                 </button>
               </div>
@@ -166,7 +166,7 @@ export function GooglePlayGuideModal({ isOpen, onClose }: GooglePlayGuideModalPr
               href="https://www.pwabuilder.com/"
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
             >
               <ExternalLink className="h-3.5 w-3.5" />
               <span>فتح PWABuilder لتحميل APK</span>

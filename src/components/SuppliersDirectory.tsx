@@ -285,7 +285,7 @@ export function SuppliersDirectory({
             onClick={() => setActiveCategory('supplies')}
             className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-bold transition-colors whitespace-nowrap ${
               activeCategory === 'supplies'
-                ? 'bg-white text-teal-800 shadow-xs'
+                ? 'bg-white text-blue-800 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -304,7 +304,7 @@ export function SuppliersDirectory({
               onClick={() => setActiveCategory('maintenance')}
               className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-bold transition-colors whitespace-nowrap ${
                 activeCategory === 'maintenance'
-                  ? 'bg-white text-teal-800 shadow-xs'
+                  ? 'bg-white text-blue-800 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -324,7 +324,7 @@ export function SuppliersDirectory({
               onClick={() => setActiveCategory('labs')}
               className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-bold transition-colors whitespace-nowrap ${
                 activeCategory === 'labs'
-                  ? 'bg-white text-teal-800 shadow-xs'
+                  ? 'bg-white text-blue-800 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -361,7 +361,7 @@ export function SuppliersDirectory({
       ) : (
         <>
           {orderSuccess && (
-            <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
+            <div className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-medium text-sky-800">
               <Check className="h-4 w-4 shrink-0" />
               <span>{orderSuccess}</span>
             </div>
@@ -389,7 +389,7 @@ export function SuppliersDirectory({
                   aria-label="اختر شركة توريد من القائمة المنسدلة"
                   value={selectedDropdownId}
                   onChange={(e) => handleDropdownSelect(e.target.value)}
-                  className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-teal-500/60 focus:border-teal-600 focus:bg-white sm:w-56"
+                  className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-blue-500/60 focus:border-blue-600 focus:bg-white sm:w-56"
                 >
                   <option value="all">كل شركات التوريد ({suppliers.length})</option>
                   {suppliers.map((s) => (
@@ -409,7 +409,7 @@ export function SuppliersDirectory({
                     setSelectedCity(e.target.value);
                     setSelectedDropdownId('all');
                   }}
-                  className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-teal-500/60 focus:border-teal-600 focus:bg-white sm:w-40"
+                  className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-blue-500/60 focus:border-blue-600 focus:bg-white sm:w-40"
                 >
                   <option value="all">كل المدن</option>
                   {cities.map((city) => (
@@ -454,7 +454,7 @@ export function SuppliersDirectory({
                       aria-expanded={isExpanded}
                       aria-controls={`supplier-dropdown-${supplier.id}`}
                       className={`group flex w-full items-center gap-3 px-4 py-3.5 text-right transition-colors sm:px-5 ${
-                        isExpanded ? 'bg-teal-50/60' : 'hover:bg-slate-50/80'
+                        isExpanded ? 'bg-blue-50/60' : 'hover:bg-slate-50/80'
                       }`}
                     >
                       <span className="w-5 shrink-0 font-mono text-xs font-semibold tabular-nums text-slate-400">
@@ -474,7 +474,7 @@ export function SuppliersDirectory({
                           />
                         ) : (
                           <div className="flex h-full w-full items-center justify-center">
-                            <Package className="h-4 w-4 text-teal-700" />
+                            <Package className="h-4 w-4 text-blue-700" />
                           </div>
                         )}
                       </div>
@@ -505,7 +505,7 @@ export function SuppliersDirectory({
 
                       <ChevronDown
                         className={`h-4 w-4 shrink-0 text-slate-500 transition-transform duration-150 ${
-                          isExpanded ? 'rotate-180 text-teal-700' : 'group-hover:text-slate-700'
+                          isExpanded ? 'rotate-180 text-blue-700' : 'group-hover:text-slate-700'
                         }`}
                       />
                     </button>
@@ -529,12 +529,12 @@ export function SuppliersDirectory({
                                   value={nameDraft}
                                   onChange={(e) => setNameDraft(e.target.value)}
                                   aria-label="تعديل اسم شركة التوريد"
-                                  className="w-full max-w-xs rounded-lg border border-teal-600 bg-white px-2.5 py-1 text-xs font-semibold text-slate-900 outline-none"
+                                  className="w-full max-w-xs rounded-lg border border-blue-600 bg-white px-2.5 py-1 text-xs font-semibold text-slate-900 outline-none"
                                 />
                                 <button
                                   type="submit"
                                   disabled={savingName}
-                                  className="rounded-lg bg-teal-700 px-3 py-1 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
+                                  className="rounded-lg bg-blue-700 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
                                 >
                                   حفظ
                                 </button>
@@ -575,7 +575,7 @@ export function SuppliersDirectory({
                                         setNameDraft(supplier.name);
                                         setEditingSupplierId(supplier.id);
                                       }}
-                                      className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-teal-700"
+                                      className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-blue-700"
                                     >
                                       <Pencil className="h-3 w-3" />
                                       <span>تعديل الاسم</span>
@@ -631,22 +631,22 @@ export function SuppliersDirectory({
                                   </span>
 
                                   {inCart ? (
-                                    <div className="flex items-center gap-1 rounded-xl border border-teal-200 bg-teal-50 p-0.5">
+                                    <div className="flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 p-0.5">
                                       <button
                                         type="button"
                                         onClick={() => updateQty(product.id, 1)}
-                                        className="rounded-lg p-1 text-teal-800 hover:bg-teal-100"
+                                        className="rounded-lg p-1 text-blue-800 hover:bg-blue-100"
                                         aria-label="زيادة الكمية"
                                       >
                                         <Plus className="h-3 w-3" />
                                       </button>
-                                      <span className="min-w-[18px] text-center font-mono text-xs font-semibold tabular-nums text-teal-900">
+                                      <span className="min-w-[18px] text-center font-mono text-xs font-semibold tabular-nums text-blue-900">
                                         {inCart.qty}
                                       </span>
                                       <button
                                         type="button"
                                         onClick={() => updateQty(product.id, -1)}
-                                        className="rounded-lg p-1 text-teal-800 hover:bg-teal-100"
+                                        className="rounded-lg p-1 text-blue-800 hover:bg-blue-100"
                                         aria-label="تقليل الكمية"
                                       >
                                         <Minus className="h-3 w-3" />
@@ -656,7 +656,7 @@ export function SuppliersDirectory({
                                     <button
                                       type="button"
                                       onClick={() => addToCart(supplier, product)}
-                                      className="inline-flex items-center gap-1 rounded-xl border border-teal-700/70 bg-white px-3 py-1.5 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-700 hover:text-white whitespace-nowrap"
+                                      className="inline-flex items-center gap-1 rounded-xl border border-blue-700/70 bg-white px-3 py-1.5 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-700 hover:text-white whitespace-nowrap"
                                     >
                                       <Plus className="h-3 w-3" />
                                       <span>أضف</span>
@@ -681,11 +681,11 @@ export function SuppliersDirectory({
           <div className="lg:col-span-4">
             <form
               onSubmit={submitOrder}
-              className="clinical-surface sticky top-20 space-y-3 rounded-2xl border-teal-200 p-5"
+              className="clinical-surface sticky top-20 space-y-3 rounded-2xl border-blue-200 p-5"
             >
               <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
                 <div className="flex items-center gap-2">
-                  <ShoppingBag className="h-4 w-4 text-teal-700" />
+                  <ShoppingBag className="h-4 w-4 text-blue-700" />
                   <h4 className="font-display text-sm font-bold text-slate-900">
                     طلب من {cartSupplier.name}
                   </h4>
@@ -718,7 +718,7 @@ export function SuppliersDirectory({
 
               <div className="flex items-center justify-between border-t border-slate-200 pt-2.5 text-sm font-bold text-slate-900">
                 <span>الإجمالي</span>
-                <span className="font-mono tabular-nums text-teal-700">
+                <span className="font-mono tabular-nums text-blue-700">
                   {cartTotal.toLocaleString('en-US')} ج.م
                 </span>
               </div>
@@ -730,21 +730,21 @@ export function SuppliersDirectory({
                   value={deliveryAddress}
                   onChange={(e) => setDeliveryAddress(e.target.value)}
                   placeholder="عنوان التوصيل"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-teal-600"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
                 />
                 <input
                   type="text"
                   value={orderNotes}
                   onChange={(e) => setOrderNotes(e.target.value)}
                   placeholder="ملاحظات (اختياري)"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-teal-600"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-800 disabled:opacity-60"
+                className="w-full rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-60"
               >
                 {submitting ? 'جاري الإرسال...' : 'إرسال الطلب'}
               </button>

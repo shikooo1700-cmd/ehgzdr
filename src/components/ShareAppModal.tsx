@@ -63,7 +63,7 @@ export function ShareAppModal({ isOpen, onClose }: ShareAppModalProps) {
       <div className="w-full max-w-xl rounded-xl border border-slate-200 bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <div className="flex items-center gap-2.5">
-            <Share2 className="h-5 w-5 text-emerald-700" />
+            <Share2 className="h-5 w-5 text-sky-700" />
             <div>
               <h2 id="share-whatsapp-title" className="text-base font-bold text-slate-900">
                 مشاركة التطبيق عبر واتساب
@@ -96,7 +96,7 @@ export function ShareAppModal({ isOpen, onClose }: ShareAppModalProps) {
                   dir="ltr"
                   value={shareUrl}
                   onChange={(e) => handleUrlChange(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-slate-50 py-2 pr-9 pl-3 text-left font-mono text-xs text-slate-900 outline-none focus:border-teal-600 focus:bg-white"
+                  className="w-full rounded-lg border border-slate-300 bg-slate-50 py-2 pr-9 pl-3 text-left font-mono text-xs text-slate-900 outline-none focus:border-blue-600 focus:bg-white"
                 />
               </div>
               <button
@@ -106,7 +106,7 @@ export function ShareAppModal({ isOpen, onClose }: ShareAppModalProps) {
               >
                 {copiedLink ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    <Check className="h-3.5 w-3.5 text-sky-600" />
                     <span>تم النسخ</span>
                   </>
                 ) : (
@@ -129,7 +129,7 @@ export function ShareAppModal({ isOpen, onClose }: ShareAppModalProps) {
               value={recipientPhone}
               onChange={(e) => setRecipientPhone(e.target.value)}
               placeholder="010XXXXXXXX"
-              className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-teal-600"
+              className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
             />
           </div>
 
@@ -149,7 +149,7 @@ export function ShareAppModal({ isOpen, onClose }: ShareAppModalProps) {
               rows={8}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm leading-relaxed text-slate-900 outline-none focus:border-teal-600"
+              className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm leading-relaxed text-slate-900 outline-none focus:border-blue-600"
             />
           </div>
 
@@ -161,7 +161,7 @@ export function ShareAppModal({ isOpen, onClose }: ShareAppModalProps) {
             >
               {copiedMessage ? (
                 <>
-                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  <Check className="h-3.5 w-3.5 text-sky-600" />
                   <span>تم نسخ الرسالة</span>
                 </>
               ) : (
@@ -176,7 +176,7 @@ export function ShareAppModal({ isOpen, onClose }: ShareAppModalProps) {
               href={waUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 whitespace-nowrap"
+              className="inline-flex items-center gap-2 rounded-lg bg-sky-700 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-sky-800 whitespace-nowrap"
             >
               <MessageCircle className="h-4 w-4" />
               <span>فتح واتساب للمشاركة</span>

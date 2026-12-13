@@ -58,26 +58,26 @@ type SupplierCategoryMode = 'specialties' | 'catalog';
 const ARABIC_DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 
 const ROLE_COLORS = {
-  doctors: '#0f766e',
+  doctors: '#1d4ed8',
   suppliers: '#0284c7',
-  maintenance: '#d97706',
-  labs: '#6366f1',
+  maintenance: '#eab308',
+  labs: '#dc2626',
   admin: '#334155',
 } as const;
 
 const SUPPLIER_BAR_PALETTE = [
-  '#0f766e',
-  '#0d9488',
-  '#14b8a6',
+  '#1d4ed8',
+  '#2563eb',
   '#0284c7',
+  '#eab308',
+  '#dc2626',
+  '#1e40af',
   '#0369a1',
-  '#0f766e',
-  '#0d9488',
-  '#14b8a6',
-  '#0284c7',
-  '#0369a1',
-  '#0f766e',
-  '#0d9488',
+  '#f59e0b',
+  '#ef4444',
+  '#3b82f6',
+  '#0ea5e9',
+  '#ca8a04',
 ];
 
 function formatShortDate(iso: string): string {
@@ -427,7 +427,7 @@ export function AdminPlatformStats({
         <section className="clinical-surface rounded-2xl p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
                 <BarChart3 className="h-5 w-5" />
               </div>
               <div>
@@ -468,7 +468,7 @@ export function AdminPlatformStats({
         <div className="p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-slate-500">إجمالي المستخدمين</p>
-            <Users className="h-4 w-4 text-teal-700 shrink-0" />
+            <Users className="h-4 w-4 text-blue-700 shrink-0" />
           </div>
           <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-slate-900">
             {platformCounts
@@ -490,9 +490,9 @@ export function AdminPlatformStats({
         <div className="p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-slate-500">الحجوزات النشطة</p>
-            <CalendarCheck2 className="h-4 w-4 text-teal-700 shrink-0" />
+            <CalendarCheck2 className="h-4 w-4 text-blue-700 shrink-0" />
           </div>
-          <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-teal-800">
+          <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-blue-800">
             {bookingStats.activeTotal}
           </p>
           <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
@@ -503,7 +503,7 @@ export function AdminPlatformStats({
         <div className="p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-slate-500">موردو الخامات والفئات</p>
-            <Package className="h-4 w-4 text-sky-700 shrink-0" />
+            <Package className="h-4 w-4 text-amber-600 shrink-0" />
           </div>
           <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-slate-900">
             {supplierCategoryStats.totalSuppliers}
@@ -516,9 +516,9 @@ export function AdminPlatformStats({
         <div className="p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-slate-500">معدل استمرار الحجوزات</p>
-            <Activity className="h-4 w-4 text-emerald-700 shrink-0" />
+            <Activity className="h-4 w-4 text-sky-700 shrink-0" />
           </div>
-          <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-emerald-700">
+          <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-sky-700">
             {bookingStats.activeRate}%
           </p>
           <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
@@ -579,7 +579,7 @@ export function AdminPlatformStats({
                 onClick={() => setBookingChartMode('bar')}
                 className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   bookingChartMode === 'bar'
-                    ? 'bg-teal-700 text-white shadow-xs'
+                    ? 'bg-blue-700 text-white shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -592,7 +592,7 @@ export function AdminPlatformStats({
                 onClick={() => setBookingChartMode('area')}
                 className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   bookingChartMode === 'area'
-                    ? 'bg-teal-700 text-white shadow-xs'
+                    ? 'bg-blue-700 text-white shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -605,11 +605,11 @@ export function AdminPlatformStats({
         {/* Clean Unboxed Legend */}
         <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-600">
           <span className="inline-flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-xs bg-[#0f766e]" aria-hidden="true" />
+            <span className="h-2.5 w-2.5 rounded-xs bg-[#1d4ed8]" aria-hidden="true" />
             <span>مؤكد وقيد المتابعة</span>
           </span>
           <span className="inline-flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-xs bg-[#5eead4]" aria-hidden="true" />
+            <span className="h-2.5 w-2.5 rounded-xs bg-[#60a5fa]" aria-hidden="true" />
             <span>مكتمل</span>
           </span>
           <span aria-hidden="true" className="text-slate-300">
@@ -651,7 +651,7 @@ export function AdminPlatformStats({
                     tickLine={false}
                   />
                   <Tooltip
-                    cursor={{ fill: 'rgba(15, 118, 110, 0.06)' }}
+                    cursor={{ fill: 'rgba(29, 78, 216, 0.06)' }}
                     content={({ active, payload }) => {
                       if (!active || !payload || payload.length === 0) return null;
                       const item = payload[0].payload as (typeof bookingStats.series)[number];
@@ -672,13 +672,13 @@ export function AdminPlatformStats({
                             </p>
                             <p>
                               مؤكد / جاري:{' '}
-                              <span className="font-mono font-semibold tabular-nums text-teal-700">
+                              <span className="font-mono font-semibold tabular-nums text-blue-700">
                                 {item.scheduled}
                               </span>
                             </p>
                             <p>
                               مكتمل:{' '}
-                              <span className="font-mono font-semibold tabular-nums text-teal-600">
+                              <span className="font-mono font-semibold tabular-nums text-sky-600">
                                 {item.completed}
                               </span>
                             </p>
@@ -694,7 +694,7 @@ export function AdminPlatformStats({
                     dataKey="scheduled"
                     stackId="bookings"
                     name="مؤكد وقيد المتابعة"
-                    fill="#0f766e"
+                    fill="#1d4ed8"
                     radius={[0, 0, 0, 0]}
                     maxBarSize={36}
                   />
@@ -702,7 +702,7 @@ export function AdminPlatformStats({
                     dataKey="completed"
                     stackId="bookings"
                     name="مكتمل"
-                    fill="#5eead4"
+                    fill="#60a5fa"
                     radius={[6, 6, 0, 0]}
                     maxBarSize={36}
                   />
@@ -714,8 +714,8 @@ export function AdminPlatformStats({
                 >
                   <defs>
                     <linearGradient id="activeBookingsGradient" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#0f766e" stopOpacity={0.28} />
-                      <stop offset="95%" stopColor="#0f766e" stopOpacity={0.02} />
+                      <stop offset="5%" stopColor="#1d4ed8" stopOpacity={0.28} />
+                      <stop offset="95%" stopColor="#1d4ed8" stopOpacity={0.02} />
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
@@ -745,7 +745,7 @@ export function AdminPlatformStats({
                           </p>
                           <p className="mt-1 text-xs text-slate-600">
                             الحجوزات النشطة:{' '}
-                            <span className="font-mono font-bold tabular-nums text-teal-700">
+                            <span className="font-mono font-bold tabular-nums text-blue-700">
                               {item.total}
                             </span>
                           </p>
@@ -760,10 +760,10 @@ export function AdminPlatformStats({
                     type="monotone"
                     dataKey="total"
                     name="الحجوزات النشطة"
-                    stroke="#0f766e"
+                    stroke="#1d4ed8"
                     strokeWidth={2.5}
                     fill="url(#activeBookingsGradient)"
-                    activeDot={{ r: 5, fill: '#0f766e', stroke: '#ffffff', strokeWidth: 2 }}
+                    activeDot={{ r: 5, fill: '#1d4ed8', stroke: '#ffffff', strokeWidth: 2 }}
                   />
                 </AreaChart>
               )}
@@ -1008,7 +1008,7 @@ export function AdminPlatformStats({
                             <div className="mt-1 space-y-0.5 text-xs text-slate-600 tabular-nums">
                               <p>
                                 عدد الموردين:{' '}
-                                <span className="font-mono font-bold text-teal-700">
+                                <span className="font-mono font-bold text-blue-700">
                                   {item.supplierCount}
                                 </span>
                               </p>

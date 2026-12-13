@@ -506,7 +506,7 @@ export function PatientOverview({
               }}
               placeholder="ابحث بالاسم، الهاتف، أو رقم البطاقة..."
               aria-label="البحث عن مريض"
-              className="w-full rounded-xl border border-slate-200/90 bg-slate-50/70 py-2 pr-9 pl-8 text-xs text-slate-900 outline-none transition-all focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-600/10"
+              className="w-full rounded-xl border border-slate-200/90 bg-slate-50/70 py-2 pr-9 pl-8 text-xs text-slate-900 outline-none transition-all focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/10"
             />
             {(localSearch || selectedKey) && (
               <button
@@ -586,7 +586,7 @@ export function PatientOverview({
           </div>
         ) : !hasSearchQuery && !selectedKey ? (
           <div className="p-8 text-center">
-            <Search className="mx-auto mb-2.5 h-6 w-6 text-teal-600/60" />
+            <Search className="mx-auto mb-2.5 h-6 w-6 text-blue-600/60" />
             <p className="text-xs font-semibold text-slate-800">
               ابحث عن المريض لإظهار ملفه
             </p>
@@ -614,13 +614,13 @@ export function PatientOverview({
                     setVisitHistoryFilter('all');
                   }}
                   className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-right transition-colors ${
-                    isSelected ? 'bg-teal-50/75' : 'hover:bg-slate-50/80'
+                    isSelected ? 'bg-blue-50/75' : 'hover:bg-slate-50/80'
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     <div
                       className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-                        isSelected ? 'bg-teal-700 text-white' : 'bg-teal-50 text-teal-800'
+                        isSelected ? 'bg-blue-700 text-white' : 'bg-blue-50 text-blue-800'
                       }`}
                     >
                       {getInitials(patient.patientName)}
@@ -628,7 +628,7 @@ export function PatientOverview({
                     <div className="min-w-0">
                       <p
                         className={`truncate text-sm font-semibold ${
-                          isSelected ? 'text-teal-950' : 'text-slate-900'
+                          isSelected ? 'text-blue-950' : 'text-slate-900'
                         }`}
                       >
                         {patient.patientName}
@@ -636,7 +636,7 @@ export function PatientOverview({
                       <p className="mt-0.5 truncate text-xs text-slate-500">
                         <span className="font-mono tabular-nums">{patient.patientPhone}</span>
                         <span aria-hidden="true"> · </span>
-                        <span className="tabular-nums text-teal-800">
+                        <span className="tabular-nums text-blue-800">
                           {formatVisitsLabel(patient.completedVisitsCount)}
                         </span>
                       </p>
@@ -644,7 +644,7 @@ export function PatientOverview({
                   </div>
                   <span
                     className={`shrink-0 font-mono text-xs font-semibold tabular-nums ${
-                      patient.outstandingBalance > 0 ? 'text-rose-700' : 'text-emerald-700'
+                      patient.outstandingBalance > 0 ? 'text-rose-700' : 'text-sky-700'
                     }`}
                   >
                     {patient.outstandingBalance > 0
@@ -662,7 +662,7 @@ export function PatientOverview({
       <div className="space-y-5 xl:col-span-8">
         {!activePatient ? (
           <div className="clinical-surface rounded-2xl p-10 text-center">
-            <Search className="mx-auto mb-3 h-7 w-7 text-teal-600/60" />
+            <Search className="mx-auto mb-3 h-7 w-7 text-blue-600/60" />
             <p className="text-sm font-semibold text-slate-900">
               {hasSearchQuery
                 ? 'لم يتم العثور على مريض مطابق لنتيجة البحث'
@@ -678,9 +678,9 @@ export function PatientOverview({
           <>
             {/* Patient Header + Summary Metrics */}
             <section className="clinical-surface overflow-hidden rounded-2xl">
-              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 bg-gradient-to-l from-teal-50/40 via-white to-white p-5">
+              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 bg-gradient-to-l from-blue-50/40 via-white to-white p-5">
                 <div className="flex min-w-0 items-center gap-3.5">
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-teal-700 text-sm font-bold text-white shadow-xs">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-blue-700 text-sm font-bold text-white shadow-xs">
                     {getInitials(activePatient.patientName)}
                   </div>
                   <div className="min-w-0">
@@ -700,7 +700,7 @@ export function PatientOverview({
                     </p>
 
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                      <IdCard className="h-3.5 w-3.5 shrink-0 text-teal-700" />
+                      <IdCard className="h-3.5 w-3.5 shrink-0 text-blue-700" />
                       <span className="text-slate-500">رقم البطاقة:</span>
                       {editingNationalId ? (
                         <form
@@ -727,12 +727,12 @@ export function PatientOverview({
                             value={nationalIdInput}
                             onChange={(e) => setNationalIdInput(e.target.value)}
                             placeholder="أدخل رقم البطاقة (١٤ رقم)"
-                            className="w-44 rounded-lg border border-teal-500 bg-white px-2.5 py-1 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:ring-2 focus:ring-teal-600/15"
+                            className="w-44 rounded-lg border border-blue-500 bg-white px-2.5 py-1 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:ring-2 focus:ring-blue-600/15"
                           />
                           <button
                             type="submit"
                             disabled={savingNationalId}
-                            className="inline-flex items-center gap-1 rounded-lg bg-teal-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-teal-800 disabled:opacity-60 whitespace-nowrap"
+                            className="inline-flex items-center gap-1 rounded-lg bg-blue-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
                           >
                             <Check className="h-3 w-3" />
                             <span>{savingNationalId ? 'جاري الحفظ...' : 'حفظ'}</span>
@@ -757,7 +757,7 @@ export function PatientOverview({
                               setEditingNationalId(true);
                             }}
                             aria-label="تعديل رقم البطاقة"
-                            className="rounded p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-teal-700"
+                            className="rounded p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-blue-700"
                           >
                             <Pencil className="h-3 w-3" />
                           </button>
@@ -769,7 +769,7 @@ export function PatientOverview({
                             setNationalIdInput('');
                             setEditingNationalId(true);
                           }}
-                          className="font-semibold text-teal-700 hover:text-teal-900 hover:underline whitespace-nowrap"
+                          className="font-semibold text-blue-700 hover:text-blue-900 hover:underline whitespace-nowrap"
                         >
                           + إضافة رقم البطاقة
                         </button>
@@ -783,7 +783,7 @@ export function PatientOverview({
                     <button
                       type="button"
                       onClick={() => onOpenWhatsAppReminder(activePatient.nextVisit!, true)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-800 transition-colors hover:bg-sky-100 whitespace-nowrap"
                     >
                       <MessageCircle className="h-3.5 w-3.5" />
                       <span>واتساب</span>
@@ -800,7 +800,7 @@ export function PatientOverview({
                         doctorName: activePatient.primaryDoctor,
                       })
                     }
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-800 whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>حجز متابعة</span>
@@ -821,7 +821,7 @@ export function PatientOverview({
                         : 'لم يزر العيادة بعد'}
                     </p>
                   </div>
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
                     <History className="h-5 w-5" />
                   </div>
                 </div>
@@ -863,7 +863,7 @@ export function PatientOverview({
                     <p className="text-xs text-slate-500">الرصيد المتبقي</p>
                     <p
                       className={`mt-1 font-mono text-xl font-bold tabular-nums ${
-                        activePatient.outstandingBalance > 0 ? 'text-rose-700' : 'text-emerald-700'
+                        activePatient.outstandingBalance > 0 ? 'text-rose-700' : 'text-sky-700'
                       }`}
                     >
                       {formatEgp(activePatient.outstandingBalance)}
@@ -876,7 +876,7 @@ export function PatientOverview({
                     className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
                       activePatient.outstandingBalance > 0
                         ? 'bg-rose-50 text-rose-700'
-                        : 'bg-emerald-50 text-emerald-700'
+                        : 'bg-sky-50 text-sky-700'
                     }`}
                   >
                     <CreditCard className="h-5 w-5" />
@@ -897,7 +897,7 @@ export function PatientOverview({
                       ? `أول زيارة: ${activePatient.firstVisitDate} · آخر زيارة: ${activePatient.lastPreviousVisitDate}`
                       : 'توثيق كامل لتردد المريض على العيادة والإجراءات المنفذة'}
                     {totalPreviousXraysCount > 0 && (
-                      <span className="font-mono tabular-nums text-teal-800">
+                      <span className="font-mono tabular-nums text-blue-800">
                         {' '}
                         · {totalPreviousXraysCount} أشعة محفوظة
                       </span>
@@ -977,7 +977,7 @@ export function PatientOverview({
                           doctorName: activePatient.primaryDoctor,
                         })
                       }
-                      className="mt-3 rounded-xl bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+                      className="mt-3 rounded-xl bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
                     >
                       حجز زيارة جديدة
                     </button>
@@ -1013,7 +1013,7 @@ export function PatientOverview({
 
                         return (
                           <tr key={visit.id} className="transition-colors hover:bg-slate-50/70">
-                            <td className="px-4 py-3.5 align-top font-mono font-bold tabular-nums text-teal-800 whitespace-nowrap">
+                            <td className="px-4 py-3.5 align-top font-mono font-bold tabular-nums text-blue-800 whitespace-nowrap">
                               {visitNumber ? `#${visitNumber}` : '—'}
                             </td>
                             <td className="px-4 py-3.5 align-top whitespace-nowrap">
@@ -1049,7 +1049,7 @@ export function PatientOverview({
                                   }
                                   className={`group flex w-fit flex-col items-start gap-1 rounded-xl border border-transparent p-0.5 text-right transition-colors ${
                                     canEditSite
-                                      ? 'cursor-pointer hover:border-teal-300 hover:bg-teal-50/40'
+                                      ? 'cursor-pointer hover:border-blue-300 hover:bg-blue-50/40'
                                       : 'cursor-default opacity-70'
                                   }`}
                                 >
@@ -1075,7 +1075,7 @@ export function PatientOverview({
                                       </span>
                                     </span>
                                     {canEditSite && (
-                                      <Pencil className="h-3 w-3 shrink-0 text-slate-400 transition-colors group-hover:text-teal-700" />
+                                      <Pencil className="h-3 w-3 shrink-0 text-slate-400 transition-colors group-hover:text-blue-700" />
                                     )}
                                   </div>
                                 </button>
@@ -1106,10 +1106,10 @@ export function PatientOverview({
                                           zoomed: false,
                                         })
                                       }
-                                      className="group relative h-11 w-14 overflow-hidden rounded-lg border border-slate-300 bg-slate-950 shadow-xs transition-all hover:border-teal-600 hover:ring-2 hover:ring-teal-600/20"
+                                      className="group relative h-11 w-14 overflow-hidden rounded-lg border border-slate-300 bg-slate-950 shadow-xs transition-all hover:border-blue-600 hover:ring-2 hover:ring-blue-600/20"
                                     >
                                       {isBroken ? (
-                                        <div className="flex h-full w-full items-center justify-center bg-slate-900 text-teal-400">
+                                        <div className="flex h-full w-full items-center justify-center bg-slate-900 text-blue-400">
                                           <Scan className="h-4 w-4" />
                                         </div>
                                       ) : (
@@ -1133,11 +1133,11 @@ export function PatientOverview({
 
                                 {canUpload ? (
                                   <label
-                                    className={`inline-flex h-11 cursor-pointer items-center gap-1 rounded-lg border border-dashed border-slate-300 bg-slate-50/80 px-2.5 text-[11px] font-medium text-slate-700 transition-colors hover:border-teal-600 hover:bg-teal-50/70 hover:text-teal-800 whitespace-nowrap ${
+                                    className={`inline-flex h-11 cursor-pointer items-center gap-1 rounded-lg border border-dashed border-slate-300 bg-slate-50/80 px-2.5 text-[11px] font-medium text-slate-700 transition-colors hover:border-blue-600 hover:bg-blue-50/70 hover:text-blue-800 whitespace-nowrap ${
                                       isUploading ? 'pointer-events-none opacity-60' : ''
                                     }`}
                                   >
-                                    <ImagePlus className="h-3.5 w-3.5 shrink-0 text-teal-700" />
+                                    <ImagePlus className="h-3.5 w-3.5 shrink-0 text-blue-700" />
                                     <span>
                                       {isUploading
                                         ? 'جاري الرفع...'
@@ -1194,7 +1194,7 @@ export function PatientOverview({
                     >
                       <div className="min-w-0">
                         <p className="text-xs font-semibold text-slate-900 sm:text-sm">
-                          <span className="ml-2 rounded-md bg-teal-50 px-2 py-0.5 font-mono text-xs tabular-nums text-teal-800">
+                          <span className="ml-2 rounded-md bg-blue-50 px-2 py-0.5 font-mono text-xs tabular-nums text-blue-800">
                             {visit.date} · {visit.timeSlot}
                           </span>
                           {visit.procedure}
@@ -1209,7 +1209,7 @@ export function PatientOverview({
                             onUpdateBookingStatus(visit.id, e.target.value as BookingStatus)
                           }
                           aria-label={`تغيير حالة زيارة ${visit.procedure}`}
-                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-teal-600"
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-blue-600"
                         >
                           <option value="مؤكد">مؤكد</option>
                           <option value="في الانتظار">في الانتظار</option>
@@ -1267,13 +1267,13 @@ export function PatientOverview({
                                 value={costInput}
                                 onChange={(e) => setCostInput(e.target.value)}
                                 aria-label="تعديل تكلفة العلاج"
-                                className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-right font-mono text-xs tabular-nums outline-none focus:border-teal-600"
+                                className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-right font-mono text-xs tabular-nums outline-none focus:border-blue-600"
                               />
                             ) : (
                               formatEgp(item.status === 'ملغي' ? 0 : cost)
                             )}
                           </td>
-                          <td className="px-4 py-3 font-mono tabular-nums text-emerald-700 whitespace-nowrap">
+                          <td className="px-4 py-3 font-mono tabular-nums text-sky-700 whitespace-nowrap">
                             {isEditing ? (
                               <input
                                 type="number"
@@ -1281,7 +1281,7 @@ export function PatientOverview({
                                 value={paymentInput}
                                 onChange={(e) => setPaymentInput(e.target.value)}
                                 aria-label="تعديل المبلغ المدفوع"
-                                className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-right font-mono text-xs tabular-nums outline-none focus:border-teal-600"
+                                className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-right font-mono text-xs tabular-nums outline-none focus:border-blue-600"
                               />
                             ) : (
                               formatEgp(item.status === 'ملغي' ? 0 : paid)
@@ -1289,7 +1289,7 @@ export function PatientOverview({
                           </td>
                           <td
                             className={`px-4 py-3 font-mono font-bold tabular-nums whitespace-nowrap ${
-                              remaining > 0 ? 'text-rose-700' : 'text-emerald-700'
+                              remaining > 0 ? 'text-rose-700' : 'text-sky-700'
                             }`}
                           >
                             {formatEgp(remaining)}
@@ -1303,7 +1303,7 @@ export function PatientOverview({
                                   type="button"
                                   disabled={savingPayment}
                                   onClick={() => savePaymentEdit(item)}
-                                  className="rounded-lg bg-teal-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
+                                  className="rounded-lg bg-blue-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
                                 >
                                   حفظ
                                 </button>
@@ -1320,7 +1320,7 @@ export function PatientOverview({
                                 <button
                                   type="button"
                                   onClick={() => startEditPayment(item)}
-                                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-teal-600 hover:text-teal-800"
+                                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-blue-600 hover:text-blue-800"
                                 >
                                   تعديل
                                 </button>
@@ -1329,7 +1329,7 @@ export function PatientOverview({
                                     type="button"
                                     disabled={savingPayment}
                                     onClick={() => settleFullBooking(item)}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                                    className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-700 disabled:opacity-60"
                                   >
                                     <Check className="h-3 w-3" />
                                     <span>سداد</span>
@@ -1362,7 +1362,7 @@ export function PatientOverview({
             {/* Header */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-5 py-3.5">
               <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-950 text-teal-300 ring-1 ring-teal-500/30">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-950 text-blue-300 ring-1 ring-blue-500/30">
                   <Scan className="h-4 w-4" />
                 </div>
                 <div className="min-w-0">
@@ -1376,7 +1376,7 @@ export function PatientOverview({
                     {activeLightboxXrays.length > 1 && (
                       <>
                         <span aria-hidden="true"> · </span>
-                        <span className="font-mono tabular-nums text-teal-300">
+                        <span className="font-mono tabular-nums text-blue-300">
                           {lightboxState.index + 1} / {activeLightboxXrays.length}
                         </span>
                       </>
@@ -1395,7 +1395,7 @@ export function PatientOverview({
                   }
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                     lightboxState.inverted
-                      ? 'border-teal-500 bg-teal-500/20 text-teal-200'
+                      ? 'border-blue-500 bg-blue-500/20 text-blue-200'
                       : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-slate-500'
                   }`}
                 >
@@ -1410,7 +1410,7 @@ export function PatientOverview({
                   }
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                     lightboxState.zoomed
-                      ? 'border-teal-500 bg-teal-500/20 text-teal-200'
+                      ? 'border-blue-500 bg-blue-500/20 text-blue-200'
                       : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-slate-500'
                   }`}
                 >
@@ -1468,7 +1468,7 @@ export function PatientOverview({
                           : prev
                       )
                     }
-                    className="absolute right-3 top-1/2 z-10 -translate-y-1/2 rounded-full border border-slate-700 bg-slate-900/90 p-2 text-slate-200 shadow-lg hover:border-teal-500 hover:text-white"
+                    className="absolute right-3 top-1/2 z-10 -translate-y-1/2 rounded-full border border-slate-700 bg-slate-900/90 p-2 text-slate-200 shadow-lg hover:border-blue-500 hover:text-white"
                   >
                     <ChevronRight className="h-5 w-5" />
                   </button>
@@ -1485,7 +1485,7 @@ export function PatientOverview({
                           : prev
                       )
                     }
-                    className="absolute left-3 top-1/2 z-10 -translate-y-1/2 rounded-full border border-slate-700 bg-slate-900/90 p-2 text-slate-200 shadow-lg hover:border-teal-500 hover:text-white"
+                    className="absolute left-3 top-1/2 z-10 -translate-y-1/2 rounded-full border border-slate-700 bg-slate-900/90 p-2 text-slate-200 shadow-lg hover:border-blue-500 hover:text-white"
                   >
                     <ChevronLeft className="h-5 w-5" />
                   </button>
@@ -1494,7 +1494,7 @@ export function PatientOverview({
 
               {failedImageKeys[currentLightboxXray.id] ? (
                 <div className="flex flex-col items-center justify-center gap-2 py-12 text-slate-400">
-                  <Scan className="h-10 w-10 text-teal-400" />
+                  <Scan className="h-10 w-10 text-blue-400" />
                   <p className="text-xs">تعذر تحميل ملف الأشعة للعرض المباشر.</p>
                 </div>
               ) : (
@@ -1532,12 +1532,12 @@ export function PatientOverview({
                       }
                       className={`h-12 w-16 shrink-0 overflow-hidden rounded-lg border transition-all ${
                         isActive
-                          ? 'border-teal-400 ring-2 ring-teal-500/40'
+                          ? 'border-blue-400 ring-2 ring-blue-500/40'
                           : 'border-slate-700 opacity-65 hover:opacity-100'
                       }`}
                     >
                       {failedImageKeys[item.id] ? (
-                        <div className="flex h-full w-full items-center justify-center bg-slate-900 text-teal-400">
+                        <div className="flex h-full w-full items-center justify-center bg-slate-900 text-blue-400">
                           <Scan className="h-4 w-4" />
                         </div>
                       ) : (

@@ -136,8 +136,8 @@ function getStatusBadgeMeta(status: BookingStatus): {
   switch (status) {
     case 'مؤكد':
       return {
-        badgeClass: 'border-emerald-200 bg-emerald-50 text-emerald-800',
-        dotClass: 'bg-emerald-500',
+        badgeClass: 'border-blue-200 bg-blue-50 text-blue-800',
+        dotClass: 'bg-blue-600',
       };
     case 'في الانتظار':
       return {
@@ -146,8 +146,8 @@ function getStatusBadgeMeta(status: BookingStatus): {
       };
     case 'ملغي':
       return {
-        badgeClass: 'border-rose-200 bg-rose-50 text-rose-800',
-        dotClass: 'bg-rose-500',
+        badgeClass: 'border-red-200 bg-red-50 text-red-800',
+        dotClass: 'bg-red-600',
       };
     case 'قيد الكشف':
       return {
@@ -157,8 +157,8 @@ function getStatusBadgeMeta(status: BookingStatus): {
     case 'مكتمل':
     default:
       return {
-        badgeClass: 'border-teal-200 bg-teal-50 text-teal-800',
-        dotClass: 'bg-teal-500',
+        badgeClass: 'border-indigo-200 bg-indigo-50 text-indigo-800',
+        dotClass: 'bg-indigo-600',
       };
   }
 }
@@ -414,7 +414,7 @@ export function BookingsManager({
       {/* Schedule Header & Display Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 pb-3">
         <div className="flex items-center gap-3">
-          <h2 className="font-display text-sm font-bold text-teal-900 whitespace-nowrap">
+          <h2 className="font-display text-sm font-bold text-blue-900 whitespace-nowrap">
             جدول المواعيد
           </h2>
         </div>
@@ -431,7 +431,7 @@ export function BookingsManager({
               aria-pressed={scheduleDisplay === 'daily'}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
                 scheduleDisplay === 'daily'
-                  ? 'bg-white text-teal-800 shadow-xs ring-1 ring-slate-200/80'
+                  ? 'bg-white text-blue-800 shadow-xs ring-1 ring-slate-200/80'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -444,7 +444,7 @@ export function BookingsManager({
               aria-pressed={scheduleDisplay === 'weekly'}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
                 scheduleDisplay === 'weekly'
-                  ? 'bg-white text-teal-800 shadow-xs ring-1 ring-slate-200/80'
+                  ? 'bg-white text-blue-800 shadow-xs ring-1 ring-slate-200/80'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -456,7 +456,7 @@ export function BookingsManager({
           <button
             type="button"
             onClick={onOpenNewBooking}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-800 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
           >
             <Plus className="h-4 w-4" />
             <span>حجز جديد</span>
@@ -497,7 +497,7 @@ export function BookingsManager({
                   <button
                     type="button"
                     onClick={() => setSelectedDayIso(todayIso)}
-                    className="rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-1.5 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100 whitespace-nowrap"
+                    className="rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-1.5 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-100 whitespace-nowrap"
                   >
                     اليوم
                   </button>
@@ -539,7 +539,7 @@ export function BookingsManager({
                   <button
                     type="button"
                     onClick={() => setWeekStartIso(defaultWeekStartIso)}
-                    className="rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-1.5 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100 whitespace-nowrap"
+                    className="rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-1.5 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-100 whitespace-nowrap"
                   >
                     هذا الأسبوع
                   </button>
@@ -563,13 +563,13 @@ export function BookingsManager({
               aria-live="polite"
               className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs font-medium ${
                 calendarFeedback.type === 'success'
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  ? 'border-sky-200 bg-sky-50 text-sky-900'
                   : 'border-rose-200 bg-rose-50 text-rose-900'
               }`}
             >
               <div className="flex items-center gap-2">
                 {calendarFeedback.type === 'success' ? (
-                  <Check className="h-4 w-4 shrink-0 text-emerald-700" />
+                  <Check className="h-4 w-4 shrink-0 text-sky-700" />
                 ) : (
                   <X className="h-4 w-4 shrink-0 text-rose-700" />
                 )}
@@ -581,7 +581,7 @@ export function BookingsManager({
                     type="button"
                     onClick={() => void handleUndoReschedule()}
                     disabled={Boolean(reschedulingId)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100/60 disabled:opacity-60 whitespace-nowrap"
+                    className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-white px-2.5 py-1 text-xs font-semibold text-sky-800 hover:bg-sky-100/60 disabled:opacity-60 whitespace-nowrap"
                   >
                     <RotateCcw className="h-3 w-3" />
                     <span>تراجع</span>
@@ -610,7 +610,7 @@ export function BookingsManager({
                       <div
                         key={cell.iso}
                         className={`border-l border-slate-200/70 px-3 py-2.5 text-center text-xs font-bold last:border-l-0 ${
-                          cell.isToday ? 'bg-teal-50/70 text-teal-900' : 'text-slate-700'
+                          cell.isToday ? 'bg-blue-50/70 text-blue-900' : 'text-slate-700'
                         }`}
                       >
                         {cell.weekday}
@@ -657,9 +657,9 @@ export function BookingsManager({
                           }}
                           className={`flex min-h-[260px] flex-col p-2 transition-colors ${
                             isDropTarget
-                              ? 'bg-teal-50/80 ring-2 ring-inset ring-teal-600'
+                              ? 'bg-blue-50/80 ring-2 ring-inset ring-blue-600'
                               : cell.isToday
-                                ? 'bg-teal-50/30'
+                                ? 'bg-blue-50/30'
                                 : 'bg-white'
                           }`}
                         >
@@ -668,7 +668,7 @@ export function BookingsManager({
                             <span
                               className={`inline-flex h-6 min-w-6 items-center justify-center rounded-lg px-1.5 font-mono text-xs font-bold tabular-nums ${
                                 cell.isToday
-                                  ? 'bg-teal-700 text-white'
+                                  ? 'bg-blue-700 text-white'
                                   : 'bg-slate-100 text-slate-700'
                               }`}
                             >
@@ -725,12 +725,12 @@ export function BookingsManager({
                                   className={`group rounded-lg border px-2 py-1.5 text-right transition-all ${
                                     isCancelled
                                       ? 'border-rose-200/70 bg-rose-50/40 text-slate-500 opacity-85'
-                                      : 'border-slate-200/90 bg-white text-slate-900 hover:border-teal-400'
+                                      : 'border-slate-200/90 bg-white text-slate-900 hover:border-blue-400'
                                   } ${
                                     canDrag
                                       ? 'cursor-grab active:cursor-grabbing'
                                       : 'cursor-pointer'
-                                  } ${isDragging ? 'opacity-45 ring-2 ring-teal-600' : ''} ${
+                                  } ${isDragging ? 'opacity-45 ring-2 ring-blue-600' : ''} ${
                                     isBusy ? 'opacity-60' : ''
                                   }`}
                                 >
@@ -767,7 +767,7 @@ export function BookingsManager({
                             })}
 
                             {isDropTarget && dayBookings.length === 0 && (
-                              <div className="flex h-16 items-center justify-center rounded-lg border border-dashed border-teal-500 bg-white/70 text-[11px] font-semibold text-teal-800">
+                              <div className="flex h-16 items-center justify-center rounded-lg border border-dashed border-blue-500 bg-white/70 text-[11px] font-semibold text-blue-800">
                                 أفلت الموعد هنا
                               </div>
                             )}
@@ -793,7 +793,7 @@ export function BookingsManager({
                       <button
                         type="button"
                         onClick={onOpenNewBooking}
-                        className="rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap"
+                        className="rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
                       >
                         حجز موعد جديد
                       </button>
@@ -830,7 +830,7 @@ export function BookingsManager({
                                         booking.patientPhone.trim() || booking.patientName.trim()
                                       )
                                     }
-                                    className="text-right text-sm font-semibold text-slate-900 underline-offset-4 hover:text-teal-700 hover:underline"
+                                    className="text-right text-sm font-semibold text-slate-900 underline-offset-4 hover:text-blue-700 hover:underline"
                                   >
                                     {booking.patientName}
                                   </button>
@@ -855,7 +855,7 @@ export function BookingsManager({
                             <td className="px-4 py-3.5 align-middle text-xs font-medium text-slate-800">
                               <div>{booking.procedure}</div>
                               {booking.visitType && booking.visitType !== booking.procedure && (
-                                <span className="mt-0.5 block text-[11px] font-medium text-teal-700">
+                                <span className="mt-0.5 block text-[11px] font-medium text-blue-700">
                                   {booking.visitType}
                                 </span>
                               )}
@@ -870,8 +870,8 @@ export function BookingsManager({
                                   aria-label={`تذكير واتساب ${booking.patientName}`}
                                   className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                                     booking.whatsappReminderSent
-                                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                                      : 'border-slate-200 bg-white text-slate-700 hover:border-emerald-600 hover:text-emerald-800'
+                                      ? 'border-sky-200 bg-sky-50 text-sky-800'
+                                      : 'border-slate-200 bg-white text-slate-700 hover:border-sky-600 hover:text-sky-800'
                                   }`}
                                 >
                                   <MessageCircle className="h-3.5 w-3.5" />
@@ -958,7 +958,7 @@ export function BookingsManager({
                             activeCalendarBooking.patientName.trim()
                         );
                       }}
-                      className="text-right font-display text-base font-bold text-slate-900 underline-offset-4 hover:text-teal-700 hover:underline"
+                      className="text-right font-display text-base font-bold text-slate-900 underline-offset-4 hover:text-blue-700 hover:underline"
                     >
                       {activeCalendarBooking.patientName}
                     </button>
@@ -1002,7 +1002,7 @@ export function BookingsManager({
                         required
                         value={modalEditDate}
                         onChange={(e) => setModalEditDate(e.target.value)}
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
                       />
                     </div>
                     <div>
@@ -1012,7 +1012,7 @@ export function BookingsManager({
                       <select
                         value={modalEditTimeSlot}
                         onChange={(e) => setModalEditTimeSlot(e.target.value)}
-                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
                       >
                         {!ALL_TIME_SLOTS.includes(modalEditTimeSlot) && modalEditTimeSlot && (
                           <option value={modalEditTimeSlot}>{modalEditTimeSlot}</option>
@@ -1055,7 +1055,7 @@ export function BookingsManager({
                           activeCalendarBooking.status === 'مؤكد'
                         )
                       }
-                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-emerald-600 hover:text-emerald-800 whitespace-nowrap"
+                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-sky-600 hover:text-sky-800 whitespace-nowrap"
                     >
                       <MessageCircle className="h-3.5 w-3.5" />
                       <span>واتساب</span>
@@ -1064,7 +1064,7 @@ export function BookingsManager({
                     <button
                       type="submit"
                       disabled={modalSavingSchedule}
-                      className="rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-800 disabled:opacity-60 whitespace-nowrap"
+                      className="rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
                     >
                       {modalSavingSchedule ? 'جاري الحفظ...' : 'حفظ الموعد'}
                     </button>
@@ -1087,7 +1087,7 @@ export function BookingsManager({
                           activeCalendarBooking.patientName.trim()
                       );
                     }}
-                    className="text-xs font-semibold text-teal-700 hover:text-teal-800 hover:underline"
+                    className="text-xs font-semibold text-blue-700 hover:text-blue-800 hover:underline"
                   >
                     فتح ملف المريض الكامل
                   </button>

@@ -124,7 +124,7 @@ export function LabsDirectory({
           onClick={() => setDigitalOnly(false)}
           className={`rounded-xl px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
             !digitalOnly
-              ? 'bg-teal-700 text-white shadow-xs'
+              ? 'bg-blue-700 text-white shadow-xs'
               : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
           }`}
         >
@@ -135,7 +135,7 @@ export function LabsDirectory({
           onClick={() => setDigitalOnly(true)}
           className={`rounded-xl px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
             digitalOnly
-              ? 'bg-teal-700 text-white shadow-xs'
+              ? 'bg-blue-700 text-white shadow-xs'
               : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
           }`}
         >
@@ -144,7 +144,7 @@ export function LabsDirectory({
       </div>
 
       {successMsg && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
+        <div className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-medium text-sky-800">
           <Check className="h-4 w-4 shrink-0" />
           <span>{successMsg}</span>
         </div>
@@ -183,7 +183,7 @@ export function LabsDirectory({
                           />
                         ) : (
                           <div className="flex h-full w-full items-center justify-center">
-                            <FlaskConical className="h-4 w-4 text-teal-700" />
+                            <FlaskConical className="h-4 w-4 text-blue-700" />
                           </div>
                         )}
                       </div>
@@ -250,7 +250,7 @@ export function LabsDirectory({
                           setDigitalImpression(lab.digitalScanSupport);
                           setDueDate(shiftIsoDate(todayIso, Math.max(1, lab.turnaroundDays || 4)));
                         }}
-                        className="rounded-xl bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-800 whitespace-nowrap"
+                        className="rounded-xl bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap"
                       >
                         إرسال حالة
                       </button>
@@ -271,7 +271,7 @@ export function LabsDirectory({
                                 · {item.material} · ضمان {item.warrantyYears} سنوات
                               </span>
                             </div>
-                            <span className="font-mono font-semibold tabular-nums text-teal-700 whitespace-nowrap">
+                            <span className="font-mono font-semibold tabular-nums text-blue-700 whitespace-nowrap">
                               {item.pricePerUnit.toLocaleString('en-US')} ج.م
                             </span>
                           </div>
@@ -321,7 +321,7 @@ export function LabsDirectory({
                     value={patientName}
                     onChange={(e) => setPatientName(e.target.value)}
                     placeholder="اسم المريض"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600"
                   />
                 </div>
                 <div>
@@ -333,7 +333,7 @@ export function LabsDirectory({
                     value={toothNumbers}
                     onChange={(e) => setToothNumbers(e.target.value)}
                     placeholder="11, 21"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-right font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-right font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
                   />
                 </div>
               </div>
@@ -344,7 +344,7 @@ export function LabsDirectory({
                   <select
                     value={selectedServiceId}
                     onChange={(e) => setSelectedServiceId(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600"
                   >
                     {selectedLab.pricing.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -361,7 +361,7 @@ export function LabsDirectory({
                     max={28}
                     value={unitCount}
                     onChange={(e) => setUnitCount(Number(e.target.value) || 1)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
                   />
                 </div>
               </div>
@@ -372,7 +372,7 @@ export function LabsDirectory({
                   <select
                     value={shade}
                     onChange={(e) => setShade(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 outline-none focus:border-blue-600"
                   >
                     {SHADES.map((s) => (
                       <option key={s} value={s}>
@@ -387,7 +387,7 @@ export function LabsDirectory({
                     type="date"
                     value={dueDate}
                     onChange={(e) => setDueDate(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
                   />
                 </div>
                 <div className="flex items-end pb-2">
@@ -396,7 +396,7 @@ export function LabsDirectory({
                       type="checkbox"
                       checked={digitalImpression}
                       onChange={(e) => setDigitalImpression(e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-600"
+                      className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
                     />
                     <span>مسح STL</span>
                   </label>
@@ -405,7 +405,7 @@ export function LabsDirectory({
 
               <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm">
                 <span className="text-slate-700">التكلفة التقديرية</span>
-                <span className="font-mono font-bold tabular-nums text-teal-700">
+                <span className="font-mono font-bold tabular-nums text-blue-700">
                   {estimatedCost.toLocaleString('en-US')} ج.م
                 </span>
               </div>
@@ -421,7 +421,7 @@ export function LabsDirectory({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="rounded-xl bg-teal-700 px-5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
+                  className="rounded-xl bg-blue-700 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
                 >
                   {submitting ? 'جاري الإرسال...' : 'إرسال الحالة'}
                 </button>

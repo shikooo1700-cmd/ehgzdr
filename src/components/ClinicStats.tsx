@@ -409,7 +409,7 @@ export function ClinicStats({
       >
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
               <Wallet className="h-5 w-5" />
             </div>
             <div>
@@ -428,7 +428,7 @@ export function ClinicStats({
               aria-label="اختر الشهر"
               value={selectedMonthNumber}
               onChange={(e) => setSelectedMonthNumber(e.target.value)}
-              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-teal-600"
+              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-blue-600"
             >
               {ARABIC_MONTHS.map((name, idx) => {
                 const mm = String(idx + 1).padStart(2, '0');
@@ -444,7 +444,7 @@ export function ClinicStats({
               aria-label="اختر السنة"
               value={selectedYear}
               onChange={(e) => setSelectedYear(e.target.value)}
-              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs font-semibold tabular-nums text-slate-800 outline-none focus:border-teal-600"
+              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs font-semibold tabular-nums text-slate-800 outline-none focus:border-blue-600"
             >
               {ledger.availableYears.map((yr) => (
                 <option key={yr} value={yr}>
@@ -461,7 +461,7 @@ export function ClinicStats({
                 );
                 setShowExpenseForm((prev) => !prev);
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-800 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>تسجيل مصروف</span>
@@ -484,7 +484,7 @@ export function ClinicStats({
                 value={expenseTitle}
                 onChange={(e) => setExpenseTitle(e.target.value)}
                 placeholder="مثال: إيجار العيادة أو رواتب"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-teal-600"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-blue-600"
               />
             </div>
 
@@ -493,7 +493,7 @@ export function ClinicStats({
               <select
                 value={expenseCategory}
                 onChange={(e) => setExpenseCategory(e.target.value as ExpenseCategory)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-teal-600"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-blue-600"
               >
                 {EXPENSE_CATEGORIES.map((cat) => (
                   <option key={cat} value={cat}>
@@ -515,7 +515,7 @@ export function ClinicStats({
                 value={expenseAmount}
                 onChange={(e) => setExpenseAmount(e.target.value)}
                 placeholder="0"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
               />
             </div>
 
@@ -526,7 +526,7 @@ export function ClinicStats({
                 required
                 value={expenseDate}
                 onChange={(e) => setExpenseDate(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-teal-600"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
               />
             </div>
 
@@ -534,7 +534,7 @@ export function ClinicStats({
               <button
                 type="submit"
                 disabled={savingExpense}
-                className="flex-1 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
+                className="flex-1 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
               >
                 {savingExpense ? 'جاري الحفظ...' : 'حفظ'}
               </button>
@@ -548,7 +548,7 @@ export function ClinicStats({
               </button>
             </div>
             {expenseError && (
-              <p className="text-xs font-medium text-rose-700 sm:col-span-12">{expenseError}</p>
+              <p className="text-xs font-medium text-red-700 sm:col-span-12">{expenseError}</p>
             )}
           </form>
         )}
@@ -560,7 +560,7 @@ export function ClinicStats({
             <p className="text-xs font-medium text-slate-500">
               الدخل الشهري ({selectedMonthLabel})
             </p>
-            <p className="mt-1.5 font-mono text-xl font-extrabold tabular-nums text-teal-800">
+            <p className="mt-1.5 font-mono text-xl font-extrabold tabular-nums text-blue-800">
               {formatCurrency(financialStats.monthlyIncome)}
             </p>
             <p className="mt-1 text-[11px] text-slate-500">المتحصل من حجوزات المرضى</p>
@@ -571,7 +571,7 @@ export function ClinicStats({
             <p className="text-xs font-medium text-slate-500">
               المصروفات الشهرية ({selectedMonthLabel})
             </p>
-            <p className="mt-1.5 font-mono text-xl font-extrabold tabular-nums text-amber-800">
+            <p className="mt-1.5 font-mono text-xl font-extrabold tabular-nums text-amber-700">
               {formatCurrency(financialStats.monthlyExpenses)}
             </p>
             <p className="mt-1 text-[11px] text-slate-500">
@@ -583,8 +583,8 @@ export function ClinicStats({
           <div
             className={`rounded-xl border p-4 ${
               financialStats.monthlyNetProfit >= 0
-                ? 'border-emerald-200 bg-emerald-50/45'
-                : 'border-rose-200 bg-rose-50/45'
+                ? 'border-sky-200 bg-sky-50/45'
+                : 'border-red-200 bg-red-50/45'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
@@ -592,14 +592,14 @@ export function ClinicStats({
                 صافي الربح الشهري ({selectedMonthLabel})
               </p>
               {financialStats.monthlyNetProfit >= 0 ? (
-                <TrendingUp className="h-4 w-4 text-emerald-700" />
+                <TrendingUp className="h-4 w-4 text-sky-700" />
               ) : (
-                <TrendingDown className="h-4 w-4 text-rose-700" />
+                <TrendingDown className="h-4 w-4 text-red-700" />
               )}
             </div>
             <p
               className={`mt-1.5 font-mono text-xl font-extrabold tabular-nums ${
-                financialStats.monthlyNetProfit >= 0 ? 'text-emerald-800' : 'text-rose-800'
+                financialStats.monthlyNetProfit >= 0 ? 'text-sky-800' : 'text-red-800'
               }`}
             >
               {formatCurrency(financialStats.monthlyNetProfit)}
@@ -614,7 +614,7 @@ export function ClinicStats({
             <p className="text-xs font-medium text-slate-500">
               الدخل السنوي (<span className="font-mono tabular-nums">{selectedYear}</span>)
             </p>
-            <p className="mt-1.5 font-mono text-xl font-extrabold tabular-nums text-teal-800">
+            <p className="mt-1.5 font-mono text-xl font-extrabold tabular-nums text-blue-800">
               {formatCurrency(financialStats.annualIncome)}
             </p>
             <p className="mt-1 text-[11px] text-slate-500">إجمالي إيرادات العام</p>
@@ -625,7 +625,7 @@ export function ClinicStats({
             <p className="text-xs font-medium text-slate-500">
               المصروفات السنوية (<span className="font-mono tabular-nums">{selectedYear}</span>)
             </p>
-            <p className="mt-1.5 font-mono text-xl font-extrabold tabular-nums text-amber-800">
+            <p className="mt-1.5 font-mono text-xl font-extrabold tabular-nums text-amber-700">
               {formatCurrency(financialStats.annualExpenses)}
             </p>
             <p className="mt-1 text-[11px] text-slate-500">إجمالي مصروفات العام</p>
@@ -635,8 +635,8 @@ export function ClinicStats({
           <div
             className={`rounded-xl border p-4 ${
               financialStats.annualNetProfit >= 0
-                ? 'border-emerald-200 bg-emerald-50/60'
-                : 'border-rose-200 bg-rose-50/60'
+                ? 'border-sky-200 bg-sky-50/60'
+                : 'border-red-200 bg-red-50/60'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
@@ -644,14 +644,14 @@ export function ClinicStats({
                 صافي الربح السنوي (<span className="font-mono tabular-nums">{selectedYear}</span>)
               </p>
               {financialStats.annualNetProfit >= 0 ? (
-                <TrendingUp className="h-4 w-4 text-emerald-700" />
+                <TrendingUp className="h-4 w-4 text-sky-700" />
               ) : (
-                <TrendingDown className="h-4 w-4 text-rose-700" />
+                <TrendingDown className="h-4 w-4 text-red-700" />
               )}
             </div>
             <p
               className={`mt-1.5 font-mono text-xl font-extrabold tabular-nums ${
-                financialStats.annualNetProfit >= 0 ? 'text-emerald-800' : 'text-rose-800'
+                financialStats.annualNetProfit >= 0 ? 'text-sky-800' : 'text-red-800'
               }`}
             >
               {formatCurrency(financialStats.annualNetProfit)}
@@ -690,7 +690,7 @@ export function ClinicStats({
                   wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }}
                 />
                 <Tooltip
-                  cursor={{ fill: 'rgba(15, 118, 110, 0.05)' }}
+                  cursor={{ fill: 'rgba(29, 78, 216, 0.05)' }}
                   content={({ active, payload }) => {
                     if (!active || !payload || payload.length === 0) return null;
                     const item = payload[0]
@@ -705,13 +705,13 @@ export function ClinicStats({
                         </p>
                         <p className="mt-1 text-xs text-slate-600">
                           الدخل:{' '}
-                          <span className="font-mono font-bold tabular-nums text-teal-700">
+                          <span className="font-mono font-bold tabular-nums text-blue-700">
                             {formatCurrency(item.income)}
                           </span>
                         </p>
                         <p className="mt-0.5 text-xs text-slate-600">
                           المصروفات:{' '}
-                          <span className="font-mono font-bold tabular-nums text-amber-700">
+                          <span className="font-mono font-bold tabular-nums text-amber-600">
                             {formatCurrency(item.expenses)}
                           </span>
                         </p>
@@ -719,7 +719,7 @@ export function ClinicStats({
                           صافي الربح:{' '}
                           <span
                             className={`font-mono font-bold tabular-nums ${
-                              item.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                              item.netProfit >= 0 ? 'text-sky-700' : 'text-red-700'
                             }`}
                           >
                             {formatCurrency(item.netProfit)}
@@ -732,21 +732,21 @@ export function ClinicStats({
                 <Bar
                   dataKey="income"
                   name="الدخل"
-                  fill="#0f766e"
+                  fill="#1d4ed8"
                   radius={[6, 6, 0, 0]}
                   maxBarSize={24}
                 />
                 <Bar
                   dataKey="expenses"
                   name="المصروفات"
-                  fill="#d97706"
+                  fill="#eab308"
                   radius={[6, 6, 0, 0]}
                   maxBarSize={24}
                 />
                 <Bar
                   dataKey="netProfit"
                   name="صافي الربح"
-                  fill="#059669"
+                  fill="#0284c7"
                   radius={[6, 6, 0, 0]}
                   maxBarSize={24}
                 />
@@ -818,7 +818,7 @@ export function ClinicStats({
       <section className="clinical-surface overflow-hidden rounded-2xl p-5 sm:p-6">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
               <BarChart3 className="h-5 w-5" />
             </div>
             <div>
@@ -847,9 +847,9 @@ export function ClinicStats({
                 {weeklyStats.total}
               </span>
             </div>
-            <div className="rounded-xl border border-teal-200/70 bg-teal-50/70 px-3 py-1.5">
-              <span className="text-teal-800">المتوسط اليومي: </span>
-              <span className="font-mono font-bold tabular-nums text-teal-900">
+            <div className="rounded-xl border border-blue-200/70 bg-blue-50/70 px-3 py-1.5">
+              <span className="text-blue-800">المتوسط اليومي: </span>
+              <span className="font-mono font-bold tabular-nums text-blue-900">
                 {weeklyStats.average}
               </span>
             </div>
@@ -886,7 +886,7 @@ export function ClinicStats({
                 tickLine={false}
               />
               <Tooltip
-                cursor={{ fill: 'rgba(15, 118, 110, 0.06)' }}
+                cursor={{ fill: 'rgba(29, 78, 216, 0.06)' }}
                 content={({ active, payload }) => {
                   if (!active || !payload || payload.length === 0) return null;
                   const item = payload[0].payload as (typeof weeklyStats.days)[number];
@@ -900,7 +900,7 @@ export function ClinicStats({
                       </p>
                       <p className="mt-1 text-xs text-slate-600">
                         عدد الحجوزات:{' '}
-                        <span className="font-mono font-bold tabular-nums text-teal-700">
+                        <span className="font-mono font-bold tabular-nums text-blue-700">
                           {item.count}
                         </span>
                       </p>
@@ -912,7 +912,7 @@ export function ClinicStats({
                 {weeklyStats.days.map((entry) => (
                   <Cell
                     key={entry.date}
-                    fill={entry.isToday ? '#0f766e' : '#14b8a6'}
+                    fill={entry.isToday ? '#1d4ed8' : '#3b82f6'}
                   />
                 ))}
               </Bar>

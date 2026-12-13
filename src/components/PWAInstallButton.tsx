@@ -60,10 +60,10 @@ export function PWAInstallButton({
 
   const buttonClass =
     variant === 'sidebar'
-      ? 'flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-700 transition-all duration-150 hover:bg-teal-50/70 hover:text-teal-900 whitespace-nowrap'
+      ? 'flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-700 transition-all duration-150 hover:bg-blue-50/70 hover:text-blue-900 whitespace-nowrap'
       : variant === 'compact'
-        ? 'inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold text-teal-700 transition-colors hover:bg-teal-50 whitespace-nowrap'
-        : 'inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-teal-600/30 bg-teal-50 px-3.5 py-2 text-xs font-semibold text-teal-800 shadow-2xs transition-all duration-150 hover:bg-teal-100 whitespace-nowrap';
+        ? 'inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold text-blue-700 transition-colors hover:bg-blue-50 whitespace-nowrap'
+        : 'inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-blue-600/30 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-800 shadow-2xs transition-all duration-150 hover:bg-blue-100 whitespace-nowrap';
 
   const currentUrl = typeof window !== 'undefined' ? window.location.href : '/';
 
@@ -79,7 +79,7 @@ export function PWAInstallButton({
             <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Smartphone className="h-5 w-5 text-teal-700" />
+                  <Smartphone className="h-5 w-5 text-blue-700" />
                   <h3 id="pwa-install-guide-title" className="text-base font-bold text-slate-900">
                     {isIOS
                       ? 'تثبيت احجز على iPhone / iPad'
@@ -111,7 +111,7 @@ export function PWAInstallButton({
                       onActionStart?.();
                       void install();
                     }}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-teal-800"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-700 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800"
                   >
                     <Download className="h-4 w-4" />
                     <span>تثبيت الآن</span>
@@ -120,16 +120,16 @@ export function PWAInstallButton({
               ) : isIOS ? (
                 <ol className="mt-3 space-y-2 text-xs leading-relaxed text-slate-600">
                   <li className="flex items-center gap-2">
-                    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-teal-50 font-bold text-teal-700">
+                    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-blue-50 font-bold text-blue-700">
                       1
                     </span>
                     <span>
                       اضغط زر <strong>المشاركة</strong>{' '}
-                      <Share className="inline h-3.5 w-3.5 text-teal-700" /> في شريط متصفح Safari.
+                      <Share className="inline h-3.5 w-3.5 text-blue-700" /> في شريط متصفح Safari.
                     </span>
                   </li>
                   <li className="flex items-center gap-2">
-                    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-teal-50 font-bold text-teal-700">
+                    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-blue-50 font-bold text-blue-700">
                       2
                     </span>
                     <span>
@@ -151,7 +151,7 @@ export function PWAInstallButton({
                       setGuideOpen(false);
                       onActionStart?.();
                     }}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-teal-800"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-700 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800"
                   >
                     <ExternalLink className="h-4 w-4" />
                     <span>فتح في المتصفح للتثبيت</span>
@@ -160,7 +160,7 @@ export function PWAInstallButton({
               ) : (
                 <ol className="mt-3 space-y-2 text-xs leading-relaxed text-slate-600">
                   <li className="flex items-center gap-2">
-                    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-teal-50 font-bold text-teal-700">
+                    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-blue-50 font-bold text-blue-700">
                       1
                     </span>
                     <span>
@@ -168,7 +168,7 @@ export function PWAInstallButton({
                     </span>
                   </li>
                   <li className="flex items-center gap-2">
-                    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-teal-50 font-bold text-teal-700">
+                    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-blue-50 font-bold text-blue-700">
                       2
                     </span>
                     <span>
@@ -206,20 +206,20 @@ export function PWAInstallButton({
           <Loader2
             className={
               variant === 'sidebar'
-                ? 'h-4 w-4 shrink-0 animate-spin text-teal-700'
-                : 'h-3.5 w-3.5 animate-spin text-teal-700'
+                ? 'h-4 w-4 shrink-0 animate-spin text-blue-700'
+                : 'h-3.5 w-3.5 animate-spin text-blue-700'
             }
           />
         ) : (
           <Download
             className={
-              variant === 'sidebar' ? 'h-4 w-4 shrink-0 text-teal-700' : 'h-3.5 w-3.5 text-teal-700'
+              variant === 'sidebar' ? 'h-4 w-4 shrink-0 text-blue-700' : 'h-3.5 w-3.5 text-blue-700'
             }
           />
         )}
         <span>{buttonText}</span>
         {variant === 'sidebar' && isInstalled && (
-          <span className="mr-auto text-[11px] font-semibold text-emerald-700">مثبّت</span>
+          <span className="mr-auto text-[11px] font-semibold text-sky-700">مثبّت</span>
         )}
       </button>
       {modal}
@@ -258,7 +258,7 @@ export function PWAAutoInstallBanner() {
       <div
         role="region"
         aria-label="تثبيت التطبيق"
-        className="fixed bottom-4 right-4 left-4 z-40 mx-auto flex max-w-md items-center justify-between gap-3 rounded-2xl border border-teal-700/20 bg-white/95 px-4 py-3 shadow-xl backdrop-blur-md sm:left-auto"
+        className="fixed bottom-4 right-4 left-4 z-40 mx-auto flex max-w-md items-center justify-between gap-3 rounded-2xl border border-blue-700/20 bg-white/95 px-4 py-3 shadow-xl backdrop-blur-md sm:left-auto"
       >
         <div className="flex min-w-0 items-center gap-3">
           <img
@@ -285,7 +285,7 @@ export function PWAAutoInstallBanner() {
                 setIosGuideOpen(true);
               }
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-teal-800 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
           >
             <Download className="h-3.5 w-3.5" />
             <span>تثبيت</span>
@@ -313,7 +313,7 @@ export function PWAAutoInstallBanner() {
             <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Smartphone className="h-5 w-5 text-teal-700" />
+                  <Smartphone className="h-5 w-5 text-blue-700" />
                   <h3 id="pwa-ios-banner-guide-title" className="text-base font-bold text-slate-900">
                     تثبيت احجز على iPhone / iPad
                   </h3>
@@ -329,16 +329,16 @@ export function PWAAutoInstallBanner() {
               </div>
               <ol className="mt-3 space-y-2 text-xs leading-relaxed text-slate-600">
                 <li className="flex items-center gap-2">
-                  <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-teal-50 font-bold text-teal-700">
+                  <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-blue-50 font-bold text-blue-700">
                     1
                   </span>
                   <span>
                     اضغط زر <strong>المشاركة</strong>{' '}
-                    <Share className="inline h-3.5 w-3.5 text-teal-700" /> في شريط متصفح Safari.
+                    <Share className="inline h-3.5 w-3.5 text-blue-700" /> في شريط متصفح Safari.
                   </span>
                 </li>
                 <li className="flex items-center gap-2">
-                  <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-teal-50 font-bold text-teal-700">
+                  <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-blue-50 font-bold text-blue-700">
                     2
                   </span>
                   <span>
