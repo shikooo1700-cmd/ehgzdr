@@ -956,7 +956,7 @@ async function startLocalDevServer() {
   const vite = await createViteServer({
     server: {
       middlewareMode: true,
-      ws: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+      ws: { server: httpServer },
       hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
     },
     appType: 'spa',
