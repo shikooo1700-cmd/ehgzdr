@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { Check, ChevronDown, ChevronUp, ShieldCheck, Star, Wrench, X } from 'lucide-react';
 import { MEDIA_ASSETS } from '../assets/media.ts';
-import { TODAY_ISO } from '../data/seedData.ts';
+import { useCurrentDateIso } from '../utils/dateSync.ts';
 import type {
   MaintenanceCompany,
   MaintenanceUrgency,
@@ -64,11 +64,12 @@ export function MaintenanceDirectory({
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [reviewTarget, setReviewTarget] = useState<ReviewModalTarget | null>(null);
 
+  const { todayIso } = useCurrentDateIso();
   const [selectedCompany, setSelectedCompany] = useState<MaintenanceCompany | null>(null);
   const [equipmentType, setEquipmentType] = useState('كراسي الأسنان');
   const [equipmentBrand, setEquipmentBrand] = useState('');
   const [urgency, setUrgency] = useState<MaintenanceUrgency>('عاجل');
-  const [preferredDate, setPreferredDate] = useState(TODAY_ISO);
+  const [preferredDate, setPreferredDate] = useState(todayIso);
   const [description, setDescription] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
@@ -256,6 +257,7 @@ export function MaintenanceDirectory({
                           setSuccessMsg('');
                           setSelectedCompany(company);
                           setEquipmentType(company.supportedEquipment[0] || 'كراسي الأسنان');
+                          setPreferredDate(todayIso);
                         }}
                         className="rounded-xl bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-800 whitespace-nowrap"
                       >

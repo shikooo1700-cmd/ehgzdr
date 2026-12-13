@@ -20,7 +20,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { TODAY_ISO } from '../data/seedData.ts';
+import { useCurrentDateIso } from '../utils/dateSync.ts';
 import type {
   AuthUser,
   ClinicExpense,
@@ -71,13 +71,6 @@ const ARABIC_MONTHS = [
 
 const EXPENSE_CATEGORIES: ExpenseCategory[] = ['إيجار', 'رواتب', 'صيانة', 'مرافق', 'أخرى'];
 
-function getLocalTodayIso(date = new Date()): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
 function getStorageKey(userId?: string): string {
   return `sanad_clinic_expenses_${userId || 'default'}`;
 }
@@ -125,7 +118,7 @@ export function ClinicStats({
 }: ClinicStatsProps) {
   const isPolyclinic = currentUser?.clinicType === 'polyclinic';
   const entityTitle = isPolyclinic ? 'إحصائيات المركز' : 'إحصائيات العيادة';
-  const localTodayIso = getLocalTodayIso();
+  const { todayIso } = useCurrentDateIso();
   const isCloudBacked = Boolean(onAddCloudExpense);
 
   const [localExpenses, setLocalExpenses] = useState<CustomClinicExpense[]>(() =>
@@ -138,7 +131,7 @@ export function ClinicStats({
   const [expenseTitle, setExpenseTitle] = useState('');
   const [expenseCategory, setExpenseCategory] = useState<ExpenseCategory>('إيجار');
   const [expenseAmount, setExpenseAmount] = useState('');
-  const [expenseDate, setExpenseDate] = useState(TODAY_ISO);
+  const [expenseDate, setExpenseDate] = useState(todayIso);
   const [savingExpense, setSavingExpense] = useState(false);
   const [deletingExpenseId, setDeletingExpenseId] = useState<string | null>(null);
   const [expenseError, setExpenseError] = useState('');
@@ -148,7 +141,7 @@ export function ClinicStats({
     const incomeEntries = workspace.bookings
       .filter((b) => b.status !== 'ملغي')
       .map((b) => {
-        const isoDate = extractIsoDate(b.date) || extractIsoDate(b.createdAt) || TODAY_ISO;
+        const isoDate = extractIsoDate(b.date) || extractIsoDate(b.createdAt) || todayIso;
         const collected = typeof b.paidAmount === 'number' && b.paidAmount > 0 ? b.paidAmount : 0;
         return {
           id: b.id,
@@ -172,7 +165,7 @@ export function ClinicStats({
     }> = [];
 
     for (const order of workspace.supplyOrders) {
-      const isoDate = extractIsoDate(order.createdAt) || TODAY_ISO;
+      const isoDate = extractIsoDate(order.createdAt) || todayIso;
       expenseEntries.push({
         id: `sup-${order.id}`,
         date: isoDate,
@@ -187,7 +180,7 @@ export function ClinicStats({
 
     for (const labOrder of workspace.labOrders) {
       const isoDate =
-        extractIsoDate(labOrder.createdAt) || extractIsoDate(labOrder.dueDate) || TODAY_ISO;
+        extractIsoDate(labOrder.createdAt) || extractIsoDate(labOrder.dueDate) || todayIso;
       expenseEntries.push({
         id: `lab-${labOrder.id}`,
         date: isoDate,
@@ -201,7 +194,7 @@ export function ClinicStats({
     }
 
     for (const custom of customExpenses) {
-      const isoDate = extractIsoDate(custom.date) || localTodayIso;
+      const isoDate = extractIsoDate(custom.date) || todayIso;
       expenseEntries.push({
         id: custom.id,
         date: isoDate,
@@ -214,7 +207,7 @@ export function ClinicStats({
       });
     }
 
-    const yearsSet = new Set<string>([localTodayIso.slice(0, 4), TODAY_ISO.slice(0, 4)]);
+    const yearsSet = new Set<string>([todayIso.slice(0, 4)]);
     for (const i of incomeEntries) if (i.year) yearsSet.add(i.year);
     for (const e of expenseEntries) if (e.year) yearsSet.add(e.year);
     const availableYears = Array.from(yearsSet).sort((a, b) => b.localeCompare(a));
@@ -232,14 +225,14 @@ export function ClinicStats({
       incomeEntries,
       expenseEntries,
       availableYears,
-      defaultYear: availableYears[0] || localTodayIso.slice(0, 4),
-      defaultMonth: monthsWithData[0] || localTodayIso.slice(0, 7),
+      defaultYear: availableYears[0] || todayIso.slice(0, 4),
+      defaultMonth: monthsWithData[0] || todayIso.slice(0, 7),
     };
-  }, [workspace.bookings, workspace.supplyOrders, workspace.labOrders, customExpenses, localTodayIso]);
+  }, [workspace.bookings, workspace.supplyOrders, workspace.labOrders, customExpenses, todayIso]);
 
   const [selectedYear, setSelectedYear] = useState<string>(() => ledger.defaultYear);
   const [selectedMonthNumber, setSelectedMonthNumber] = useState<string>(
-    () => ledger.defaultMonth.slice(5, 7) || localTodayIso.slice(5, 7)
+    () => ledger.defaultMonth.slice(5, 7) || todayIso.slice(5, 7)
   );
 
   const selectedMonthIso = `${selectedYear}-${selectedMonthNumber}`;
@@ -298,7 +291,7 @@ export function ClinicStats({
 
   const weeklyStats = useMemo(() => {
     const arabicDays = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
-    const [year, month, day] = TODAY_ISO.split('-').map(Number);
+    const [year, month, day] = todayIso.split('-').map(Number);
     const anchorUtc = Date.UTC(year, month - 1, day);
 
     const days: Array<{
@@ -331,11 +324,11 @@ export function ClinicStats({
     const total = days.reduce((sum, d) => sum + d.count, 0);
     const average = (total / 7).toFixed(1);
     const todayCount = workspace.bookings.filter(
-      (b) => (b.date === TODAY_ISO || b.date === localTodayIso) && b.status !== 'ملغي'
+      (b) => b.date === todayIso && b.status !== 'ملغي'
     ).length;
 
     return { days, total, average, todayCount };
-  }, [workspace.bookings, localTodayIso]);
+  }, [workspace.bookings, todayIso]);
 
   async function handleAddExpense(e: FormEvent) {
     e.preventDefault();
@@ -463,7 +456,9 @@ export function ClinicStats({
             <button
               type="button"
               onClick={() => {
-                setExpenseDate(`${selectedMonthIso}-12`);
+                setExpenseDate(
+                  selectedMonthIso === todayIso.slice(0, 7) ? todayIso : `${selectedMonthIso}-01`
+                );
                 setShowExpenseForm((prev) => !prev);
               }}
               className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-800 whitespace-nowrap"

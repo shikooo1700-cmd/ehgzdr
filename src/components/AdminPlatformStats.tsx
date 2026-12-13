@@ -22,7 +22,8 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { DOCTORS_DIRECTORY, TODAY_ISO } from '../data/seedData.ts';
+import { DOCTORS_DIRECTORY } from '../data/seedData.ts';
+import { useCurrentDateIso } from '../utils/dateSync.ts';
 import type {
   AuthUser,
   DentalLab,
@@ -123,6 +124,7 @@ export function AdminPlatformStats({
   const [bookingRange, setBookingRange] = useState<BookingRangeFilter>('14d');
   const [bookingChartMode, setBookingChartMode] = useState<BookingChartMode>('bar');
   const [userScope, setUserScope] = useState<UserScopeMode>('registered');
+  const { todayIso } = useCurrentDateIso();
   const [supplierCategoryMode, setSupplierCategoryMode] =
     useState<SupplierCategoryMode>('specialties');
 
@@ -298,7 +300,7 @@ export function AdminPlatformStats({
       .map((item) => ({
         ...item,
         shortDate: formatShortDate(item.date),
-        dayName: item.date === TODAY_ISO ? 'اليوم' : getArabicDayName(item.date),
+        dayName: item.date === todayIso ? 'اليوم' : getArabicDayName(item.date),
       }));
 
     const slicedDays =
@@ -311,10 +313,10 @@ export function AdminPlatformStats({
     const activeTotal = activeBookings.length;
     const activeDaysCount = sortedAllDays.length || 1;
     const dailyAverage = (activeTotal / activeDaysCount).toFixed(1);
-    const todayActive = byDate.get(TODAY_ISO)?.total ?? 0;
+    const todayActive = byDate.get(todayIso)?.total ?? 0;
     const peakDay = sortedAllDays.reduce(
       (best, cur) => (cur.total > best.total ? cur : best),
-      sortedAllDays[0] ?? { date: TODAY_ISO, shortDate: '—', dayName: '—', total: 0 }
+      sortedAllDays[0] ?? { date: todayIso, shortDate: '—', dayName: '—', total: 0 }
     );
     const activeRate =
       totalAllBookings > 0 ? Math.round((activeTotal / totalAllBookings) * 100) : 100;
@@ -341,7 +343,7 @@ export function AdminPlatformStats({
       series: slicedDays,
       allDaysCount: sortedAllDays.length,
     };
-  }, [bookings, bookingRange, platformCounts]);
+  }, [bookings, bookingRange, platformCounts, todayIso]);
 
   // 3. Category-wise Supplier Count
   const supplierCategoryStats = useMemo(() => {

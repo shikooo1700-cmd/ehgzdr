@@ -22,7 +22,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { resolveXrayUrl } from '../assets/media.ts';
-import { TODAY_ISO } from '../data/seedData.ts';
+import { useCurrentDateIso } from '../utils/dateSync.ts';
 import type {
   BookingStatus,
   LabOrder,
@@ -166,6 +166,7 @@ export function PatientOverview({
   onUpdatePatientNationalId,
   onOpenWhatsAppReminder,
 }: PatientOverviewProps) {
+  const { todayIso } = useCurrentDateIso();
   const [localSearch, setLocalSearch] = useState('');
   const [listFilter, setListFilter] = useState<'all' | 'repeat' | 'upcoming' | 'balance'>('all');
   const [visitHistoryFilter, setVisitHistoryFilter] = useState<'all' | 'completed' | 'cancelled'>('all');
@@ -219,7 +220,7 @@ export function PatientOverview({
       const activeBookings = sortedAll.filter((b) => b.status !== 'ملغي');
 
       const upcomingVisits = activeBookings.filter(
-        (b) => b.status !== 'مكتمل' && b.date >= TODAY_ISO
+        (b) => b.status !== 'مكتمل' && b.date >= todayIso
       );
       const upcomingIds = new Set(upcomingVisits.map((b) => b.id));
 
@@ -288,7 +289,7 @@ export function PatientOverview({
       }
       return b.outstandingBalance - a.outstandingBalance;
     });
-  }, [bookings, labOrders]);
+  }, [bookings, labOrders, todayIso]);
 
   const effectiveSearch = normalizeArabicSearch(localSearch || searchQuery);
   const hasSearchQuery = effectiveSearch.length > 0;

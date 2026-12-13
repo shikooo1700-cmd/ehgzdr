@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   CalendarDays,
@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { TODAY_ISO } from '../data/seedData.ts';
+import { getTodayIso, useCurrentDateIso } from '../utils/dateSync.ts';
 import type { BookingStatus, PatientBooking } from '../types/dental.ts';
 
 const ALL_TIME_SLOTS = [
@@ -86,7 +86,7 @@ function formatArabicDateLabel(isoDate: string): string {
 function shiftIsoDays(isoDate: string, deltaDays: number): string {
   const base = /^\d{4}-\d{2}-\d{2}$/.test(isoDate)
     ? new Date(`${isoDate}T12:00:00Z`)
-    : new Date(`${TODAY_ISO}T12:00:00Z`);
+    : new Date(`${getTodayIso()}T12:00:00Z`);
   base.setUTCDate(base.getUTCDate() + deltaDays);
   const yyyy = base.getUTCFullYear();
   const mm = String(base.getUTCMonth() + 1).padStart(2, '0');
@@ -97,7 +97,7 @@ function shiftIsoDays(isoDate: string, deltaDays: number): string {
 function getSaturdayStartOfWeek(isoDate: string): string {
   const base = /^\d{4}-\d{2}-\d{2}$/.test(isoDate)
     ? new Date(`${isoDate}T12:00:00Z`)
-    : new Date(`${TODAY_ISO}T12:00:00Z`);
+    : new Date(`${getTodayIso()}T12:00:00Z`);
   const offsetFromSaturday = (base.getUTCDay() + 1) % 7;
   return shiftIsoDays(isoDate, -offsetFromSaturday);
 }
@@ -116,14 +116,14 @@ interface WeekCalendarCell {
   weekday: string;
 }
 
-function buildWeekCells(weekStartIso: string): WeekCalendarCell[] {
+function buildWeekCells(weekStartIso: string, todayIso: string): WeekCalendarCell[] {
   return Array.from({ length: 7 }, (_, idx) => {
     const iso = shiftIsoDays(weekStartIso, idx);
     const d = new Date(`${iso}T12:00:00Z`);
     return {
       iso,
       dayNumber: d.getUTCDate(),
-      isToday: iso === TODAY_ISO,
+      isToday: iso === todayIso,
       weekday: SATURDAY_FIRST_WEEKDAYS[idx] ?? ARABIC_WEEKDAYS[d.getUTCDay()] ?? '',
     };
   });
@@ -188,12 +188,23 @@ export function BookingsManager({
   loadingMoreBookings = false,
   onLoadMoreBookings,
 }: BookingsManagerProps) {
+  const { todayIso } = useCurrentDateIso();
+  const prevTodayRef = useRef(todayIso);
   const [scheduleDisplay, setScheduleDisplay] = useState<'daily' | 'weekly'>('daily');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const defaultWeekStartIso = getSaturdayStartOfWeek(TODAY_ISO);
-  const [selectedDayIso, setSelectedDayIso] = useState<string>(TODAY_ISO);
-  const [weekStartIso, setWeekStartIso] = useState<string>(defaultWeekStartIso);
+  const defaultWeekStartIso = getSaturdayStartOfWeek(todayIso);
+  const [selectedDayIso, setSelectedDayIso] = useState<string>(() => todayIso);
+  const [weekStartIso, setWeekStartIso] = useState<string>(() => getSaturdayStartOfWeek(todayIso));
+
+  useEffect(() => {
+    const prevToday = prevTodayRef.current;
+    if (prevToday === todayIso) return;
+    prevTodayRef.current = todayIso;
+    setSelectedDayIso((curr) => (curr === prevToday ? todayIso : curr));
+    const prevDefaultWeek = getSaturdayStartOfWeek(prevToday);
+    setWeekStartIso((curr) => (curr === prevDefaultWeek ? getSaturdayStartOfWeek(todayIso) : curr));
+  }, [todayIso]);
 
   const [draggingBookingId, setDraggingBookingId] = useState<string | null>(null);
   const [dragOverDate, setDragOverDate] = useState<string | null>(null);
@@ -219,7 +230,7 @@ export function BookingsManager({
     });
   }, [bookings, effectiveSearch]);
 
-  const weekCells = useMemo(() => buildWeekCells(weekStartIso), [weekStartIso]);
+  const weekCells = useMemo(() => buildWeekCells(weekStartIso, todayIso), [weekStartIso, todayIso]);
 
   const dailyBookings = useMemo(() => {
     return baseFilteredBookings
@@ -391,7 +402,7 @@ export function BookingsManager({
   }
 
   const selectedDayWeekday = getArabicWeekdayLabel(selectedDayIso);
-  const isSelectedToday = selectedDayIso === TODAY_ISO;
+  const isSelectedToday = selectedDayIso === todayIso;
   const isCurrentWeek = weekStartIso === defaultWeekStartIso;
   const weekActiveCount = weekCells.reduce((sum, cell) => {
     const dayItems = calendarBookingsByDate.get(cell.iso) ?? [];
@@ -485,7 +496,7 @@ export function BookingsManager({
                 {!isSelectedToday && (
                   <button
                     type="button"
-                    onClick={() => setSelectedDayIso(TODAY_ISO)}
+                    onClick={() => setSelectedDayIso(todayIso)}
                     className="rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-1.5 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100 whitespace-nowrap"
                   >
                     اليوم

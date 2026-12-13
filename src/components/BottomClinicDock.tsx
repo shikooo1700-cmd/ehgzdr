@@ -7,7 +7,7 @@ import {
   UserCheck,
   UserRound,
 } from 'lucide-react';
-import { TODAY_ISO } from '../data/seedData.ts';
+import { useCurrentDateIso } from '../utils/dateSync.ts';
 import type { AuthUser, NavSection, WorkspaceData } from '../types/dental.ts';
 
 interface BottomClinicDockProps {
@@ -20,13 +20,6 @@ interface BottomClinicDockProps {
   onOpenUpgrade: () => void;
 }
 
-function getLocalTodayIso(date = new Date()): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
 export function BottomClinicDock({
   workspace,
   currentUser,
@@ -36,11 +29,11 @@ export function BottomClinicDock({
   onOpenProfile,
   onOpenUpgrade,
 }: BottomClinicDockProps) {
-  const localTodayIso = getLocalTodayIso();
+  const { todayIso } = useCurrentDateIso();
 
   const counts = useMemo(() => {
     const todayBookings = workspace.bookings.filter(
-      (b) => (b.date === TODAY_ISO || b.date === localTodayIso) && b.status !== 'ملغي'
+      (b) => b.date === todayIso && b.status !== 'ملغي'
     ).length;
 
     const patientKeys = new Set<string>();
@@ -54,7 +47,7 @@ export function BottomClinicDock({
       patientsCount: patientKeys.size,
       supplyOrdersCount: workspace.supplyOrders.length,
     };
-  }, [workspace.bookings, workspace.supplyOrders.length, localTodayIso]);
+  }, [workspace.bookings, workspace.supplyOrders.length, todayIso]);
 
   const isPolyclinic = currentUser.clinicType === 'polyclinic';
 

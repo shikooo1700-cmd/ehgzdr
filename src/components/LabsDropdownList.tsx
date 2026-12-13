@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { Check, ChevronDown, FlaskConical, Star, X } from 'lucide-react';
 import { MEDIA_ASSETS } from '../assets/media.ts';
+import { shiftIsoDate, useCurrentDateIso } from '../utils/dateSync.ts';
 import type { DentalLab, ServiceEntityType, ServiceReview } from '../types/dental.ts';
 import {
   computeEntityRatingSummary,
@@ -48,6 +49,7 @@ export function LabsDropdownList({
     labs[0]?.id ? [labs[0].id] : []
   );
 
+  const { todayIso } = useCurrentDateIso();
   const [selectedLab, setSelectedLab] = useState<DentalLab | null>(null);
   const [patientName, setPatientName] = useState('');
   const [toothNumbers, setToothNumbers] = useState('11, 21');
@@ -55,7 +57,7 @@ export function LabsDropdownList({
   const [shade, setShade] = useState('A2');
   const [unitCount, setUnitCount] = useState(2);
   const [digitalImpression, setDigitalImpression] = useState(true);
-  const [dueDate, setDueDate] = useState('2026-11-16');
+  const [dueDate, setDueDate] = useState(() => shiftIsoDate(todayIso, 4));
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
@@ -322,6 +324,9 @@ export function LabsDropdownList({
                               setSelectedLab(lab);
                               setSelectedServiceId(lab.pricing[0]?.id || '');
                               setDigitalImpression(lab.digitalScanSupport);
+                              setDueDate(
+                                shiftIsoDate(todayIso, Math.max(1, lab.turnaroundDays || 4))
+                              );
                             }}
                             className="rounded-xl bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-800 whitespace-nowrap"
                           >

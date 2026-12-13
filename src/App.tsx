@@ -100,6 +100,7 @@ import {
   type FirestoreCursor,
 } from './services/firestoreSync.ts';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
+import { initServerClockSync, useCurrentDateIso } from './utils/dateSync.ts';
 import type {
   AuthUser,
   BookingStatus,
@@ -306,6 +307,9 @@ export default function App() {
 
   const { isInstallable, isInstalled, install } = usePWAInstall();
   const isOnline = useOnlineStatus();
+  const { todayIso } = useCurrentDateIso();
+
+  useEffect(() => initServerClockSync(), []);
 
   const [workspace, setWorkspace] = useState<WorkspaceData | null>(null);
   const [bookingsCursor, setBookingsCursor] = useState<FirestoreCursor>(null);
@@ -340,8 +344,8 @@ export default function App() {
 
   const allClinicAlerts = useMemo(() => {
     if (!workspace || authUser?.role !== 'doctor') return [];
-    return computeClinicAlerts(workspace, isOnline);
-  }, [workspace, authUser?.role, isOnline]);
+    return computeClinicAlerts(workspace, isOnline, todayIso);
+  }, [workspace, authUser?.role, isOnline, todayIso]);
 
   const visibleClinicAlerts = useMemo(
     () => allClinicAlerts.filter((item) => !dismissedAlertIds.includes(item.id)),

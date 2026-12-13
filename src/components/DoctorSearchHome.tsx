@@ -18,9 +18,8 @@ import { EGYPT_LOCATIONS, getAreasForCity } from '../data/egyptLocations.ts';
 import {
   DOCTORS_DIRECTORY,
   MEDICAL_SPECIALTIES,
-  TODAY_ISO,
-  TOMORROW_ISO,
 } from '../data/seedData.ts';
+import { useCurrentDateIso } from '../utils/dateSync.ts';
 import type { DoctorProfile, PatientBooking } from '../types/dental.ts';
 
 const VISITOR_TIME_SLOTS = [
@@ -86,6 +85,7 @@ export function DoctorSearchHome({
   externalQuery = '',
   onBookDoctor,
 }: DoctorSearchHomeProps) {
+  const { todayIso, tomorrowIso } = useCurrentDateIso();
   const [searchInput, setSearchInput] = useState('');
   const [selectedSpecialty, setSelectedSpecialty] = useState<string>('الكل');
   const [selectedCity, setSelectedCity] = useState<string>('كل المدن');
@@ -201,13 +201,13 @@ export function DoctorSearchHome({
     for (const doc of allDoctors) {
       const takenToday = new Set(
         bookings
-          .filter((b) => b.doctorName === doc.fullLabel && b.date === TODAY_ISO && b.status !== 'ملغي')
+          .filter((b) => b.doctorName === doc.fullLabel && b.date === todayIso && b.status !== 'ملغي')
           .map((b) => b.timeSlot)
       );
       const takenTomorrow = new Set(
         bookings
           .filter(
-            (b) => b.doctorName === doc.fullLabel && b.date === TOMORROW_ISO && b.status !== 'ملغي'
+            (b) => b.doctorName === doc.fullLabel && b.date === tomorrowIso && b.status !== 'ملغي'
           )
           .map((b) => b.timeSlot)
       );
@@ -216,16 +216,16 @@ export function DoctorSearchHome({
       const tomorrowOpen = VISITOR_TIME_SLOTS.filter((slot) => !takenTomorrow.has(slot));
 
       let nextLabel = 'تواصل لتحديد الموعد';
-      let nextDate = TODAY_ISO;
+      let nextDate = todayIso;
       let nextSlot = '16:00';
 
       if (todayOpen.length > 0) {
         nextSlot = todayOpen[0];
-        nextDate = TODAY_ISO;
+        nextDate = todayIso;
         nextLabel = `اليوم الساعة ${nextSlot}`;
       } else if (tomorrowOpen.length > 0) {
         nextSlot = tomorrowOpen[0];
-        nextDate = TOMORROW_ISO;
+        nextDate = tomorrowIso;
         nextLabel = `غداً الساعة ${nextSlot}`;
       }
 
@@ -239,7 +239,7 @@ export function DoctorSearchHome({
     }
 
     return map;
-  }, [allDoctors, bookings]);
+  }, [allDoctors, bookings, todayIso, tomorrowIso]);
 
   const filteredDoctors = useMemo(() => {
     const normQuery = normalizeArabicText(effectiveQuery);
@@ -579,7 +579,7 @@ export function DoctorSearchHome({
             <div className="flex items-center justify-between gap-4 bg-white px-5 py-4 text-xs text-slate-600">
               <span>جميع المواعيد محدثة مباشرة من جداول العيادات</span>
               <span className="font-mono font-semibold tabular-nums text-blue-700 whitespace-nowrap shrink-0">
-                {TODAY_ISO}
+                {todayIso}
               </span>
             </div>
           </div>
@@ -664,7 +664,7 @@ export function DoctorSearchHome({
                 todayQuickSlots.length === 0 ? (avail?.tomorrowOpen.slice(0, 4) ?? []) : [];
               const displaySlots =
                 todayQuickSlots.length > 0 ? todayQuickSlots : tomorrowQuickSlots;
-              const displaySlotsDate = todayQuickSlots.length > 0 ? TODAY_ISO : TOMORROW_ISO;
+              const displaySlotsDate = todayQuickSlots.length > 0 ? todayIso : tomorrowIso;
               const displaySlotsLabel =
                 todayQuickSlots.length > 0 ? 'مواعيد اليوم' : 'مواعيد الغد';
 
@@ -793,7 +793,7 @@ export function DoctorSearchHome({
                       onClick={() =>
                         onBookDoctor({
                           doctorName: doc.fullLabel,
-                          date: avail?.nextDate || TODAY_ISO,
+                          date: avail?.nextDate || todayIso,
                           timeSlot: avail?.nextSlot,
                           chairNumber: doc.chairNumber,
                           consultationFee: doc.consultationFee,
@@ -923,7 +923,7 @@ export function DoctorSearchHome({
                     <div>
                       <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-slate-900">
                         <CheckCircle2 className="h-3.5 w-3.5 text-blue-700" />
-                        <span>المواعيد المتاحة اليوم ({TODAY_ISO})</span>
+                        <span>المواعيد المتاحة اليوم ({todayIso})</span>
                       </p>
                       {todaySlots.length === 0 ? (
                         <p className="text-xs text-slate-500">
@@ -940,7 +940,7 @@ export function DoctorSearchHome({
                                 setActiveDoctorProfile(null);
                                 onBookDoctor({
                                   doctorName: doc.fullLabel,
-                                  date: TODAY_ISO,
+                                  date: todayIso,
                                   timeSlot: slot,
                                   chairNumber: doc.chairNumber,
                                   consultationFee: doc.consultationFee,
@@ -959,7 +959,7 @@ export function DoctorSearchHome({
                     <div>
                       <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-slate-900">
                         <CalendarClock className="h-3.5 w-3.5 text-blue-700" />
-                        <span>المواعيد المتاحة غداً ({TOMORROW_ISO})</span>
+                        <span>المواعيد المتاحة غداً ({tomorrowIso})</span>
                       </p>
                       {tomorrowSlots.length === 0 ? (
                         <p className="text-xs text-slate-500">لا توجد ساعات متاحة غداً.</p>
@@ -974,7 +974,7 @@ export function DoctorSearchHome({
                                 setActiveDoctorProfile(null);
                                 onBookDoctor({
                                   doctorName: doc.fullLabel,
-                                  date: TOMORROW_ISO,
+                                  date: tomorrowIso,
                                   timeSlot: slot,
                                   chairNumber: doc.chairNumber,
                                   consultationFee: doc.consultationFee,

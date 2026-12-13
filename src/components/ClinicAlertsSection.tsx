@@ -10,7 +10,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { TODAY_ISO } from '../data/seedData.ts';
+import { getTodayIso } from '../utils/dateSync.ts';
 import type { NavSection, WorkspaceData } from '../types/dental.ts';
 import type { RequestsTab } from './RequestsTracker.tsx';
 
@@ -71,19 +71,12 @@ function getAlertIcon(id: string) {
   return AlertTriangle;
 }
 
-function getLocalTodayIso(date = new Date()): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
 export function computeClinicAlerts(
   workspace: WorkspaceData,
-  isOnline: boolean
+  isOnline: boolean,
+  todayIso: string = getTodayIso()
 ): ClinicAlertItem[] {
   const items: ClinicAlertItem[] = [];
-  const localTodayIso = getLocalTodayIso();
 
   if (!isOnline) {
     items.push({
@@ -124,10 +117,7 @@ export function computeClinicAlerts(
   }
 
   const waitingToday = workspace.bookings
-    .filter(
-      (b) =>
-        (b.date === TODAY_ISO || b.date === localTodayIso) && b.status === 'في الانتظار'
-    )
+    .filter((b) => b.date === todayIso && b.status === 'في الانتظار')
     .sort((a, b) => a.timeSlot.localeCompare(b.timeSlot));
 
   for (const booking of waitingToday.slice(0, 2)) {

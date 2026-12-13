@@ -1,7 +1,8 @@
 import type { DoctorProfile, WorkspaceData } from '../types/dental.ts';
 
-export const TODAY_ISO = '2026-11-12';
-export const TOMORROW_ISO = '2026-11-13';
+import { getTodayIso, getTomorrowIso } from '../utils/dateSync.ts';
+
+export { getTodayIso, getTomorrowIso };
 
 export const DOCTORS_LIST = [
   'د. أحمد المنشاوي — علاج الجذور والتجميل',

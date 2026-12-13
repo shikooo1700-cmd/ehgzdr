@@ -25,9 +25,8 @@ import {
   CHAIRS_LIST,
   DOCTORS_DIRECTORY,
   DOCTORS_LIST,
-  TODAY_ISO,
-  TOMORROW_ISO,
 } from '../data/seedData.ts';
+import { useCurrentDateIso } from '../utils/dateSync.ts';
 import type { DoctorProfile, PatientBooking, VisitType } from '../types/dental.ts';
 import {
   DEFAULT_TREATMENT_COLOR,
@@ -135,8 +134,11 @@ export function BookingModal({
   patientMode = false,
   onSubmit,
   onTriggerWhatsAppReminder,
-  defaultDate = TODAY_ISO,
+  defaultDate,
 }: BookingModalProps) {
+  const { todayIso, tomorrowIso } = useCurrentDateIso();
+  const effectiveDefaultDate = defaultDate || todayIso;
+
   const [bookingChannel, setBookingChannel] = useState<'website' | 'clinic'>('website');
   const [copiedPhone, setCopiedPhone] = useState(false);
   const [patientName, setPatientName] = useState('');
@@ -145,7 +147,7 @@ export function BookingModal({
   const [patientAge, setPatientAge] = useState('');
   const [doctorName, setDoctorName] = useState(DOCTORS_LIST[0]);
   const [chairNumber, setChairNumber] = useState(CHAIRS_LIST[0]);
-  const [date, setDate] = useState(defaultDate);
+  const [date, setDate] = useState(effectiveDefaultDate);
   const [timeSlot, setTimeSlot] = useState('16:00');
   const [visitType, setVisitType] = useState<VisitType>('كشف جديد');
   const [treatmentSite, setTreatmentSite] = useState('');
@@ -321,7 +323,7 @@ export function BookingModal({
 
     let initialDoctor = doctorName;
     let initialChair = chairNumber;
-    let initialDate = defaultDate;
+    let initialDate = effectiveDefaultDate;
 
     if (prefillPatient) {
       setPatientName(prefillPatient.patientName);
@@ -335,6 +337,7 @@ export function BookingModal({
         setDoctorName(prefillPatient.doctorName);
         initialDoctor = prefillPatient.doctorName;
       }
+      setDate(effectiveDefaultDate);
       setVisitType('متابعة');
       setTreatmentCost('800');
       setPaidAmount('0');
@@ -350,7 +353,7 @@ export function BookingModal({
         setChairNumber(prefillDoctor.chairNumber);
         initialChair = prefillDoctor.chairNumber;
       }
-      initialDate = prefillDoctor.date || defaultDate;
+      initialDate = prefillDoctor.date || effectiveDefaultDate;
       setDate(initialDate);
       if (prefillDoctor.timeSlot) {
         setTimeSlot(prefillDoctor.timeSlot);
@@ -363,7 +366,7 @@ export function BookingModal({
       setPatientPhone('');
       setPatientAge('');
       setLinkedPatientKey(null);
-      setDate(defaultDate);
+      setDate(effectiveDefaultDate);
       setPatientNationalId('');
       setVisitType('كشف جديد');
       setTreatmentCost('500');
@@ -390,7 +393,7 @@ export function BookingModal({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, prefillPatient, prefillDoctor, defaultDate]);
+  }, [isOpen, prefillPatient, prefillDoctor, effectiveDefaultDate]);
 
   useEffect(() => {
     setAllowConflictOverride(false);
@@ -981,9 +984,9 @@ export function BookingModal({
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setDate(TODAY_ISO)}
+                  onClick={() => setDate(todayIso)}
                   className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
-                    date === TODAY_ISO
+                    date === todayIso
                       ? 'bg-teal-700 text-white shadow-xs'
                       : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
                   }`}
@@ -992,9 +995,9 @@ export function BookingModal({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setDate(TOMORROW_ISO)}
+                  onClick={() => setDate(tomorrowIso)}
                   className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
-                    date === TOMORROW_ISO
+                    date === tomorrowIso
                       ? 'bg-teal-700 text-white shadow-xs'
                       : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
                   }`}

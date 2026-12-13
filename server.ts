@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
-import { createServer as createViteServer } from 'vite';
 import { INITIAL_WORKSPACE_DATA } from './src/data/seedData.ts';
 import type {
   AccountApprovalStatus,
@@ -21,7 +20,9 @@ import type {
 } from './src/types/dental.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = process.env.VERCEL
+  ? path.join('/tmp', 'data')
+  : path.resolve(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'workspace.json');
 const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
 const XRAYS_DIR = path.join(DATA_DIR, 'xrays');
@@ -64,6 +65,15 @@ function createStoredUser(
     salt,
     passwordHash: hashPassword(data.password, salt),
   };
+}
+
+function getLocalDateIso(offsetDays = 0): string {
+  const base = new Date();
+  base.setDate(base.getDate() + offsetDays);
+  const year = base.getFullYear();
+  const month = String(base.getMonth() + 1).padStart(2, '0');
+  const day = String(base.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
 function getSeededDefaultUsers(): StoredUser[] {
@@ -361,12 +371,11 @@ function saveDb(data: WorkspaceData): void {
   queueDbWrite(data);
 }
 
-async function startServer() {
-  ensureDataDirsSync();
-  ensureAuthStore();
-  ensureDb();
+ensureDataDirsSync();
+ensureAuthStore();
+ensureDb();
 
-  const app = express();
+const app = express();
   app.use(express.json({ limit: '8mb' }));
   app.use(
     '/uploads/xrays',
@@ -378,6 +387,14 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
+  });
+
+  app.get('/api/time', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      nowMs: Date.now(),
+      serverUtcIso: new Date().toISOString(),
+    });
   });
 
   app.get('/api/auth/me', (_req, res) => {
@@ -806,7 +823,7 @@ async function startServer() {
       equipmentType: body.equipmentType,
       equipmentBrand: body.equipmentBrand?.trim() || 'غير محدد',
       urgency: body.urgency || 'عاجل',
-      preferredDate: body.preferredDate || new Date().toISOString().slice(0, 10),
+      preferredDate: body.preferredDate || getLocalDateIso(0),
       description: body.description.trim(),
       status: 'مفتوح',
       createdAt: new Date().toISOString(),
@@ -867,7 +884,7 @@ async function startServer() {
       material: body.material,
       shade: body.shade || 'A2',
       digitalImpression: Boolean(body.digitalImpression),
-      dueDate: body.dueDate || new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
+      dueDate: body.dueDate || getLocalDateIso(3),
       unitCount: Number(body.unitCount) || 1,
       estimatedCost: Number(body.estimatedCost) || 0,
       notes: body.notes?.trim() || '',
@@ -907,20 +924,9 @@ async function startServer() {
     res.json(db.labOrders[idx]);
   });
 
-  const httpServer = http.createServer(app);
-
-  if (process.env.NODE_ENV !== 'production') {
-    const vite = await createViteServer({
-      server: {
-        middlewareMode: true,
-        ws: { server: httpServer },
-        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
-      },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
+if (process.env.VERCEL || process.env.NODE_ENV === 'production') {
+  const distDir = path.resolve(process.cwd(), 'dist');
+  if (fs.existsSync(distDir)) {
     app.use(
       express.static(distDir, {
         setHeaders: (res, filePath) => {
@@ -933,15 +939,42 @@ async function startServer() {
         },
       })
     );
-    app.get('/{*splat}', (_req, res) => {
+    app.get('/{*splat}', (req, res, next) => {
+      if (req.path.startsWith('/api/')) {
+        next();
+        return;
+      }
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
+}
 
+async function startLocalDevServer() {
+  const { createServer: createViteServer } = await import('vite');
+  const httpServer = http.createServer(app);
+  const vite = await createViteServer({
+    server: {
+      middlewareMode: true,
+      ws: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+      hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+    },
+    appType: 'spa',
+  });
+  app.use(vite.middlewares);
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
   });
 }
 
-startServer();
+if (!process.env.VERCEL) {
+  if (process.env.NODE_ENV !== 'production') {
+    void startLocalDevServer();
+  } else {
+    app.listen(PORT, '0.0.0.0', () => {
+      console.log(`Server running on http://0.0.0.0:${PORT}`);
+    });
+  }
+}
+
+export default app;

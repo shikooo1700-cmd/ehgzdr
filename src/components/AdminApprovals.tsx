@@ -15,6 +15,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { DOCTORS_DIRECTORY } from '../data/seedData.ts';
+import { formatLocalIsoDate } from '../utils/dateSync.ts';
 import { AdminPlatformStats } from './AdminPlatformStats.tsx';
 import type {
   AccountApprovalStatus,
@@ -104,7 +105,7 @@ function formatIsoDate(iso?: string): string {
   if (!iso) return '—';
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return iso.slice(0, 10);
-  return parsed.toISOString().slice(0, 10);
+  return formatLocalIsoDate(parsed);
 }
 
 function normalizeText(value: string): string {
