@@ -14,13 +14,20 @@ import {
   startAfter,
   updateDoc,
   where,
+  writeBatch,
   type DocumentData,
   type QueryDocumentSnapshot,
   type Unsubscribe,
 } from 'firebase/firestore';
-import type { User } from 'firebase/auth';
+import {
+  deleteUser,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
+  type User,
+} from 'firebase/auth';
 import { INITIAL_WORKSPACE_DATA } from '../data/seedData.ts';
-import { db, handleFirestoreError, OperationType } from '../firebase.ts';
+import { db, googleProvider, handleFirestoreError, OperationType } from '../firebase.ts';
 import type {
   AccountApprovalStatus,
   AuthUser,
@@ -163,10 +170,15 @@ function mapDocToAuthUser(d: QueryDocumentSnapshot<DocumentData>): AuthUser {
     role === 'doctor' && (data.clinicType === 'single' || data.clinicType === 'polyclinic')
       ? (data.clinicType as ClinicType)
       : undefined;
+  const companyType: 'maintenance' | 'lab' | undefined =
+    role === 'company' && (data.companyType === 'maintenance' || data.companyType === 'lab')
+      ? (data.companyType as 'maintenance' | 'lab')
+      : undefined;
   return {
     id: String(data.uid || d.id),
     role,
     clinicType,
+    companyType,
     fullName: String(data.displayName || 'مستخدم'),
     entityName: String(data.entityName || 'عيادة مسجلة عبر Google'),
     email: '',
@@ -205,6 +217,7 @@ export interface FirestoreApprovalResult {
   role: UserRole;
   fullName?: string;
   clinicType?: ClinicType;
+  companyType?: 'maintenance' | 'lab';
   entityName?: string;
   phone?: string;
   rejectionReason?: string;
@@ -215,6 +228,7 @@ export interface EnsureUserProfileOptions {
   role?: UserRole;
   fullName?: string;
   clinicType?: ClinicType;
+  companyType?: 'maintenance' | 'lab';
   entityName?: string;
   phone?: string;
 }
@@ -233,6 +247,14 @@ export async function ensureUserProfiles(
         ? 'polyclinic'
         : opts.clinicType === 'single'
           ? 'single'
+          : undefined
+      : undefined;
+  const requestedCompanyType: 'maintenance' | 'lab' | undefined =
+    requestedRole === 'company'
+      ? opts.companyType === 'lab'
+        ? 'lab'
+        : opts.companyType === 'maintenance'
+          ? 'maintenance'
           : undefined
       : undefined;
 
@@ -262,6 +284,8 @@ export async function ensureUserProfiles(
   let approvalStatus: AccountApprovalStatus = isBootstrapAdmin ? 'approved' : 'pending';
   let resolvedClinicType: ClinicType | undefined =
     resolvedRole === 'doctor' ? requestedClinicType || 'single' : undefined;
+  let resolvedCompanyType: 'maintenance' | 'lab' | undefined =
+    resolvedRole === 'company' ? requestedCompanyType || 'maintenance' : undefined;
   let resolvedDisplayName = fallbackDisplayName;
   let resolvedEntityName = isBootstrapAdmin ? 'إدارة منصة احجز' : requestedEntity;
   let resolvedPhone = requestedPhone;
@@ -283,6 +307,9 @@ export async function ensureUserProfiles(
       if (resolvedRole === 'doctor' && resolvedClinicType) {
         payload.clinicType = resolvedClinicType;
       }
+      if (resolvedRole === 'company' && resolvedCompanyType) {
+        payload.companyType = resolvedCompanyType;
+      }
       if (resolvedPhone) {
         payload.phone = resolvedPhone;
       }
@@ -295,10 +322,16 @@ export async function ensureUserProfiles(
         data.clinicType === 'single' || data.clinicType === 'polyclinic'
           ? (data.clinicType as ClinicType)
           : undefined;
+      const existingCompanyType: 'maintenance' | 'lab' | undefined =
+        data.companyType === 'maintenance' || data.companyType === 'lab'
+          ? (data.companyType as 'maintenance' | 'lab')
+          : undefined;
       resolvedRole = isBootstrapAdmin ? 'admin' : existingRole || requestedRole;
       approvalStatus = isBootstrapAdmin ? 'approved' : existingStatus || 'pending';
       resolvedClinicType =
         resolvedRole === 'doctor' ? existingClinicType || requestedClinicType : undefined;
+      resolvedCompanyType =
+        resolvedRole === 'company' ? existingCompanyType || requestedCompanyType : undefined;
       const existingName =
         typeof data.displayName === 'string' && data.displayName.trim()
           ? data.displayName.trim()
@@ -323,13 +356,18 @@ export async function ensureUserProfiles(
         const needsNameUpdate = resolvedDisplayName !== existingName;
         const needsClinicTypeUpdate =
           resolvedRole === 'doctor' && !existingClinicType && Boolean(requestedClinicType);
-        if (needsNameUpdate || needsClinicTypeUpdate) {
+        const needsCompanyTypeUpdate =
+          resolvedRole === 'company' && !existingCompanyType && Boolean(requestedCompanyType);
+        if (needsNameUpdate || needsClinicTypeUpdate || needsCompanyTypeUpdate) {
           const updatePayload: Record<string, unknown> = {
             displayName: resolvedDisplayName,
             updatedAt: serverTimestamp(),
           };
           if (needsClinicTypeUpdate && requestedClinicType) {
             updatePayload.clinicType = requestedClinicType;
+          }
+          if (needsCompanyTypeUpdate && requestedCompanyType) {
+            updatePayload.companyType = requestedCompanyType;
           }
           await updateDoc(userDocRef, updatePayload);
         }
@@ -378,6 +416,7 @@ export async function ensureUserProfiles(
     role: resolvedRole,
     fullName: resolvedDisplayName,
     clinicType: resolvedClinicType,
+    companyType: resolvedCompanyType,
     entityName: resolvedEntityName,
     phone: resolvedPhone,
     rejectionReason,
@@ -558,16 +597,19 @@ export async function updateFirestoreUserApproval(
 export async function updateFirestoreUserProfile(
   uid: string,
   updates: {
+    role?: UserRole;
     displayName?: string;
     entityName?: string;
     phone?: string;
     clinicType?: ClinicType;
+    companyType?: 'maintenance' | 'lab';
   }
 ): Promise<{
   displayName?: string;
   entityName?: string;
   phone?: string;
   clinicType?: ClinicType;
+  companyType?: 'maintenance' | 'lab';
 }> {
   const userDocRef = doc(db, 'users', uid);
   const privateDocRef = doc(db, 'users', uid, 'private', 'profile');
@@ -579,6 +621,7 @@ export async function updateFirestoreUserProfile(
     entityName?: string;
     phone?: string;
     clinicType?: ClinicType;
+    companyType?: 'maintenance' | 'lab';
   } = {};
 
   if (typeof updates.displayName === 'string' && updates.displayName.trim()) {
@@ -596,9 +639,19 @@ export async function updateFirestoreUserProfile(
     payload.phone = cleanPhone;
     result.phone = cleanPhone;
   }
-  if (updates.clinicType === 'single' || updates.clinicType === 'polyclinic') {
+  if (
+    (!updates.role || updates.role === 'doctor') &&
+    (updates.clinicType === 'single' || updates.clinicType === 'polyclinic')
+  ) {
     payload.clinicType = updates.clinicType;
     result.clinicType = updates.clinicType;
+  }
+  if (
+    (!updates.role || updates.role === 'company') &&
+    (updates.companyType === 'maintenance' || updates.companyType === 'lab')
+  ) {
+    payload.companyType = updates.companyType;
+    result.companyType = updates.companyType;
   }
 
   try {
@@ -619,6 +672,109 @@ export async function updateFirestoreUserProfile(
   }
 
   return result;
+}
+
+export const ACCOUNT_REAUTH_PASSWORD_REQUIRED = 'REAUTH_REQUIRED_PASSWORD';
+
+async function deleteCollectionDocsByOwner(collectionName: string, uid: string): Promise<void> {
+  while (true) {
+    let snap;
+    try {
+      snap = await getDocs(
+        query(collection(db, collectionName), where('ownerId', '==', uid), limit(400))
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, collectionName);
+    }
+    if (snap.empty) break;
+
+    const batch = writeBatch(db);
+    for (const d of snap.docs) {
+      batch.delete(d.ref);
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, collectionName);
+    }
+    if (snap.docs.length < 400) break;
+  }
+}
+
+export async function deleteFirestoreUserAccount(
+  user: User,
+  role: UserRole,
+  passwordForReauth?: string
+): Promise<void> {
+  if (role === 'admin') {
+    throw new Error('لا يمكن حذف حساب إدارة المنصة من هذه الواجهة.');
+  }
+
+  // Re-authenticate BEFORE deleting Firestore documents if session auth_time is older than 3 minutes
+  // so we never end up in a half-deleted state if Firebase Auth requests recent login.
+  const tokenResult = await user.getIdTokenResult();
+  const authTimeMs = Date.parse(tokenResult.authTime);
+  const needsRecentLogin =
+    !Number.isFinite(authTimeMs) || Date.now() - authTimeMs > 3 * 60 * 1000;
+
+  if (needsRecentLogin) {
+    const usesPassword = user.providerData.some((p) => p.providerId === 'password');
+    if (usesPassword) {
+      if (!passwordForReauth?.trim()) {
+        throw new Error(ACCOUNT_REAUTH_PASSWORD_REQUIRED);
+      }
+      if (!user.email) {
+        throw new Error('تعذر التحقق من البريد الإلكتروني لإتمام الحذف.');
+      }
+      const cred = EmailAuthProvider.credential(user.email, passwordForReauth);
+      await reauthenticateWithCredential(user, cred);
+    } else {
+      await reauthenticateWithPopup(user, googleProvider);
+    }
+  }
+
+  const ownedCollections = [
+    'bookings',
+    'suppliers',
+    'supplyOrders',
+    'maintenanceTickets',
+    'labOrders',
+  ];
+  if (role === 'doctor') {
+    ownedCollections.push('clinicExpenses', 'serviceReviews');
+  }
+
+  for (const colName of ownedCollections) {
+    await deleteCollectionDocsByOwner(colName, user.uid);
+  }
+
+  const notifRef = doc(db, 'users', user.uid, 'notificationSettings', 'dailySummary');
+  try {
+    const notifSnap = await getDoc(notifRef);
+    if (notifSnap.exists()) {
+      await deleteDoc(notifRef);
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `users/${user.uid}/notificationSettings/dailySummary`);
+  }
+
+  const privateRef = doc(db, 'users', user.uid, 'private', 'profile');
+  try {
+    const privateSnap = await getDoc(privateRef);
+    if (privateSnap.exists()) {
+      await deleteDoc(privateRef);
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `users/${user.uid}/private/profile`);
+  }
+
+  try {
+    await deleteDoc(doc(db, 'users', user.uid));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `users/${user.uid}`);
+  }
+
+  await deleteUser(user);
 }
 
 const LEGACY_SEEDED_BOOKING_ID_REGEX =

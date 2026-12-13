@@ -32,6 +32,10 @@
           "type": "string",
           "enum": ["single", "polyclinic"]
         },
+        "companyType": {
+          "type": "string",
+          "enum": ["maintenance", "lab"]
+        },
         "approvalStatus": {
           "type": "string",
           "enum": ["pending", "approved", "rejected"]

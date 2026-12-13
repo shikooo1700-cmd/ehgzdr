@@ -61,7 +61,7 @@ service cloud.firestore {
     // Validation Blueprints (Static only: no existing(), diff(), get(), or exists())
     function isValidUserDoc(data) {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'approvalStatus', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'entityName', 'phone', 'role', 'clinicType', 'approvalStatus', 'rejectionReason', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'entityName', 'phone', 'role', 'clinicType', 'companyType', 'approvalStatus', 'rejectionReason', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && (data.uid == request.auth.uid || isBootstrappedAdmin())
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
@@ -69,6 +69,7 @@ service cloud.firestore {
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
         && data.role in ['doctor', 'company', 'supplier', 'admin']
         && (!('clinicType' in data) || (data.role == 'doctor' && data.clinicType in ['single', 'polyclinic']))
+        && (!('companyType' in data) || (data.role == 'company' && data.companyType in ['maintenance', 'lab']))
         && data.approvalStatus in ['pending', 'approved', 'rejected']
         && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300))
         && data.createdAt is timestamp
@@ -338,14 +339,16 @@ service cloud.firestore {
         && isValidUserDoc(incoming())
         && (isAdmin() || (
           request.auth.uid == userId
-          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'entityName', 'phone', 'clinicType', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'entityName', 'phone', 'clinicType', 'companyType', 'updatedAt'])
           && incoming().role == existing().role
           && incoming().approvalStatus == existing().approvalStatus
         ))
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if false;
+      allow delete: if isVerifiedUser()
+        && isValidId(userId)
+        && ((request.auth.uid == userId && existing().role in ['doctor', 'company', 'supplier']) || isAdmin());
 
       match /private/{docId} {
         allow get: if isVerifiedUser()
@@ -378,7 +381,11 @@ service cloud.firestore {
           && incoming().role == existing().role
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time;
-        allow delete: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(docId)
+          && (request.auth.uid == userId || isAdmin())
+          && get(/databases/$(database)/documents/users/$(userId)).data.uid == userId;
       }
 
       match /notificationSettings/{settingId} {
@@ -388,7 +395,7 @@ service cloud.firestore {
           && settingId == 'dailySummary'
           && (request.auth.uid == userId || isAdmin())
           && get(/databases/$(database)/documents/users/$(userId)).data.uid == userId;
-        allow list, delete: if false;
+        allow list: if false;
         allow create: if isApprovedDoctorOrAdmin()
           && isValidId(userId)
           && isValidId(settingId)
@@ -419,6 +426,12 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time;
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(settingId)
+          && settingId == 'dailySummary'
+          && (request.auth.uid == userId || isAdmin())
+          && get(/databases/$(database)/documents/users/$(userId)).data.uid == userId;
       }
     }
 
@@ -588,8 +601,7 @@ service cloud.firestore {
     match /serviceReviews/{reviewId} {
       allow get: if isVerifiedUser() && isValidId(reviewId);
       allow list: if isVerifiedUser()
-        && existing().rating >= 1
-        && existing().rating <= 5;
+        && (existing().ownerId == request.auth.uid || (existing().rating >= 1 && existing().rating <= 5));
       allow create: if isVerifiedUser()
         && isValidId(reviewId)
         && isValidServiceReview(incoming())

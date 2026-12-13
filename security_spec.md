@@ -17,6 +17,8 @@
 14. Appointment rescheduling (`date` matching `YYYY-MM-DD`, optionally paired with `timeSlot` matching `HH:MM`) is updated only via the `['date', 'updatedAt']` or `['date', 'timeSlot', 'updatedAt']` action branches on non-cancelled bookings.
 15. Optional `clinicType` on `/users/{userId}` is restricted to `'single'` or `'polyclinic'` and is only permitted when `role == 'doctor'`.
 16. Every document in `/clinicExpenses/{expenseId}` MUST include an immutable `ownerId == request.auth.uid`, valid category in `['إيجار', 'رواتب', 'صيانة', 'مرافق', 'أخرى']`, positive finite `amount` (`> 0` and `<= 10000000`), valid `YYYY-MM-DD` `date`, and `isApprovedDoctorOrAdmin()` authorization.
+17. Optional `companyType` on `/users/{userId}` is restricted to `'maintenance'` or `'lab'` and is only permitted when `role == 'company'`.
+18. Verified non-admin users (`doctor`, `company`, `supplier`) may delete ONLY their own `/users/{userId}` document and owned subcollection docs (`private`, `notificationSettings`).
 
 ## 2. "Dirty Dozen" Adversarial Payloads (Expected: PERMISSION_DENIED)
 1. **Unauthenticated Read**: `get` on `/bookings/bk-101` with `auth = null`.
@@ -37,4 +39,6 @@
 16. **Cancelled Booking Reschedule / Malformed Date**: `update` on a cancelled booking (`status == 'ملغي'`) attempting to change `date`, or updating `date` to a non-`YYYY-MM-DD` string.
 17. **Invalid clinicType or Non-Doctor clinicType**: `create` on `/users/{userId}` with `clinicType: 'enterprise'` or `role: 'supplier'` paired with `clinicType: 'polyclinic'`.
 18. **Cross-Tenant / Negative ClinicExpense**: `create` on `/clinicExpenses/exp-bad` with `ownerId != request.auth.uid`, `amount <= 0`, or invalid category, or `list` on `/clinicExpenses` without `where('ownerId', '==', auth.uid)`.
+19. **Invalid companyType or Non-Company companyType**: `update` on `/users/{userId}` setting `companyType: 'lab'` when `role == 'doctor'` or `companyType: 'invalid'`.
+20. **Cross-User Account Deletion**: `delete` on `/users/victimUid` by `attackerUid`.
 

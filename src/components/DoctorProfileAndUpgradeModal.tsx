@@ -1,13 +1,17 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
+  AlertTriangle,
   Building2,
   CheckCircle2,
+  Lock,
   Phone,
   Stethoscope,
+  Trash2,
   TrendingUp,
   UserCheck,
   X,
 } from 'lucide-react';
+import { ACCOUNT_REAUTH_PASSWORD_REQUIRED } from '../services/firestoreSync.ts';
 import type { AuthUser, ClinicType } from '../types/dental.ts';
 
 export type ProfileOrUpgradeMode = 'profile' | 'upgrade';
@@ -16,6 +20,7 @@ interface DoctorProfileAndUpgradeModalProps {
   isOpen: boolean;
   initialMode: ProfileOrUpgradeMode;
   currentUser: AuthUser;
+  usesPasswordAuth?: boolean;
   onClose: () => void;
   onSaveProfile: (updates: {
     displayName: string;
@@ -23,6 +28,7 @@ interface DoctorProfileAndUpgradeModalProps {
     phone: string;
     clinicType?: ClinicType;
   }) => Promise<void>;
+  onDeleteAccount?: (password?: string) => Promise<void>;
 }
 
 const CLINIC_PLANS: Array<{
@@ -60,8 +66,10 @@ export function DoctorProfileAndUpgradeModal({
   isOpen,
   initialMode,
   currentUser,
+  usesPasswordAuth = false,
   onClose,
   onSaveProfile,
+  onDeleteAccount,
 }: DoctorProfileAndUpgradeModalProps) {
   const [mode, setMode] = useState<ProfileOrUpgradeMode>(initialMode);
   const [fullName, setFullName] = useState(currentUser.fullName);
@@ -73,6 +81,10 @@ export function DoctorProfileAndUpgradeModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [savedMessage, setSavedMessage] = useState('');
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [needsPasswordPrompt, setNeedsPasswordPrompt] = useState(usesPasswordAuth);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -83,8 +95,11 @@ export function DoctorProfileAndUpgradeModal({
       setClinicType(currentUser.clinicType || 'single');
       setError('');
       setSavedMessage('');
+      setConfirmDeleteOpen(false);
+      setDeletePassword('');
+      setNeedsPasswordPrompt(usesPasswordAuth);
     }
-  }, [isOpen, initialMode, currentUser]);
+  }, [isOpen, initialMode, currentUser, usesPasswordAuth]);
 
   if (!isOpen) return null;
 
@@ -108,7 +123,7 @@ export function DoctorProfileAndUpgradeModal({
         phone: phone.trim(),
         clinicType,
       });
-      setSavedMessage('تم حفظ بيانات الملف الشخصي بنجاح.');
+      setSavedMessage('تم حفظ بيانات الملف الشخصي ونوع العيادة بنجاح.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر حفظ التعديلات.');
     } finally {
@@ -144,6 +159,31 @@ export function DoctorProfileAndUpgradeModal({
     }
   }
 
+  async function handleConfirmDeleteAccount() {
+    if (!onDeleteAccount) return;
+    setError('');
+    setSavedMessage('');
+    if (needsPasswordPrompt && !deletePassword.trim()) {
+      setError('يُرجى إدخال كلمة المرور الحالية لتأكيد حذف الحساب.');
+      return;
+    }
+    setDeleting(true);
+    try {
+      await onDeleteAccount(deletePassword.trim() || undefined);
+      onClose();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === ACCOUNT_REAUTH_PASSWORD_REQUIRED) {
+        setNeedsPasswordPrompt(true);
+        setError('يُرجى إدخال كلمة المرور الحالية لإتمام حذف الحساب.');
+      } else {
+        setError(msg || 'تعذر حذف الحساب. يُرجى المحاولة مرة أخرى.');
+      }
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
@@ -173,7 +213,7 @@ export function DoctorProfileAndUpgradeModal({
               </h2>
               <p className="text-xs text-slate-500">
                 {mode === 'profile'
-                  ? 'تحديث بيانات الطبيب والعيادة المرتبطة بحسابك'
+                  ? 'تحديث بيانات الطبيب ونوع العيادة أو إدارة الحساب'
                   : 'متابعة وتطوير نظام التشغيل المناسب لحجم عيادتك أو مركزك الطبي'}
               </p>
             </div>
@@ -239,99 +279,227 @@ export function DoctorProfileAndUpgradeModal({
           )}
 
           {mode === 'profile' ? (
-            <form onSubmit={handleSubmitProfile} className="space-y-4">
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs text-slate-600">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span>البريد الإلكتروني الموثّق</span>
-                  <span className="font-mono font-semibold text-slate-800" dir="ltr">
-                    {currentUser.email || '—'}
-                  </span>
+            <div className="space-y-5">
+              <form onSubmit={handleSubmitProfile} className="space-y-4">
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs text-slate-600">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>البريد الإلكتروني الموثّق</span>
+                    <span className="font-mono font-semibold text-slate-800" dir="ltr">
+                      {currentUser.email || '—'}
+                    </span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2">
+                    <span>نوع العيادة الحالي</span>
+                    <span className="font-semibold text-blue-800">
+                      {currentUser.clinicType === 'polyclinic'
+                        ? 'مجموعة عيادات (بولي كلينيك)'
+                        : 'عيادة شخصية (طبيب واحد)'}
+                    </span>
+                  </div>
                 </div>
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2">
-                  <span>نوع العيادة الحالي</span>
-                  <span className="font-semibold text-blue-800">
-                    {currentUser.clinicType === 'polyclinic'
-                      ? 'مجموعة عيادات (بولي كلينيك)'
-                      : 'عيادة شخصية (طبيب واحد)'}
+
+                <div>
+                  <span className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    تعديل نوع العيادة
                   </span>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => setClinicType('single')}
+                      aria-pressed={clinicType === 'single'}
+                      className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-right transition-colors ${
+                        clinicType === 'single'
+                          ? 'border-blue-600 bg-blue-50/70 text-blue-950 ring-1 ring-blue-600/20'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Stethoscope className="h-4 w-4 shrink-0 text-blue-700" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold">عيادة شخصية</p>
+                        <p className="text-[11px] text-slate-500">طبيب واحد</p>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setClinicType('polyclinic')}
+                      aria-pressed={clinicType === 'polyclinic'}
+                      className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-right transition-colors ${
+                        clinicType === 'polyclinic'
+                          ? 'border-blue-600 bg-blue-50/70 text-blue-950 ring-1 ring-blue-600/20'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Building2 className="h-4 w-4 shrink-0 text-blue-700" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold">مجموعة عيادات</p>
+                        <p className="text-[11px] text-slate-500">بولي كلينيك متعدد التخصصات</p>
+                      </div>
+                    </button>
+                  </div>
                 </div>
-              </div>
 
-              <div>
-                <label
-                  htmlFor="profile-fullname"
-                  className="mb-1.5 block text-xs font-semibold text-slate-700"
-                >
-                  اسم الطبيب
-                </label>
-                <input
-                  id="profile-fullname"
-                  type="text"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  maxLength={120}
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-600"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="profile-entity"
-                  className="mb-1.5 block text-xs font-semibold text-slate-700"
-                >
-                  {clinicType === 'polyclinic'
-                    ? 'اسم مجموعة العيادات / المركز'
-                    : 'اسم العيادة'}
-                </label>
-                <input
-                  id="profile-entity"
-                  type="text"
-                  value={entityName}
-                  onChange={(e) => setEntityName(e.target.value)}
-                  maxLength={140}
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-600"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="profile-phone"
-                  className="mb-1.5 block text-xs font-semibold text-slate-700"
-                >
-                  رقم الهاتف
-                </label>
-                <div className="relative">
-                  <Phone className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <div>
+                  <label
+                    htmlFor="profile-fullname"
+                    className="mb-1.5 block text-xs font-semibold text-slate-700"
+                  >
+                    اسم الطبيب
+                  </label>
                   <input
-                    id="profile-phone"
-                    type="tel"
-                    dir="ltr"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    maxLength={30}
-                    placeholder="010XXXXXXXX"
-                    className="w-full rounded-xl border border-slate-300 py-2.5 pr-10 pl-3.5 text-right font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
+                    id="profile-fullname"
+                    type="text"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    maxLength={120}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-600"
                   />
                 </div>
-              </div>
 
-              <div className="flex items-center justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  إغلاق
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="rounded-xl bg-blue-700 px-5 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-60"
-                >
-                  {saving ? 'جاري الحفظ...' : 'حفظ التغييرات'}
-                </button>
-              </div>
-            </form>
+                <div>
+                  <label
+                    htmlFor="profile-entity"
+                    className="mb-1.5 block text-xs font-semibold text-slate-700"
+                  >
+                    {clinicType === 'polyclinic'
+                      ? 'اسم مجموعة العيادات / المركز'
+                      : 'اسم العيادة'}
+                  </label>
+                  <input
+                    id="profile-entity"
+                    type="text"
+                    value={entityName}
+                    onChange={(e) => setEntityName(e.target.value)}
+                    maxLength={140}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-600"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="profile-phone"
+                    className="mb-1.5 block text-xs font-semibold text-slate-700"
+                  >
+                    رقم الهاتف
+                  </label>
+                  <div className="relative">
+                    <Phone className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      id="profile-phone"
+                      type="tel"
+                      dir="ltr"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      maxLength={30}
+                      placeholder="010XXXXXXXX"
+                      className="w-full rounded-xl border border-slate-300 py-2.5 pr-10 pl-3.5 text-right font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    إغلاق
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving || deleting}
+                    className="rounded-xl bg-blue-700 px-5 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-60"
+                  >
+                    {saving ? 'جاري الحفظ...' : 'حفظ التغييرات'}
+                  </button>
+                </div>
+              </form>
+
+              {onDeleteAccount && (
+                <div className="border-t border-slate-200 pt-4">
+                  {!confirmDeleteOpen ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200/80 bg-red-50/45 px-4 py-3">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-red-900">حذف الحساب نهائياً</p>
+                        <p className="mt-0.5 text-[11px] text-red-700/90">
+                          مسح الحساب وجميع بيانات العيادة المرتبطة به من المنصة.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmDeleteOpen(true);
+                          setError('');
+                          setSavedMessage('');
+                        }}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-2 text-xs font-semibold text-red-700 transition-colors hover:bg-red-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>مسح الحساب</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-3 rounded-xl border border-red-300 bg-red-50/70 p-4">
+                      <div className="flex items-start gap-2.5">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
+                        <div className="text-xs text-red-900">
+                          <p className="font-bold">تأكيد حذف الحساب نهائياً</p>
+                          <p className="mt-1 leading-relaxed text-red-800">
+                            سيؤدي هذا الإجراء إلى مسح حسابك وجميع الحجوزات والمصروفات والطلبات المرتبطة به نهائياً دون إمكانية استرجاعها.
+                          </p>
+                        </div>
+                      </div>
+
+                      {needsPasswordPrompt && (
+                        <div>
+                          <label
+                            htmlFor="modal-delete-password"
+                            className="mb-1 block text-[11px] font-semibold text-red-900"
+                          >
+                            أدخل كلمة المرور الحالية للتأكيد
+                          </label>
+                          <div className="relative">
+                            <Lock className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-red-400" />
+                            <input
+                              id="modal-delete-password"
+                              type="password"
+                              dir="ltr"
+                              value={deletePassword}
+                              onChange={(e) => setDeletePassword(e.target.value)}
+                              placeholder="••••••••"
+                              className="w-full rounded-lg border border-red-300 bg-white py-2 pr-9 pl-3 text-left text-xs text-slate-900 outline-none focus:border-red-600"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={deleting}
+                          onClick={() => {
+                            setConfirmDeleteOpen(false);
+                            setDeletePassword('');
+                            setError('');
+                          }}
+                          className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          تراجع
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deleting}
+                          onClick={() => void handleConfirmDeleteAccount()}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-60"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>{deleting ? 'جاري المسح...' : 'تأكيد مسح الحساب نهائياً'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           ) : (
             <form onSubmit={handleSubmitUpgrade} className="space-y-4">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -352,7 +520,7 @@ export function DoctorProfileAndUpgradeModal({
                       }`}
                     >
                       <div className="flex w-full items-center justify-between gap-2">
-                        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-blue-700 border border-slate-200/80">
+                        <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200/80 bg-white text-blue-700">
                           <Icon className="h-4 w-4" />
                         </div>
                         {isCurrent && (

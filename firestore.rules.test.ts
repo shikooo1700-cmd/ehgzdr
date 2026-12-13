@@ -270,5 +270,23 @@ export const DIRTY_DOZEN_CASES: RuleTestCase[] = [
     auth: { uid: 'userA', email: 'a@example.com', email_verified: true },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    name: '28. companyType applied to non-company user profile',
+    operation: 'update',
+    path: 'users/userDoctor',
+    auth: { uid: 'userDoctor', email: 'd@example.com', email_verified: true },
+    payload: {
+      companyType: 'lab',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '29. Cross-user account deletion attempt',
+    operation: 'delete',
+    path: 'users/victimUid',
+    auth: { uid: 'attackerUid', email: 'x@example.com', email_verified: true },
+    expected: 'PERMISSION_DENIED',
+  },
 ];
+
 

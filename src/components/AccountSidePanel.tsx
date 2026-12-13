@@ -1,18 +1,25 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
+  AlertTriangle,
   Building2,
+  CheckCircle2,
   Clock,
+  FlaskConical,
   Lock,
   LogIn,
   LogOut,
   Mail,
   Package,
+  Pencil,
   ShieldCheck,
   Stethoscope,
+  Trash2,
   UserCheck,
   UserPlus,
+  Wrench,
   X,
 } from 'lucide-react';
+import { ACCOUNT_REAUTH_PASSWORD_REQUIRED } from '../services/firestoreSync.ts';
 import type { AuthUser, ClinicType, NavSection, UserRole } from '../types/dental.ts';
 import type { RequestsTab } from './RequestsTracker.tsx';
 
@@ -22,6 +29,7 @@ export interface GoogleSignInOptions {
   role: UserRole;
   fullName?: string;
   clinicType?: ClinicType;
+  companyType?: 'maintenance' | 'lab';
   entityName?: string;
   phone?: string;
 }
@@ -29,6 +37,8 @@ export interface GoogleSignInOptions {
 export interface EmailRegisterOptions {
   role: UserRole;
   fullName: string;
+  clinicType?: ClinicType;
+  companyType?: 'maintenance' | 'lab';
   entityName: string;
   phone: string;
   email: string;
@@ -40,11 +50,20 @@ interface AccountSidePanelProps {
   initialRole: UserRole;
   currentUser: AuthUser | null;
   authNotice?: string;
+  usesPasswordAuth?: boolean;
   onClose: () => void;
   onLogout: () => Promise<void>;
   onGoogleSignIn: (options: GoogleSignInOptions) => Promise<void>;
   onEmailSignIn: (email: string, password: string) => Promise<void>;
   onEmailRegister: (options: EmailRegisterOptions) => Promise<void>;
+  onUpdateProfile?: (updates: {
+    displayName: string;
+    entityName: string;
+    phone: string;
+    clinicType?: ClinicType;
+    companyType?: 'maintenance' | 'lab';
+  }) => Promise<void>;
+  onDeleteAccount?: (password?: string) => Promise<void>;
   isCloudSynced?: boolean;
   onNavigateWorkspace: (section: NavSection, reqTab?: RequestsTab) => void;
 }
@@ -125,11 +144,14 @@ export function AccountSidePanel({
   initialRole,
   currentUser,
   authNotice = '',
+  usesPasswordAuth = false,
   onClose,
   onLogout,
   onGoogleSignIn,
   onEmailSignIn,
   onEmailRegister,
+  onUpdateProfile,
+  onDeleteAccount,
   isCloudSynced = false,
   onNavigateWorkspace,
 }: AccountSidePanelProps) {
@@ -137,6 +159,8 @@ export function AccountSidePanel({
   const [selectedRole, setSelectedRole] = useState<UserRole>(
     initialRole === 'admin' ? 'doctor' : initialRole
   );
+  const [regClinicType, setRegClinicType] = useState<ClinicType>('single');
+  const [regCompanyType, setRegCompanyType] = useState<'maintenance' | 'lab'>('maintenance');
   const [fullName, setFullName] = useState('');
   const [entityName, setEntityName] = useState('');
   const [phone, setPhone] = useState('');
@@ -145,12 +169,43 @@ export function AccountSidePanel({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  // Logged-in account management state
+  const [editProfileOpen, setEditProfileOpen] = useState(false);
+  const [editFullName, setEditFullName] = useState('');
+  const [editEntityName, setEditEntityName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editClinicType, setEditClinicType] = useState<ClinicType>('single');
+  const [editCompanyType, setEditCompanyType] = useState<'maintenance' | 'lab'>('maintenance');
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileSuccess, setProfileSuccess] = useState('');
+  const [profileError, setProfileError] = useState('');
+
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [needsPasswordPrompt, setNeedsPasswordPrompt] = useState(usesPasswordAuth);
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
   useEffect(() => {
     if (isOpen) {
       setSelectedRole(initialRole === 'admin' ? 'doctor' : initialRole);
       setError('');
+      setProfileError('');
+      setProfileSuccess('');
+      setDeleteError('');
+      setDeleteConfirmOpen(false);
+      setDeletePassword('');
+      setNeedsPasswordPrompt(usesPasswordAuth);
+      if (currentUser) {
+        setEditFullName(currentUser.fullName);
+        setEditEntityName(currentUser.entityName);
+        setEditPhone(currentUser.phone || '');
+        setEditClinicType(currentUser.clinicType || 'single');
+        setEditCompanyType(currentUser.companyType || 'maintenance');
+        setEditProfileOpen(false);
+      }
     }
-  }, [isOpen, initialRole]);
+  }, [isOpen, initialRole, currentUser, usesPasswordAuth]);
 
   if (!isOpen) return null;
 
@@ -201,6 +256,8 @@ export function AccountSidePanel({
         fullName: fullName.trim(),
         entityName: entityName.trim(),
         phone: phone.trim(),
+        ...(selectedRole === 'doctor' ? { clinicType: regClinicType } : {}),
+        ...(selectedRole === 'company' ? { companyType: regCompanyType } : {}),
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر إتمام التسجيل عبر حساب Google.');
@@ -251,12 +308,69 @@ export function AccountSidePanel({
         phone: phone.trim(),
         email: email.trim(),
         password,
+        ...(selectedRole === 'doctor' ? { clinicType: regClinicType } : {}),
+        ...(selectedRole === 'company' ? { companyType: regCompanyType } : {}),
       });
       setPassword('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر إنشاء الحساب الجديد.');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleSaveAccountSettings(e: FormEvent) {
+    e.preventDefault();
+    if (!currentUser || !onUpdateProfile) return;
+    if (!editFullName.trim()) {
+      setProfileError('يُرجى إدخال الاسم الكامل.');
+      return;
+    }
+    if (!editEntityName.trim()) {
+      setProfileError('يُرجى إدخال اسم العيادة أو الشركة.');
+      return;
+    }
+    setProfileError('');
+    setProfileSuccess('');
+    setProfileSaving(true);
+    try {
+      await onUpdateProfile({
+        displayName: editFullName.trim(),
+        entityName: editEntityName.trim(),
+        phone: editPhone.trim(),
+        ...(currentUser.role === 'doctor' ? { clinicType: editClinicType } : {}),
+        ...(currentUser.role === 'company' ? { companyType: editCompanyType } : {}),
+      });
+      setProfileSuccess('تم حفظ تعديلات الحساب بنجاح.');
+      setEditProfileOpen(false);
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : 'تعذر حفظ التعديلات.');
+    } finally {
+      setProfileSaving(false);
+    }
+  }
+
+  async function handleDeleteAccountConfirm() {
+    if (!onDeleteAccount) return;
+    setDeleteError('');
+    if (needsPasswordPrompt && !deletePassword.trim()) {
+      setDeleteError('يُرجى إدخال كلمة المرور الحالية لتأكيد حذف الحساب.');
+      return;
+    }
+    setDeletingAccount(true);
+    try {
+      await onDeleteAccount(deletePassword.trim() || undefined);
+      onClose();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === ACCOUNT_REAUTH_PASSWORD_REQUIRED) {
+        setNeedsPasswordPrompt(true);
+        setDeleteError('يُرجى إدخال كلمة المرور الحالية لإتمام مسح الحساب.');
+      } else {
+        setDeleteError(msg || 'تعذر مسح الحساب. يُرجى المحاولة مرة أخرى.');
+      }
+    } finally {
+      setDeletingAccount(false);
     }
   }
 
@@ -309,11 +423,18 @@ export function AccountSidePanel({
                 <p className="mt-0.5 text-xs font-medium text-slate-700">
                   {currentUser.entityName}
                 </p>
-                {currentUser.role === 'doctor' && currentUser.clinicType && (
+                {currentUser.role === 'doctor' && (
                   <p className="mt-1 inline-flex items-center gap-1.5 rounded-md border border-blue-200/70 bg-white/80 px-2 py-0.5 text-[11px] font-semibold text-blue-800">
                     {currentUser.clinicType === 'polyclinic'
                       ? 'مجموعة عيادات (بولي كلينيك)'
                       : 'عيادة شخصية (طبيب واحد)'}
+                  </p>
+                )}
+                {currentUser.role === 'company' && (
+                  <p className="mt-1 inline-flex items-center gap-1.5 rounded-md border border-blue-200/70 bg-white/80 px-2 py-0.5 text-[11px] font-semibold text-blue-800">
+                    {currentUser.companyType === 'lab'
+                      ? 'معمل أسنان فني'
+                      : 'شركة صيانة أجهزة طبية'}
                   </p>
                 )}
                 <p className="mt-1 font-mono text-xs text-slate-500">{currentUser.email}</p>
@@ -323,6 +444,185 @@ export function AccountSidePanel({
                   </p>
                 )}
               </div>
+
+              {profileSuccess && (
+                <div className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs font-semibold text-sky-800">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>{profileSuccess}</span>
+                </div>
+              )}
+
+              {/* Edit Clinic Type / Account Profile for Doctors, Companies & Suppliers */}
+              {currentUser.role !== 'admin' && onUpdateProfile && (
+                <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditProfileOpen((prev) => !prev);
+                      setProfileError('');
+                      setProfileSuccess('');
+                    }}
+                    className="flex w-full items-center justify-between px-4 py-3 text-right text-xs font-bold text-slate-900 transition-colors hover:bg-slate-50"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Pencil className="h-3.5 w-3.5 text-blue-700" />
+                      <span>
+                        {currentUser.role === 'doctor'
+                          ? 'تعديل نوع العيادة والبيانات'
+                          : currentUser.role === 'company'
+                            ? 'تعديل نوع النشاط وبيانات الشركة'
+                            : 'تعديل بيانات الشركة'}
+                      </span>
+                    </span>
+                    <span className="text-blue-700">{editProfileOpen ? 'إغلاق' : 'تعديل'}</span>
+                  </button>
+
+                  {editProfileOpen && (
+                    <form
+                      onSubmit={handleSaveAccountSettings}
+                      className="space-y-3 border-t border-slate-200 bg-slate-50/55 p-4"
+                    >
+                      {profileError && (
+                        <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-800">
+                          {profileError}
+                        </div>
+                      )}
+
+                      {currentUser.role === 'doctor' && (
+                        <div>
+                          <p className="mb-1.5 text-[11px] font-semibold text-slate-700">
+                            نوع العيادة
+                          </p>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditClinicType('single')}
+                              className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
+                                editClinicType === 'single'
+                                  ? 'border-blue-600 bg-blue-50 text-blue-900'
+                                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                              }`}
+                            >
+                              <Stethoscope className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                              <span>عيادة شخصية</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditClinicType('polyclinic')}
+                              className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
+                                editClinicType === 'polyclinic'
+                                  ? 'border-blue-600 bg-blue-50 text-blue-900'
+                                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                              }`}
+                            >
+                              <Building2 className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                              <span>بولي كلينيك</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {currentUser.role === 'company' && (
+                        <div>
+                          <p className="mb-1.5 text-[11px] font-semibold text-slate-700">
+                            نوع النشاط
+                          </p>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditCompanyType('maintenance')}
+                              className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
+                                editCompanyType === 'maintenance'
+                                  ? 'border-blue-600 bg-blue-50 text-blue-900'
+                                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                              }`}
+                            >
+                              <Wrench className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                              <span>شركة صيانة</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditCompanyType('lab')}
+                              className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
+                                editCompanyType === 'lab'
+                                  ? 'border-blue-600 bg-blue-50 text-blue-900'
+                                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                              }`}
+                            >
+                              <FlaskConical className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                              <span>معمل فني</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                          {currentUser.role === 'doctor' ? 'اسم الطبيب' : 'اسم المسؤول'}
+                        </label>
+                        <input
+                          type="text"
+                          value={editFullName}
+                          onChange={(e) => setEditFullName(e.target.value)}
+                          maxLength={120}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                          {currentUser.role === 'doctor'
+                            ? editClinicType === 'polyclinic'
+                              ? 'اسم مجموعة العيادات / المركز'
+                              : 'اسم العيادة'
+                            : currentUser.role === 'company'
+                              ? 'اسم الشركة / المعمل'
+                              : 'اسم شركة التوريد'}
+                        </label>
+                        <input
+                          type="text"
+                          value={editEntityName}
+                          onChange={(e) => setEditEntityName(e.target.value)}
+                          maxLength={140}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                          رقم الهاتف
+                        </label>
+                        <input
+                          type="tel"
+                          dir="ltr"
+                          value={editPhone}
+                          onChange={(e) => setEditPhone(e.target.value)}
+                          maxLength={30}
+                          placeholder="010XXXXXXXX"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setEditProfileOpen(false)}
+                          className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          إلغاء
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={profileSaving}
+                          className="rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+                        >
+                          {profileSaving ? 'جاري الحفظ...' : 'حفظ التعديلات'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              )}
 
               <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
                 <div className="border-b border-slate-200 px-4 py-2.5 text-xs font-bold text-slate-900">
@@ -452,11 +752,91 @@ export function AccountSidePanel({
               <button
                 type="button"
                 onClick={onLogout}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100"
               >
                 <LogOut className="h-4 w-4" />
                 <span>تسجيل الخروج</span>
               </button>
+
+              {currentUser.role !== 'admin' && onDeleteAccount && (
+                <div className="border-t border-slate-200 pt-3">
+                  {!deleteConfirmOpen ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeleteConfirmOpen(true);
+                        setDeleteError('');
+                      }}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-red-200 bg-red-50/70 px-4 py-2.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100/80"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      <span>مسح الحساب نهائياً</span>
+                    </button>
+                  ) : (
+                    <div className="space-y-3 rounded-xl border border-red-300 bg-red-50/80 p-3.5">
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
+                        <div className="text-[11px] leading-relaxed text-red-900">
+                          <p className="font-bold">تأكيد مسح الحساب نهائياً</p>
+                          <p className="mt-0.5 text-red-800">
+                            سيتم حذف حسابك وجميع البيانات والطلبات والحجوزات المرتبطة به نهائياً دون إمكانية التراجع.
+                          </p>
+                        </div>
+                      </div>
+
+                      {deleteError && (
+                        <div className="rounded-lg border border-red-300 bg-white px-3 py-2 text-[11px] font-medium text-red-800">
+                          {deleteError}
+                        </div>
+                      )}
+
+                      {needsPasswordPrompt && (
+                        <div>
+                          <label
+                            htmlFor="side-delete-password"
+                            className="mb-1 block text-[11px] font-semibold text-red-900"
+                          >
+                            كلمة المرور الحالية للتأكيد
+                          </label>
+                          <input
+                            id="side-delete-password"
+                            type="password"
+                            dir="ltr"
+                            value={deletePassword}
+                            onChange={(e) => setDeletePassword(e.target.value)}
+                            placeholder="••••••••"
+                            className="w-full rounded-lg border border-red-300 bg-white px-3 py-2 text-left text-xs text-slate-900 outline-none focus:border-red-600"
+                          />
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={deletingAccount}
+                          onClick={() => {
+                            setDeleteConfirmOpen(false);
+                            setDeletePassword('');
+                            setDeleteError('');
+                          }}
+                          className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          تراجع
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingAccount}
+                          onClick={() => void handleDeleteAccountConfirm()}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>{deletingAccount ? 'جاري المسح...' : 'تأكيد المسح'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <>
@@ -627,6 +1007,70 @@ export function AccountSidePanel({
                       })}
                     </div>
                   </div>
+
+                  {selectedRole === 'doctor' && (
+                    <div>
+                      <p className="mb-1.5 text-xs font-semibold text-slate-700">نوع العيادة</p>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setRegClinicType('single')}
+                          className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
+                            regClinicType === 'single'
+                              ? 'border-blue-600 bg-blue-50 text-blue-900'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          <Stethoscope className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                          <span>عيادة شخصية</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRegClinicType('polyclinic')}
+                          className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
+                            regClinicType === 'polyclinic'
+                              ? 'border-blue-600 bg-blue-50 text-blue-900'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          <Building2 className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                          <span>بولي كلينيك</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {selectedRole === 'company' && (
+                    <div>
+                      <p className="mb-1.5 text-xs font-semibold text-slate-700">نوع النشاط</p>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setRegCompanyType('maintenance')}
+                          className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
+                            regCompanyType === 'maintenance'
+                              ? 'border-blue-600 bg-blue-50 text-blue-900'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          <Wrench className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                          <span>شركة صيانة</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRegCompanyType('lab')}
+                          className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
+                            regCompanyType === 'lab'
+                              ? 'border-blue-600 bg-blue-50 text-blue-900'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          <FlaskConical className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                          <span>معمل فني</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Registration Identity Fields */}
                   <div className="space-y-3">

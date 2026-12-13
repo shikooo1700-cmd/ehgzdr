@@ -69,6 +69,7 @@ import {
 import { INITIAL_WORKSPACE_DATA } from './data/seedData.ts';
 import { auth, googleProvider } from './firebase.ts';
 import {
+  ACCOUNT_REAUTH_PASSWORD_REQUIRED,
   ADMIN_BOOTSTRAP_EMAIL,
   createFirestoreBooking,
   createFirestoreClinicExpense,
@@ -78,6 +79,7 @@ import {
   deleteFirestoreBooking,
   deleteFirestoreClinicExpense,
   deleteFirestoreServiceReview,
+  deleteFirestoreUserAccount,
   ensureUserProfiles,
   fetchClinicExpenses,
   fetchPlatformAggregateCounts,
@@ -601,6 +603,7 @@ export default function App() {
             id: user.uid,
             role: resolvedRole,
             clinicType: approval.clinicType,
+            companyType: approval.companyType,
             fullName:
               approval.fullName ||
               user.displayName ||
@@ -744,6 +747,8 @@ export default function App() {
         fullName: options.fullName,
         entityName: options.entityName,
         phone: options.phone,
+        clinicType: options.clinicType,
+        companyType: options.companyType,
       });
       const cred = await createUserWithEmailAndPassword(auth, options.email, options.password);
       await updateProfile(cred.user, { displayName: options.fullName }).catch(() => undefined);
@@ -1403,15 +1408,19 @@ export default function App() {
     handleOpenPatientOverview(action.patientKey);
   }
 
-  async function handleSaveDoctorProfile(updates: {
+  async function handleSaveUserProfile(updates: {
     displayName: string;
     entityName: string;
     phone: string;
     clinicType?: ClinicType;
+    companyType?: 'maintenance' | 'lab';
   }) {
     if (!authUser) return;
     if (firebaseUser) {
-      await updateFirestoreUserProfile(firebaseUser.uid, updates);
+      await updateFirestoreUserProfile(firebaseUser.uid, {
+        role: authUser.role,
+        ...updates,
+      });
     }
     setAuthUser((prev) =>
       prev
@@ -1420,10 +1429,43 @@ export default function App() {
             fullName: updates.displayName,
             entityName: updates.entityName,
             phone: updates.phone,
-            clinicType: updates.clinicType ?? prev.clinicType,
+            clinicType:
+              prev.role === 'doctor' ? (updates.clinicType ?? prev.clinicType) : prev.clinicType,
+            companyType:
+              prev.role === 'company' ? (updates.companyType ?? prev.companyType) : prev.companyType,
           }
         : prev
     );
+  }
+
+  async function handleDeleteOwnAccount(passwordForReauth?: string) {
+    if (!firebaseUser || !authUser) {
+      throw new Error('لا يوجد حساب مسجّل حالياً للحذف.');
+    }
+    try {
+      await deleteFirestoreUserAccount(firebaseUser, authUser.role, passwordForReauth);
+    } catch (err) {
+      if (err instanceof Error && err.message === ACCOUNT_REAUTH_PASSWORD_REQUIRED) {
+        throw err;
+      }
+      throw new Error(formatFirebaseAuthError(err, 'تعذر حذف الحساب. يُرجى المحاولة مرة أخرى.'));
+    }
+
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+    if (authUser.email) {
+      localStorage.removeItem(`${PENDING_PROFILE_KEY_PREFIX}${authUser.email.trim().toLowerCase()}`);
+    }
+    setFirebaseUser(null);
+    setAuthUser(null);
+    setAuthNotice('');
+    setRegistrations([]);
+    setClinicExpenses([]);
+    setServiceReviews([]);
+    setSelectedPatientKey(null);
+    setProfileUpgradeModal({ open: false, mode: 'profile' });
+    setAuthPanelOpen(false);
+    setActiveSection('home');
+    await loadWorkspace();
   }
 
   const sidebarFooter = (
@@ -1536,6 +1578,25 @@ export default function App() {
             {isDoctorOrCompanySidebar ? (
               <>
                 <PWAInstallButton variant="sidebar" />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (authUser?.role === 'doctor') {
+                      setProfileUpgradeModal({ open: true, mode: 'profile' });
+                    } else if (authUser) {
+                      openAuthSidePanel(authUser.role);
+                    }
+                  }}
+                  className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-700 transition-all duration-150 hover:bg-blue-50/70 hover:text-blue-900 whitespace-nowrap"
+                >
+                  <UserCheck className="h-4 w-4 shrink-0 text-blue-700" />
+                  <span>
+                    {authUser?.role === 'doctor'
+                      ? 'إعدادات الحساب ونوع العيادة'
+                      : 'إعدادات الحساب وحذفه'}
+                  </span>
+                </button>
 
                 <button
                   type="button"
@@ -1688,6 +1749,26 @@ export default function App() {
                       variant="sidebar"
                       onActionStart={() => setMobileNavOpen(false)}
                     />
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileNavOpen(false);
+                        if (authUser?.role === 'doctor') {
+                          setProfileUpgradeModal({ open: true, mode: 'profile' });
+                        } else if (authUser) {
+                          openAuthSidePanel(authUser.role);
+                        }
+                      }}
+                      className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-blue-50/70 hover:text-blue-900 whitespace-nowrap"
+                    >
+                      <UserCheck className="h-4 w-4 shrink-0 text-blue-700" />
+                      <span>
+                        {authUser?.role === 'doctor'
+                          ? 'إعدادات الحساب ونوع العيادة'
+                          : 'إعدادات الحساب وحذفه'}
+                      </span>
+                    </button>
 
                     <button
                       type="button"
@@ -2044,7 +2125,7 @@ export default function App() {
                     <ClinicDevelopmentHub
                       currentUser={authUser}
                       onNavigate={handleSelectSection}
-                      onSaveProfile={handleSaveDoctorProfile}
+                      onSaveProfile={handleSaveUserProfile}
                     />
                   )}
                 </>
@@ -2110,6 +2191,9 @@ export default function App() {
         initialRole={authInitialRole}
         currentUser={authUser}
         authNotice={authNotice}
+        usesPasswordAuth={Boolean(
+          firebaseUser?.providerData?.some((p) => p.providerId === 'password')
+        )}
         isCloudSynced={Boolean(firebaseUser)}
         onClose={() => {
           setAuthPanelOpen(false);
@@ -2118,6 +2202,8 @@ export default function App() {
         onGoogleSignIn={handleGoogleSignIn}
         onEmailSignIn={handleEmailSignIn}
         onEmailRegister={handleEmailRegister}
+        onUpdateProfile={firebaseUser ? handleSaveUserProfile : undefined}
+        onDeleteAccount={firebaseUser ? handleDeleteOwnAccount : undefined}
         onLogout={handleLogout}
         onNavigateWorkspace={(section, reqTab) => {
           if (!allowedSections.includes(section)) return;
@@ -2131,10 +2217,14 @@ export default function App() {
           isOpen={profileUpgradeModal.open}
           initialMode={profileUpgradeModal.mode}
           currentUser={authUser}
+          usesPasswordAuth={Boolean(
+            firebaseUser?.providerData?.some((p) => p.providerId === 'password')
+          )}
           onClose={() =>
             setProfileUpgradeModal((prev) => ({ ...prev, open: false }))
           }
-          onSaveProfile={handleSaveDoctorProfile}
+          onSaveProfile={handleSaveUserProfile}
+          onDeleteAccount={firebaseUser ? handleDeleteOwnAccount : undefined}
         />
       )}
       <PWAAutoInstallBanner />
