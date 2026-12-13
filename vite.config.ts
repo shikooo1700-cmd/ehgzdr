@@ -36,7 +36,7 @@ export default defineConfig(() => {
             'منصة متكاملة لأطباء الأسنان لعرض شركات توريد الخامات الطبية، شركات صيانة الأجهزة، المعامل الفنية، وتنظيم حجوزات المرضى.',
           lang: 'ar',
           dir: 'rtl',
-          theme_color: '#0F766E',
+          theme_color: '#DC2626',
           background_color: '#F8FAFC',
           display: 'standalone',
           start_url: '/',

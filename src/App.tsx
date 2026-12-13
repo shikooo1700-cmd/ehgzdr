@@ -1509,7 +1509,7 @@ export default function App() {
         {/* Desktop Sidebar */}
         <aside className="hidden w-56 shrink-0 flex-col border-l border-slate-200/80 bg-white/95 backdrop-blur-sm lg:flex xl:w-64">
           <div className="flex h-16 items-center gap-3 border-b border-slate-200/80 px-5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-teal-700 text-white shadow-xs ring-1 ring-teal-900/10">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white text-red-600 shadow-xs ring-1 ring-slate-200/90">
               {!brandIconFailed ? (
                 <img
                   src={MEDIA_ASSETS.clinicManagementIcon}
@@ -1522,9 +1522,14 @@ export default function App() {
                 <ClinicManagementIcon className="h-5 w-5" />
               )}
             </div>
-            <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
-              احجز
-            </span>
+            <div className="min-w-0">
+              <span className="block font-display text-lg leading-tight font-bold tracking-tight text-slate-900 whitespace-nowrap">
+                احجز
+              </span>
+              <span dir="ltr" className="block font-mono text-[10px] font-medium leading-none text-red-700">
+                ehgzdr.com
+              </span>
+            </div>
           </div>
 
           <nav className="flex-1 space-y-1 p-3.5" aria-label="التنقل الرئيسي">
@@ -1645,7 +1650,7 @@ export default function App() {
             <aside className="relative z-10 flex w-72 flex-col bg-white shadow-2xl">
               <div className="flex h-16 items-center justify-between border-b border-slate-200 px-5">
                 <div className="flex items-center gap-3">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-teal-700 text-white shadow-xs">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white text-red-600 shadow-xs ring-1 ring-slate-200/90">
                     {!brandIconFailed ? (
                       <img
                         src={MEDIA_ASSETS.clinicManagementIcon}
@@ -1658,9 +1663,14 @@ export default function App() {
                       <ClinicManagementIcon className="h-5 w-5" />
                     )}
                   </div>
-                  <span className="font-display text-lg font-bold text-slate-900 whitespace-nowrap">
-                    احجز
-                  </span>
+                  <div className="min-w-0">
+                    <span className="block font-display text-lg leading-tight font-bold text-slate-900 whitespace-nowrap">
+                      احجز
+                    </span>
+                    <span dir="ltr" className="block font-mono text-[10px] font-medium leading-none text-red-700">
+                      ehgzdr.com
+                    </span>
+                  </div>
                 </div>
                 <button
                   type="button"

@@ -7,8 +7,7 @@ interface GooglePlayGuideModalProps {
   onClose: () => void;
 }
 
-const SHARED_PROD_URL =
-  'https://ais-pre-xrsqv3bkgftuh7pai2kax7-660031424895.europe-west3.run.app';
+const SHARED_PROD_URL = 'https://ehgzdr.com';
 
 export function GooglePlayGuideModal({ isOpen, onClose }: GooglePlayGuideModalProps) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
@@ -17,10 +16,7 @@ export function GooglePlayGuideModal({ isOpen, onClose }: GooglePlayGuideModalPr
 
   if (!isOpen) return null;
 
-  const currentOrigin =
-    typeof window !== 'undefined' && !window.location.origin.includes('localhost')
-      ? window.location.origin
-      : SHARED_PROD_URL;
+  const currentOrigin = SHARED_PROD_URL;
 
   const bubblewrapCmd = `npx @bubblewrap/cli init --manifest ${SHARED_PROD_URL}/manifest.webmanifest`;
 

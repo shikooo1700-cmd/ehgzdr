@@ -7,26 +7,22 @@ interface ShareAppModalProps {
   onClose: () => void;
 }
 
-export function ShareAppModal({ isOpen, onClose }: ShareAppModalProps) {
-  const defaultUrl =
-    typeof window !== 'undefined'
-      ? window.location.origin
-      : 'https://ais-pre-xrsqv3bkgftuh7pai2kax7-660031424895.europe-west3.run.app';
+const OFFICIAL_APP_URL = 'https://ehgzdr.com';
 
-  const [shareUrl, setShareUrl] = useState(defaultUrl);
+export function ShareAppModal({ isOpen, onClose }: ShareAppModalProps) {
+  const [shareUrl, setShareUrl] = useState(OFFICIAL_APP_URL);
   const [recipientPhone, setRecipientPhone] = useState('');
-  const [message, setMessage] = useState(() => buildAppShareMessage(defaultUrl));
+  const [message, setMessage] = useState(() => buildAppShareMessage(OFFICIAL_APP_URL));
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedMessage, setCopiedMessage] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
-    const currentUrl = typeof window !== 'undefined' ? window.location.origin : defaultUrl;
-    setShareUrl(currentUrl);
-    setMessage(buildAppShareMessage(currentUrl));
+    setShareUrl(OFFICIAL_APP_URL);
+    setMessage(buildAppShareMessage(OFFICIAL_APP_URL));
     setCopiedLink(false);
     setCopiedMessage(false);
-  }, [isOpen, defaultUrl]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
