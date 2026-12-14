@@ -2,7 +2,13 @@ export type BookingStatus = 'مؤكد' | 'في الانتظار' | 'قيد ال�
 
 export type VisitType = 'كشف جديد' | 'متابعة';
 
-export type SupplyOrderStatus = 'جديد' | 'قيد التجهيز' | 'في الطريق' | 'تم التسليم';
+export type SupplyOrderStatus =
+  | 'جديد'
+  | 'مؤكد'
+  | 'قيد التجهيز'
+  | 'في الطريق'
+  | 'تم التسليم'
+  | 'ملغي';
 
 export type MaintenanceUrgency = 'طارئ' | 'عاجل' | 'صيانة دورية';
 
@@ -18,10 +24,12 @@ export interface SupplyProduct {
   unit: string;
   price: number;
   inStock: boolean;
+  imageUrl?: string;
 }
 
 export interface SupplierCompany {
   id: string;
+  ownerId?: string;
   name: string;
   city: string;
   area: string;
@@ -125,13 +133,17 @@ export interface SupplyOrderItem {
 export interface SupplyOrder {
   id: string;
   ownerId?: string;
+  customerName?: string;
+  customerPhone?: string;
   supplierId: string;
+  supplierOwnerId?: string;
   supplierName: string;
   items: SupplyOrderItem[];
   totalAmount: number;
   status: SupplyOrderStatus;
   deliveryAddress: string;
   notes?: string;
+  confirmedAt?: string;
   createdAt: string;
 }
 

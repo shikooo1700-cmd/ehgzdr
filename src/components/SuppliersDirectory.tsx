@@ -1,27 +1,42 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
+  BellRing,
+  Building2,
   Check,
+  CheckCircle2,
   ChevronDown,
   FlaskConical,
+  ImagePlus,
+  Loader2,
   Minus,
   Package,
   Pencil,
+  Phone,
   Plus,
   ShoppingBag,
   Star,
   Trash2,
+  Upload,
   Wrench,
   X,
 } from 'lucide-react';
-import { MEDIA_ASSETS, SUPPLIER_IMAGES } from '../assets/media.ts';
+import {
+  MEDIA_ASSETS,
+  PRODUCT_IMAGE_PRESETS,
+  resolveProductImageUrl,
+  SUPPLIER_IMAGES,
+} from '../assets/media.ts';
 import type {
+  AuthUser,
   DentalLab,
   MaintenanceCompany,
   MaintenanceUrgency,
   ServiceEntityType,
   ServiceReview,
   SupplierCompany,
+  SupplyOrder,
   SupplyOrderItem,
+  SupplyOrderStatus,
   SupplyProduct,
 } from '../types/dental.ts';
 import {
@@ -37,8 +52,31 @@ import {
   ServiceReviewsModal,
   type ReviewModalTarget,
 } from './ServiceReviewsModal.tsx';
+import { StatusText } from './StatusText.tsx';
 
 type ClinicCompanyCategory = 'supplies' | 'maintenance' | 'labs';
+type OwnerOrderFilter = 'all' | 'pending' | 'active' | 'delivered';
+
+const SUPPLY_STATUS_OPTIONS: SupplyOrderStatus[] = [
+  'جديد',
+  'مؤكد',
+  'قيد التجهيز',
+  'في الطريق',
+  'تم التسليم',
+  'ملغي',
+];
+
+const PRODUCT_CATEGORIES = [
+  'حشوات وكمبوزيت',
+  'تخدير ومستهلكات',
+  'تعقيم ومطهرات',
+  'علاج جذور',
+  'مستلزمات تقويم',
+  'زراعة وغرسات',
+  'أفلام وأشعة',
+  'تبييض وتجميل',
+  'خامات ومستلزمات عامة',
+];
 
 interface SuppliersDirectoryProps {
   suppliers: SupplierCompany[];
@@ -46,8 +84,10 @@ interface SuppliersDirectoryProps {
   labs?: DentalLab[];
   searchQuery: string;
   reviews?: ServiceReview[];
+  currentUser?: AuthUser | null;
   currentUserId?: string;
   canReview?: boolean;
+  supplyOrders?: SupplyOrder[];
   alerts?: ClinicAlertItem[];
   hasDismissedAlerts?: boolean;
   onDismissAlert?: (id: string) => void;
@@ -63,6 +103,7 @@ interface SuppliersDirectoryProps {
   onDeleteReview?: (reviewId: string) => Promise<void>;
   onCreateSupplyOrder: (payload: {
     supplierId: string;
+    supplierOwnerId?: string;
     supplierName: string;
     items: SupplyOrderItem[];
     deliveryAddress: string;
@@ -91,6 +132,46 @@ interface SuppliersDirectoryProps {
     notes?: string;
   }) => Promise<void>;
   onRenameSupplier?: (id: string, name: string) => Promise<void>;
+  onSaveSupplierCompany?: (payload: {
+    id?: string;
+    name: string;
+    city: string;
+    area: string;
+    phone: string;
+    deliverySpeed: string;
+    minOrder: number;
+    description: string;
+    specialties?: string[];
+    catalog: SupplyProduct[];
+  }) => Promise<SupplierCompany | void>;
+  onUpdateSupplyOrderStatus?: (id: string, status: SupplyOrderStatus) => Promise<void>;
+}
+
+async function compressImageFileToDataUrl(file: File): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('تعذر قراءة ملف الصورة المختار.'));
+      el.src = objectUrl;
+    });
+    const maxDim = 900;
+    const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+    const width = Math.max(1, Math.round(img.width * scale));
+    const height = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('تعذر معالجة الصورة في المتصفح.');
+    }
+    ctx.drawImage(img, 0, 0, width, height);
+    return canvas.toDataURL('image/jpeg', 0.84);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 export function SuppliersDirectory({
@@ -99,8 +180,10 @@ export function SuppliersDirectory({
   labs = [],
   searchQuery,
   reviews = [],
+  currentUser = null,
   currentUserId,
   canReview = false,
+  supplyOrders = [],
   alerts,
   hasDismissedAlerts = false,
   onDismissAlert,
@@ -112,9 +195,15 @@ export function SuppliersDirectory({
   onCreateMaintenanceTicket,
   onCreateLabOrder,
   onRenameSupplier,
+  onSaveSupplierCompany,
+  onUpdateSupplyOrderStatus,
 }: SuppliersDirectoryProps) {
+  const effectiveUserId = currentUser?.id ?? currentUserId;
+  const isSupplierOwner = currentUser?.role === 'supplier';
+
   const [activeCategory, setActiveCategory] = useState<ClinicCompanyCategory>('supplies');
   const [failedSupplierImgs, setFailedSupplierImgs] = useState<Record<string, boolean>>({});
+  const [failedProductImgs, setFailedProductImgs] = useState<Record<string, boolean>>({});
   const [selectedCity, setSelectedCity] = useState<string>('all');
   const [selectedDropdownId, setSelectedDropdownId] = useState<string>('all');
   const [expandedSupplierIds, setExpandedSupplierIds] = useState<string[]>(() =>
@@ -132,6 +221,106 @@ export function SuppliersDirectory({
   const [orderNotes, setOrderNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [orderSuccess, setOrderSuccess] = useState('');
+
+  // Supplier Owner state
+  const ownSupplier = useMemo(
+    () =>
+      isSupplierOwner && effectiveUserId
+        ? suppliers.find(
+            (s) => s.ownerId === effectiveUserId || s.id === `sup_${effectiveUserId}`
+          ) || null
+        : null,
+    [suppliers, isSupplierOwner, effectiveUserId]
+  );
+
+  const [orderFilter, setOrderFilter] = useState<OwnerOrderFilter>('all');
+  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const [orderActionNotice, setOrderActionNotice] = useState('');
+  const [orderActionError, setOrderActionError] = useState('');
+
+  const [profileExpanded, setProfileExpanded] = useState<boolean>(() => !ownSupplier);
+  const [companyName, setCompanyName] = useState('');
+  const [companyCity, setCompanyCity] = useState('القاهرة');
+  const [companyArea, setCompanyArea] = useState('مدينة نصر');
+  const [companyPhone, setCompanyPhone] = useState('');
+  const [companySpeed, setCompanySpeed] = useState('خلال 24 ساعة');
+  const [companyMinOrder, setCompanyMinOrder] = useState('500');
+  const [companyDescription, setCompanyDescription] = useState('');
+  const [savingCompany, setSavingCompany] = useState(false);
+
+  // Product editor state
+  const productFormRef = useRef<HTMLFormElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [editingProductId, setEditingProductId] = useState<string | null>(null);
+  const [prodName, setProdName] = useState('');
+  const [prodBrand, setProdBrand] = useState('');
+  const [prodCategory, setProdCategory] = useState(PRODUCT_CATEGORIES[0]);
+  const [prodUnit, setProdUnit] = useState('');
+  const [prodPrice, setProdPrice] = useState('');
+  const [prodInStock, setProdInStock] = useState(true);
+  const [prodImageUrl, setProdImageUrl] = useState('preset:sup-1');
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [savingCatalog, setSavingCatalog] = useState(false);
+  const [catalogNotice, setCatalogNotice] = useState('');
+  const [catalogError, setCatalogError] = useState('');
+
+  const syncedOwnerRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isSupplierOwner) return;
+    if (ownSupplier) {
+      const stamp = `${ownSupplier.id}:${ownSupplier.name}:${ownSupplier.city}:${ownSupplier.area}:${ownSupplier.phone}:${ownSupplier.deliverySpeed}:${ownSupplier.minOrder}:${ownSupplier.description}`;
+      if (syncedOwnerRef.current !== stamp) {
+        syncedOwnerRef.current = stamp;
+        setCompanyName(ownSupplier.name);
+        setCompanyCity(ownSupplier.city);
+        setCompanyArea(ownSupplier.area);
+        setCompanyPhone(ownSupplier.phone);
+        setCompanySpeed(ownSupplier.deliverySpeed);
+        setCompanyMinOrder(String(ownSupplier.minOrder || 0));
+        setCompanyDescription(ownSupplier.description);
+      }
+    } else if (currentUser && !syncedOwnerRef.current) {
+      syncedOwnerRef.current = 'init-user';
+      setCompanyName(currentUser.entityName || currentUser.fullName || 'شركة توريد خامات');
+      setCompanyPhone(currentUser.phone || '');
+      setCompanyDescription('توريد خامات ومستلزمات طبية معتمدة للعيادات والمراكز.');
+      setProfileExpanded(true);
+    }
+  }, [isSupplierOwner, ownSupplier, currentUser]);
+
+  const ownerCatalog = useMemo(() => ownSupplier?.catalog ?? [], [ownSupplier]);
+
+  const incomingOrders = useMemo(() => {
+    if (!isSupplierOwner || !effectiveUserId) return [];
+    return supplyOrders.filter(
+      (o) =>
+        o.supplierOwnerId === effectiveUserId ||
+        (ownSupplier ? o.supplierId === ownSupplier.id : false)
+    );
+  }, [supplyOrders, isSupplierOwner, effectiveUserId, ownSupplier]);
+
+  const newOrdersCount = useMemo(
+    () => incomingOrders.filter((o) => o.status === 'جديد').length,
+    [incomingOrders]
+  );
+
+  const filteredIncomingOrders = useMemo(() => {
+    switch (orderFilter) {
+      case 'pending':
+        return incomingOrders.filter((o) => o.status === 'جديد');
+      case 'active':
+        return incomingOrders.filter(
+          (o) =>
+            o.status === 'مؤكد' ||
+            o.status === 'قيد التجهيز' ||
+            o.status === 'في الطريق'
+        );
+      case 'delivered':
+        return incomingOrders.filter((o) => o.status === 'تم التسليم');
+      default:
+        return incomingOrders;
+    }
+  }, [incomingOrders, orderFilter]);
 
   const effectiveSearch = searchQuery.trim().toLowerCase();
 
@@ -152,7 +341,7 @@ export function SuppliersDirectory({
         return false;
       }
       if (effectiveSearch) {
-        const productNames = s.catalog.map((p) => `${p.name} ${p.brand}`).join(' ');
+        const productNames = s.catalog.map((p) => `${p.name} ${p.brand} ${p.category}`).join(' ');
         const hay = `${s.name} ${s.city} ${s.specialties.join(' ')} ${productNames}`.toLowerCase();
         if (!hay.includes(effectiveSearch)) return false;
       }
@@ -162,6 +351,223 @@ export function SuppliersDirectory({
 
   const cartSupplier = suppliers.find((s) => s.id === cartSupplierId) || null;
   const cartTotal = cartItems.reduce((sum, item) => sum + item.price * item.qty, 0);
+
+  function buildCompanyPayload(nextCatalog: SupplyProduct[]) {
+    return {
+      id: ownSupplier?.id || (effectiveUserId ? `sup_${effectiveUserId}` : undefined),
+      name:
+        companyName.trim() ||
+        ownSupplier?.name ||
+        currentUser?.entityName ||
+        'شركة توريد خامات',
+      city: companyCity.trim() || ownSupplier?.city || 'القاهرة',
+      area: companyArea.trim() || ownSupplier?.area || 'مدينة نصر',
+      phone: companyPhone.trim() || ownSupplier?.phone || currentUser?.phone || '01000000000',
+      deliverySpeed: companySpeed.trim() || ownSupplier?.deliverySpeed || 'خلال 24 ساعة',
+      minOrder: Math.max(0, Number(companyMinOrder) || 0),
+      description:
+        companyDescription.trim() ||
+        ownSupplier?.description ||
+        'توريد خامات ومستلزمات طبية للعيادات.',
+      specialties:
+        ownSupplier?.specialties && ownSupplier.specialties.length > 0
+          ? ownSupplier.specialties
+          : ['خامات طبية', 'مستلزمات عيادات'],
+      catalog: nextCatalog,
+    };
+  }
+
+  async function handleSaveCompanyInfo(e: FormEvent) {
+    e.preventDefault();
+    if (!onSaveSupplierCompany) return;
+    setCatalogError('');
+    setCatalogNotice('');
+    setSavingCompany(true);
+    try {
+      await onSaveSupplierCompany(buildCompanyPayload(ownerCatalog));
+      setCatalogNotice('تم حفظ بيانات الشركة في الدليل بنجاح.');
+      setProfileExpanded(false);
+    } catch (err) {
+      setCatalogError(
+        err instanceof Error ? err.message : 'تعذر حفظ بيانات الشركة. يرجى المحاولة مرة أخرى.'
+      );
+    } finally {
+      setSavingCompany(false);
+    }
+  }
+
+  function resetProductForm() {
+    setEditingProductId(null);
+    setProdName('');
+    setProdBrand('');
+    setProdCategory(PRODUCT_CATEGORIES[0]);
+    setProdUnit('');
+    setProdPrice('');
+    setProdInStock(true);
+    setProdImageUrl('preset:sup-1');
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  }
+
+  function startEditProduct(product: SupplyProduct) {
+    setCatalogNotice('');
+    setCatalogError('');
+    setEditingProductId(product.id);
+    setProdName(product.name);
+    setProdBrand(product.brand);
+    setProdCategory(product.category || PRODUCT_CATEGORIES[0]);
+    setProdUnit(product.unit);
+    setProdPrice(String(product.price));
+    setProdInStock(product.inStock);
+    setProdImageUrl(product.imageUrl || 'preset:sup-1');
+    productFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  async function handleProductImageFile(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCatalogError('');
+    setCatalogNotice('');
+
+    if (!['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(file.type)) {
+      setCatalogError('يرجى اختيار صورة بصيغة JPG أو PNG أو WebP.');
+      return;
+    }
+
+    setUploadingImage(true);
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file);
+      const res = await fetch('/api/uploads/product-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dataUrl }),
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errBody.error || 'تعذر رفع صورة المنتج.');
+      }
+      const data = (await res.json()) as { url: string };
+      setProdImageUrl(data.url);
+    } catch (err) {
+      setCatalogError(
+        err instanceof Error ? err.message : 'تعذر رفع الصورة. يمكنك اختيار صورة جاهزة بالأسفل.'
+      );
+    } finally {
+      setUploadingImage(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    }
+  }
+
+  async function handleSubmitProduct(e: FormEvent) {
+    e.preventDefault();
+    if (!onSaveSupplierCompany) return;
+    setCatalogError('');
+    setCatalogNotice('');
+
+    const cleanName = prodName.trim();
+    const numericPrice = Number(prodPrice);
+    if (!cleanName) {
+      setCatalogError('يرجى كتابة اسم الخامة أو المنتج.');
+      return;
+    }
+    if (Number.isNaN(numericPrice) || numericPrice < 0) {
+      setCatalogError('يرجى إدخال سعر صحيح للمنتج.');
+      return;
+    }
+    if (!editingProductId && ownerCatalog.length >= 50) {
+      setCatalogError('الحد الأقصى للجدول هو 50 منتجاً.');
+      return;
+    }
+
+    const cleanImg = prodImageUrl.trim();
+    const nextItem: SupplyProduct = {
+      id: editingProductId || `prod-${Date.now()}`,
+      name: cleanName,
+      brand: prodBrand.trim() || 'عام',
+      category: prodCategory.trim() || 'خامات ومستلزمات عامة',
+      unit: prodUnit.trim() || 'عبوة',
+      price: Math.round(numericPrice * 100) / 100,
+      inStock: prodInStock,
+      ...(cleanImg && !cleanImg.startsWith('data:') ? { imageUrl: cleanImg.slice(0, 400) } : {}),
+    };
+
+    const nextCatalog = editingProductId
+      ? ownerCatalog.map((item) => (item.id === editingProductId ? nextItem : item))
+      : [nextItem, ...ownerCatalog];
+
+    setSavingCatalog(true);
+    try {
+      await onSaveSupplierCompany(buildCompanyPayload(nextCatalog));
+      setCatalogNotice(
+        editingProductId ? 'تم تحديث بيانات المنتج والصورة بنجاح.' : 'تمت إضافة الخامة إلى الجدول بنجاح.'
+      );
+      resetProductForm();
+    } catch (err) {
+      setCatalogError(
+        err instanceof Error ? err.message : 'تعذر حفظ المنتج. يرجى التحقق من البيانات.'
+      );
+    } finally {
+      setSavingCatalog(false);
+    }
+  }
+
+  async function handleToggleProductStock(product: SupplyProduct) {
+    if (!onSaveSupplierCompany) return;
+    setCatalogError('');
+    setCatalogNotice('');
+    setSavingCatalog(true);
+    try {
+      const nextCatalog = ownerCatalog.map((p) =>
+        p.id === product.id ? { ...p, inStock: !p.inStock } : p
+      );
+      await onSaveSupplierCompany(buildCompanyPayload(nextCatalog));
+    } catch (err) {
+      setCatalogError(err instanceof Error ? err.message : 'تعذر تحديث حالة التوفر.');
+    } finally {
+      setSavingCatalog(false);
+    }
+  }
+
+  async function handleDeleteProduct(productId: string) {
+    if (!onSaveSupplierCompany) return;
+    setCatalogError('');
+    setCatalogNotice('');
+    setSavingCatalog(true);
+    try {
+      const nextCatalog = ownerCatalog.filter((p) => p.id !== productId);
+      await onSaveSupplierCompany(buildCompanyPayload(nextCatalog));
+      if (editingProductId === productId) {
+        resetProductForm();
+      }
+      setCatalogNotice('تم حذف المنتج من الجدول.');
+    } catch (err) {
+      setCatalogError(err instanceof Error ? err.message : 'تعذر حذف المنتج.');
+    } finally {
+      setSavingCatalog(false);
+    }
+  }
+
+  async function handleOrderStatusChange(orderId: string, nextStatus: SupplyOrderStatus) {
+    if (!onUpdateSupplyOrderStatus) return;
+    setOrderActionError('');
+    setOrderActionNotice('');
+    setUpdatingOrderId(orderId);
+    try {
+      await onUpdateSupplyOrderStatus(orderId, nextStatus);
+      setOrderActionNotice(
+        nextStatus === 'مؤكد'
+          ? 'تم تأكيد الطلب وإرسال إشعار الحالة للعيادة.'
+          : `تم تحديث حالة الطلب إلى "${nextStatus}".`
+      );
+    } catch (err) {
+      setOrderActionError(err instanceof Error ? err.message : 'تعذر تحديث حالة الطلب.');
+    } finally {
+      setUpdatingOrderId(null);
+    }
+  }
 
   function toggleSupplierDropdown(supplierId: string) {
     setExpandedSupplierIds((prev) =>
@@ -192,6 +598,7 @@ export function SuppliersDirectory({
   }
 
   function addToCart(supplier: SupplierCompany, product: SupplyProduct) {
+    if (!product.inStock) return;
     setOrderSuccess('');
     if (cartSupplierId && cartSupplierId !== supplier.id) {
       setCartSupplierId(supplier.id);
@@ -241,6 +648,7 @@ export function SuppliersDirectory({
     try {
       await onCreateSupplyOrder({
         supplierId: cartSupplier.id,
+        supplierOwnerId: cartSupplier.ownerId,
         supplierName: cartSupplier.name,
         items: cartItems,
         deliveryAddress,
@@ -259,6 +667,7 @@ export function SuppliersDirectory({
   const showCategoryTabs =
     Boolean(onCreateMaintenanceTicket && maintenanceCompanies.length > 0) ||
     Boolean(onCreateLabOrder && labs.length > 0);
+  const previewSrc = resolveProductImageUrl(prodImageUrl);
 
   return (
     <div className="space-y-5">
@@ -343,7 +752,7 @@ export function SuppliersDirectory({
           companies={maintenanceCompanies}
           searchQuery={searchQuery}
           reviews={reviews}
-          currentUserId={currentUserId}
+          currentUserId={effectiveUserId}
           canReview={canReview}
           onOpenReviews={(target) => setReviewTarget(target)}
           onCreateTicket={onCreateMaintenanceTicket}
@@ -353,13 +762,699 @@ export function SuppliersDirectory({
           labs={labs}
           searchQuery={searchQuery}
           reviews={reviews}
-          currentUserId={currentUserId}
+          currentUserId={effectiveUserId}
           canReview={canReview}
           onOpenReviews={(target) => setReviewTarget(target)}
           onCreateLabOrder={onCreateLabOrder}
         />
       ) : (
         <>
+          {/* Supplier Owner: Incoming Order Alerts & Confirmation Panel */}
+          {isSupplierOwner && (
+            <section
+              aria-label="تنبيهات طلبات التوريد الواردة"
+              className="clinical-surface overflow-hidden rounded-2xl border-blue-200/80"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-gradient-to-l from-blue-50/80 to-white px-4 py-3.5 sm:px-5">
+                <div className="flex items-center gap-2.5">
+                  <div
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                      newOrdersCount > 0
+                        ? 'bg-amber-100 text-amber-800 ring-1 ring-amber-300'
+                        : 'bg-blue-100 text-blue-700'
+                    }`}
+                  >
+                    <BellRing className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <h2 className="font-display text-sm font-bold text-slate-900">
+                      تنبيهات الطلبات الواردة وتأكيدها
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      {newOrdersCount > 0
+                        ? `لديك ${newOrdersCount} طلب جديد من العيادات بانتظار التأكيد الفوري.`
+                        : 'استقبل طلبات العيادات هنا وأكّدها لتحديث حالتها مباشرة.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
+                  {(
+                    [
+                      { id: 'all', label: `الكل (${incomingOrders.length})` },
+                      { id: 'pending', label: `جديد (${newOrdersCount})` },
+                      {
+                        id: 'active',
+                        label: `مؤكد وجاري (${
+                          incomingOrders.filter(
+                            (o) =>
+                              o.status === 'مؤكد' ||
+                              o.status === 'قيد التجهيز' ||
+                              o.status === 'في الطريق'
+                          ).length
+                        })`,
+                      },
+                      {
+                        id: 'delivered',
+                        label: `تم التسليم (${
+                          incomingOrders.filter((o) => o.status === 'تم التسليم').length
+                        })`,
+                      },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setOrderFilter(tab.id)}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        orderFilter === tab.id
+                          ? 'bg-white text-blue-800 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {newOrdersCount > 0 && (
+                <div className="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs font-semibold text-amber-900 sm:px-5">
+                  <div className="flex items-center gap-2">
+                    <BellRing className="h-4 w-4 shrink-0 text-amber-700" />
+                    <span>
+                      تنبيه: يوجد <strong className="font-mono">{newOrdersCount}</strong> طلب توريد جديد لم يتم تأكيده بعد.
+                    </span>
+                  </div>
+                  {orderFilter !== 'pending' && (
+                    <button
+                      type="button"
+                      onClick={() => setOrderFilter('pending')}
+                      className="shrink-0 rounded-lg bg-amber-600 px-3 py-1 text-xs font-bold text-white hover:bg-amber-700"
+                    >
+                      عرض الطلبات الجديدة
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {(orderActionNotice || orderActionError) && (
+                <div
+                  className={`border-b px-4 py-2 text-xs font-semibold sm:px-5 ${
+                    orderActionError
+                      ? 'border-red-200 bg-red-50 text-red-800'
+                      : 'border-blue-200 bg-blue-50 text-blue-800'
+                  }`}
+                >
+                  {orderActionError || orderActionNotice}
+                </div>
+              )}
+
+              {filteredIncomingOrders.length === 0 ? (
+                <div className="px-4 py-7 text-center text-xs text-slate-500">
+                  {incomingOrders.length === 0
+                    ? 'لا توجد طلبات واردة على شركتك حتى الآن. بمجرد إضافة منتجاتك في الجدول أدناه سيتمكن الأطباء من الطلب مباشرة.'
+                    : 'لا توجد طلبات ضمن هذا التبويب حالياً.'}
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-200/80">
+                  {filteredIncomingOrders.map((order) => {
+                    const isNew = order.status === 'جديد';
+                    const isTerminal = order.status === 'تم التسليم' || order.status === 'ملغي';
+                    const isBusy = updatingOrderId === order.id;
+                    return (
+                      <div
+                        key={order.id}
+                        className={`flex flex-col gap-3 px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center lg:justify-between ${
+                          isNew ? 'bg-amber-50/40' : 'bg-white'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-bold text-slate-500">
+                              #{order.id.slice(-6)}
+                            </span>
+                            <span className="text-sm font-bold text-slate-900">
+                              {order.customerName || 'عيادة طبية'}
+                            </span>
+                            {order.customerPhone && (
+                              <span
+                                dir="ltr"
+                                className="inline-flex items-center gap-1 font-mono text-xs text-slate-600"
+                              >
+                                <Phone className="h-3 w-3 text-blue-700" />
+                                {order.customerPhone}
+                              </span>
+                            )}
+                            <StatusText status={order.status} />
+                          </div>
+
+                          <p className="text-xs text-slate-700">
+                            <span className="font-semibold text-slate-900">الأصناف: </span>
+                            {order.items
+                              .map(
+                                (item) =>
+                                  `${item.name} × ${item.qty} (${(
+                                    item.price * item.qty
+                                  ).toLocaleString('en-US')} ج.م)`
+                              )
+                              .join(' · ')}
+                          </p>
+
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+                            <span>العنوان: {order.deliveryAddress}</span>
+                            {order.notes && <span>· ملاحظات: {order.notes}</span>}
+                            <span className="font-mono tabular-nums text-slate-400">
+                              {new Date(order.createdAt).toLocaleString('ar-EG', {
+                                dateStyle: 'short',
+                                timeStyle: 'short',
+                              })}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                          <span className="font-mono text-sm font-bold tabular-nums text-blue-800">
+                            {order.totalAmount.toLocaleString('en-US')} ج.م
+                          </span>
+
+                          {onUpdateSupplyOrderStatus && isNew && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleOrderStatusChange(order.id, 'مؤكد')}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-60"
+                              >
+                                {isBusy ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                )}
+                                <span>تأكيد الطلب</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleOrderStatusChange(order.id, 'ملغي')}
+                                className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-white px-2.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                                <span>رفض</span>
+                              </button>
+                            </>
+                          )}
+
+                          {onUpdateSupplyOrderStatus && (
+                            <select
+                              aria-label={`تغيير حالة الطلب ${order.id}`}
+                              disabled={isBusy || isTerminal}
+                              value={order.status}
+                              onChange={(e) =>
+                                void handleOrderStatusChange(
+                                  order.id,
+                                  e.target.value as SupplyOrderStatus
+                                )
+                              }
+                              className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500"
+                            >
+                              {SUPPLY_STATUS_OPTIONS.map((statusOption) => (
+                                <option key={statusOption} value={statusOption}>
+                                  {statusOption}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Supplier Owner: Company Profile & Products Table Management */}
+          {isSupplierOwner && onSaveSupplierCompany && (
+            <section
+              aria-label="إدارة متجر الشركة وجدول الخامات"
+              className="clinical-surface overflow-hidden rounded-2xl"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-4 py-3.5 sm:px-5">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 ring-1 ring-blue-200">
+                    <Building2 className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <h2 className="font-display text-sm font-bold text-slate-900">
+                      إدارة جدول الخامات والأسعار والصور
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      {ownSupplier
+                        ? `متجرك "${ownSupplier.name}" ظاهر الآن للأطباء (${ownerCatalog.length} / 50 صنف).`
+                        : 'أضف بيانات شركتك وأول خامة ليظهر جدول منتجاتك فوراً لجميع الأطباء.'}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setProfileExpanded((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-blue-500/60 hover:text-blue-800"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  <span>{profileExpanded ? 'إخفاء بيانات الشركة' : 'تعديل بيانات الشركة'}</span>
+                </button>
+              </div>
+
+              {(catalogNotice || catalogError) && (
+                <div
+                  className={`border-b px-4 py-2.5 text-xs font-semibold sm:px-5 ${
+                    catalogError
+                      ? 'border-red-200 bg-red-50 text-red-800'
+                      : 'border-sky-200 bg-sky-50 text-sky-900'
+                  }`}
+                >
+                  {catalogError || catalogNotice}
+                </div>
+              )}
+
+              {profileExpanded && (
+                <form
+                  onSubmit={handleSaveCompanyInfo}
+                  className="grid grid-cols-1 gap-3 border-b border-slate-200/80 bg-slate-50/70 p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-3"
+                >
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      اسم شركة الخامات
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={companyName}
+                      onChange={(e) => setCompanyName(e.target.value)}
+                      placeholder="مثال: النخبة لتوريدات طب الأسنان"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      المدينة
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={companyCity}
+                      onChange={(e) => setCompanyCity(e.target.value)}
+                      placeholder="القاهرة"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      المنطقة
+                    </label>
+                    <input
+                      type="text"
+                      value={companyArea}
+                      onChange={(e) => setCompanyArea(e.target.value)}
+                      placeholder="مدينة نصر"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      رقم الهاتف للتواصل
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      dir="ltr"
+                      value={companyPhone}
+                      onChange={(e) => setCompanyPhone(e.target.value)}
+                      placeholder="01000000000"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      سرعة التوصيل
+                    </label>
+                    <input
+                      type="text"
+                      value={companySpeed}
+                      onChange={(e) => setCompanySpeed(e.target.value)}
+                      placeholder="خلال 24 ساعة"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      الحد الأدنى للطلب (ج.م)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={companyMinOrder}
+                      onChange={(e) => setCompanyMinOrder(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  </div>
+                  <div className="sm:col-span-2 lg:col-span-3">
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      نبذة عن الشركة
+                    </label>
+                    <input
+                      type="text"
+                      value={companyDescription}
+                      onChange={(e) => setCompanyDescription(e.target.value)}
+                      placeholder="توريد خامات ومستلزمات طب الأسنان بأسعار الجملة"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  </div>
+                  <div className="flex justify-end sm:col-span-2 lg:col-span-3">
+                    <button
+                      type="submit"
+                      disabled={savingCompany}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-blue-800 disabled:opacity-60"
+                    >
+                      {savingCompany ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Check className="h-3.5 w-3.5" />
+                      )}
+                      <span>حفظ بيانات الشركة</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Add / Edit Product Form */}
+              <form
+                ref={productFormRef}
+                onSubmit={handleSubmitProduct}
+                className="space-y-4 border-b border-slate-200/80 bg-white p-4 sm:p-5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold text-slate-900">
+                    {editingProductId ? 'تعديل خامة في الجدول' : 'إضافة خامة / منتج جديد إلى الجدول'}
+                  </h3>
+                  {editingProductId && (
+                    <button
+                      type="button"
+                      onClick={resetProductForm}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-red-700"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      <span>إلغاء التعديل</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
+                  <div className="lg:col-span-2">
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      اسم المنتج / الخامة *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={prodName}
+                      onChange={(e) => setProdName(e.target.value)}
+                      placeholder="مثال: كمبوزيت نانوي A2"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      الماركة
+                    </label>
+                    <input
+                      type="text"
+                      value={prodBrand}
+                      onChange={(e) => setProdBrand(e.target.value)}
+                      placeholder="مثال: 3M / Ivoclar"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      التصنيف
+                    </label>
+                    <select
+                      value={prodCategory}
+                      onChange={(e) => setProdCategory(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                    >
+                      {PRODUCT_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      الوحدة / العبوة
+                    </label>
+                    <input
+                      type="text"
+                      value={prodUnit}
+                      onChange={(e) => setProdUnit(e.target.value)}
+                      placeholder="مثال: سرنجة 4 جم"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      السعر (ج.م) *
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      min={0}
+                      step="0.01"
+                      value={prodPrice}
+                      onChange={(e) => setProdPrice(e.target.value)}
+                      placeholder="450"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  </div>
+                </div>
+
+                {/* Product Image Picker & Preview */}
+                <div className="rounded-xl border border-slate-200/90 bg-slate-50/70 p-3.5">
+                  <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+                        {previewSrc ? (
+                          <img
+                            src={previewSrc}
+                            alt={prodName || 'معاينة صورة المنتج'}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <ImagePlus className="h-5 w-5 text-slate-400" />
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-blue-600 bg-white px-3 py-1.5 text-xs font-bold text-blue-800 transition-colors hover:bg-blue-50">
+                            {uploadingImage ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Upload className="h-3.5 w-3.5" />
+                            )}
+                            <span>{uploadingImage ? 'جاري الرفع...' : 'رفع صورة من الجهاز'}</span>
+                            <input
+                              ref={fileInputRef}
+                              type="file"
+                              accept="image/jpeg,image/png,image/webp"
+                              onChange={(e) => void handleProductImageFile(e)}
+                              className="sr-only"
+                            />
+                          </label>
+
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={prodInStock}
+                              onChange={(e) => setProdInStock(e.target.checked)}
+                              className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                            />
+                            <span>متوفر للطلب حالياً</span>
+                          </label>
+                        </div>
+
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={prodImageUrl.startsWith('preset:') ? '' : prodImageUrl}
+                          onChange={(e) => setProdImageUrl(e.target.value)}
+                          placeholder="أو الصق رابط صورة مباشر (https://...)"
+                          className="w-full max-w-sm rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-mono text-[11px] text-slate-700 outline-none focus:border-blue-600"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={savingCatalog || uploadingImage}
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-blue-700 px-5 py-2.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-60"
+                    >
+                      {savingCatalog ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : editingProductId ? (
+                        <Check className="h-4 w-4" />
+                      ) : (
+                        <Plus className="h-4 w-4" />
+                      )}
+                      <span>{editingProductId ? 'حفظ تعديل المنتج' : 'إضافة للجدول'}</span>
+                    </button>
+                  </div>
+
+                  {/* Built-in Product Presets */}
+                  <div className="mt-3 border-t border-slate-200/80 pt-2.5">
+                    <p className="mb-1.5 text-[11px] font-semibold text-slate-600">
+                      أو اختر صورة جاهزة حسب نوع الخامة:
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {PRODUCT_IMAGE_PRESETS.map((preset) => {
+                        const selected = prodImageUrl === preset.key;
+                        return (
+                          <button
+                            key={preset.key}
+                            type="button"
+                            onClick={() => setProdImageUrl(preset.key)}
+                            title={preset.label}
+                            className={`flex items-center gap-1.5 rounded-xl border px-2 py-1 text-[11px] font-medium transition-colors ${
+                              selected
+                                ? 'border-blue-700 bg-blue-50 text-blue-900 ring-1 ring-blue-600/30'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-blue-400'
+                            }`}
+                          >
+                            <img
+                              src={preset.src}
+                              alt={preset.label}
+                              className="h-6 w-6 rounded-md object-cover"
+                            />
+                            <span className="whitespace-nowrap">{preset.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </form>
+
+              {/* Owner Products Management Table */}
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[720px] text-right text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-bold text-slate-600">
+                    <tr>
+                      <th className="px-4 py-3">الصورة</th>
+                      <th className="px-4 py-3">اسم الخامة والماركة</th>
+                      <th className="px-4 py-3">التصنيف</th>
+                      <th className="px-4 py-3">الوحدة</th>
+                      <th className="px-4 py-3">السعر</th>
+                      <th className="px-4 py-3">التوفر</th>
+                      <th className="px-4 py-3">إجراءات</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/70 bg-white">
+                    {ownerCatalog.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="px-4 py-8 text-center text-xs text-slate-500">
+                          الجدول فارغ حالياً. استخدم النموذج أعلاه لإضافة خاماتك وأسعارها وصورها.
+                        </td>
+                      </tr>
+                    ) : (
+                      ownerCatalog.map((product) => {
+                        const imgSrc = resolveProductImageUrl(product.imageUrl);
+                        const imgFailed = Boolean(failedProductImgs[product.id]);
+                        return (
+                          <tr key={product.id} className="transition-colors hover:bg-slate-50/70">
+                            <td className="px-4 py-2.5">
+                              <div className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+                                {imgSrc && !imgFailed ? (
+                                  <img
+                                    src={imgSrc}
+                                    alt={product.name}
+                                    referrerPolicy="no-referrer"
+                                    onError={() =>
+                                      setFailedProductImgs((prev) => ({
+                                        ...prev,
+                                        [product.id]: true,
+                                      }))
+                                    }
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <Package className="h-4 w-4 text-blue-700" />
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <p className="font-bold text-slate-900">{product.name}</p>
+                              <p className="text-[11px] text-slate-500">{product.brand}</p>
+                            </td>
+                            <td className="px-4 py-2.5 text-slate-700">{product.category}</td>
+                            <td className="px-4 py-2.5 text-slate-700">{product.unit}</td>
+                            <td className="px-4 py-2.5 font-mono font-bold tabular-nums text-blue-800">
+                              {product.price.toLocaleString('en-US')} ج.م
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <button
+                                type="button"
+                                disabled={savingCatalog}
+                                onClick={() => void handleToggleProductStock(product)}
+                                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                                  product.inStock
+                                    ? 'bg-sky-50 text-sky-800 ring-1 ring-sky-200 hover:bg-sky-100'
+                                    : 'bg-red-50 text-red-700 ring-1 ring-red-200 hover:bg-red-100'
+                                }`}
+                              >
+                                {product.inStock ? 'متوفر' : 'غير متوفر'}
+                              </button>
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => startEditProduct(product)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-blue-500 hover:text-blue-800"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  <span>تعديل</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={savingCatalog}
+                                  onClick={() => void handleDeleteProduct(product.id)}
+                                  aria-label={`حذف ${product.name}`}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                  <span>حذف</span>
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
           {orderSuccess && (
             <div className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-medium text-sky-800">
               <Check className="h-4 w-4 shrink-0" />
@@ -368,397 +1463,453 @@ export function SuppliersDirectory({
           )}
 
           <div className={`grid grid-cols-1 gap-5 ${hasCart ? 'lg:grid-cols-12' : ''}`}>
-        {/* Dropdown Companies & Expandable Catalog Accordions */}
-        <section
-          aria-label="قوائم شركات توريد الخامات"
-          className={`clinical-surface overflow-hidden rounded-2xl ${hasCart ? 'lg:col-span-8' : ''}`}
-        >
-          <div className="flex flex-col gap-3 border-b border-slate-200/80 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-            <div className="flex items-center gap-2">
-              <h2 className="font-display text-sm font-bold text-slate-900">
-                شركات توريد الخامات
-              </h2>
-              <span className="font-mono text-xs font-medium tabular-nums text-slate-500">
-                ({filteredSuppliers.length})
-              </span>
-            </div>
+            {/* Dropdown Companies & Expandable Product Tables */}
+            <section
+              aria-label="قوائم شركات توريد الخامات"
+              className={`clinical-surface overflow-hidden rounded-2xl ${hasCart ? 'lg:col-span-8' : ''}`}
+            >
+              <div className="flex flex-col gap-3 border-b border-slate-200/80 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                <div className="flex items-center gap-2">
+                  <h2 className="font-display text-sm font-bold text-slate-900">
+                    شركات توريد الخامات
+                  </h2>
+                  <span className="font-mono text-xs font-medium tabular-nums text-slate-500">
+                    ({filteredSuppliers.length})
+                  </span>
+                </div>
 
-            <div className="grid grid-cols-1 gap-2 sm:flex sm:items-center">
-              <div className="relative">
-                <select
-                  aria-label="اختر شركة توريد من القائمة المنسدلة"
-                  value={selectedDropdownId}
-                  onChange={(e) => handleDropdownSelect(e.target.value)}
-                  className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-blue-500/60 focus:border-blue-600 focus:bg-white sm:w-56"
-                >
-                  <option value="all">كل شركات التوريد ({suppliers.length})</option>
-                  {suppliers.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} — {s.city}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-              </div>
-
-              <div className="relative">
-                <select
-                  aria-label="تصفية الشركات حسب المدينة"
-                  value={selectedCity}
-                  onChange={(e) => {
-                    setSelectedCity(e.target.value);
-                    setSelectedDropdownId('all');
-                  }}
-                  className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-blue-500/60 focus:border-blue-600 focus:bg-white sm:w-40"
-                >
-                  <option value="all">كل المدن</option>
-                  {cities.map((city) => (
-                    <option key={city} value={city}>
-                      {city}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-              </div>
-            </div>
-          </div>
-
-          {filteredSuppliers.length === 0 ? (
-            <div className="p-8 text-center text-xs text-slate-500">
-              {suppliers.length === 0 ? 'لا توجد شركات توريد مسجلة حالياً.' : 'لا توجد شركات مطابقة'}
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-200/80">
-              {filteredSuppliers.map((supplier, idx) => {
-                const isExpanded =
-                  expandedSupplierIds.includes(supplier.id) ||
-                  selectedDropdownId === supplier.id;
-                const coverImg = SUPPLIER_IMAGES[supplier.id] || MEDIA_ASSETS.suppliesCatalog;
-                const hasFailed = Boolean(failedSupplierImgs[supplier.id]);
-                const summary = computeEntityRatingSummary(
-                  supplier.rating,
-                  supplier.reviewCount,
-                  reviews,
-                  'supplier',
-                  supplier.id,
-                  currentUserId
-                );
-                const isEditingThis = editingSupplierId === supplier.id;
-
-                return (
-                  <div key={supplier.id} className="bg-white">
-                    {/* Dropdown Header Row */}
-                    <button
-                      type="button"
-                      onClick={() => toggleSupplierDropdown(supplier.id)}
-                      aria-expanded={isExpanded}
-                      aria-controls={`supplier-dropdown-${supplier.id}`}
-                      className={`group flex w-full items-center gap-3 px-4 py-3.5 text-right transition-colors sm:px-5 ${
-                        isExpanded ? 'bg-blue-50/60' : 'hover:bg-slate-50/80'
-                      }`}
+                <div className="grid grid-cols-1 gap-2 sm:flex sm:items-center">
+                  <div className="relative">
+                    <select
+                      aria-label="اختر شركة توريد من القائمة المنسدلة"
+                      value={selectedDropdownId}
+                      onChange={(e) => handleDropdownSelect(e.target.value)}
+                      className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-blue-500/60 focus:border-blue-600 focus:bg-white sm:w-56"
                     >
-                      <span className="w-5 shrink-0 font-mono text-xs font-semibold tabular-nums text-slate-400">
-                        {String(idx + 1).padStart(2, '0')}
-                      </span>
+                      <option value="all">كل شركات التوريد ({suppliers.length})</option>
+                      {suppliers.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} — {s.city}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                  </div>
 
-                      <div className="h-11 w-14 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100 shadow-xs">
-                        {!hasFailed ? (
-                          <img
-                            src={coverImg}
-                            alt={supplier.name}
-                            referrerPolicy="no-referrer"
-                            onError={() =>
-                              setFailedSupplierImgs((prev) => ({ ...prev, [supplier.id]: true }))
-                            }
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center">
-                            <Package className="h-4 w-4 text-blue-700" />
-                          </div>
-                        )}
-                      </div>
+                  <div className="relative">
+                    <select
+                      aria-label="تصفية الشركات حسب المدينة"
+                      value={selectedCity}
+                      onChange={(e) => {
+                        setSelectedCity(e.target.value);
+                        setSelectedDropdownId('all');
+                      }}
+                      className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-blue-500/60 focus:border-blue-600 focus:bg-white sm:w-40"
+                    >
+                      <option value="all">كل المدن</option>
+                      {cities.map((city) => (
+                        <option key={city} value={city}>
+                          {city}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                  </div>
+                </div>
+              </div>
 
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <h3 className="truncate text-sm font-bold text-slate-900">
-                            {supplier.name}
-                          </h3>
-                          <div className="flex items-center gap-3 shrink-0">
-                            <span className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold tabular-nums text-amber-700">
-                              <Star className="h-3 w-3 fill-amber-400 text-amber-500" />
-                              {summary.averageRating.toFixed(1)}
-                            </span>
-                            <span className="font-mono text-[11px] font-medium tabular-nums text-slate-500">
-                              {supplier.catalog.length} أصناف
-                            </span>
-                          </div>
-                        </div>
-                        <p className="mt-0.5 truncate text-xs text-slate-500">
-                          {supplier.city} · {supplier.deliverySpeed} · الحد الأدنى{' '}
-                          <span className="font-mono tabular-nums">
-                            {supplier.minOrder.toLocaleString('en-US')}
-                          </span>{' '}
-                          ج.م
-                        </p>
-                      </div>
+              {filteredSuppliers.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-500">
+                  {suppliers.length === 0 ? 'لا توجد شركات توريد مسجلة حالياً.' : 'لا توجد شركات مطابقة'}
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-200/80">
+                  {filteredSuppliers.map((supplier, idx) => {
+                    const isExpanded =
+                      expandedSupplierIds.includes(supplier.id) ||
+                      selectedDropdownId === supplier.id;
+                    const coverImg = SUPPLIER_IMAGES[supplier.id] || MEDIA_ASSETS.suppliesCatalog;
+                    const hasFailed = Boolean(failedSupplierImgs[supplier.id]);
+                    const summary = computeEntityRatingSummary(
+                      supplier.rating,
+                      supplier.reviewCount,
+                      reviews,
+                      'supplier',
+                      supplier.id,
+                      effectiveUserId
+                    );
+                    const isEditingThis = editingSupplierId === supplier.id;
+                    const canEditName = Boolean(
+                      onRenameSupplier &&
+                        (currentUser?.role === 'admin' ||
+                          (effectiveUserId && supplier.ownerId === effectiveUserId))
+                    );
 
-                      <ChevronDown
-                        className={`h-4 w-4 shrink-0 text-slate-500 transition-transform duration-150 ${
-                          isExpanded ? 'rotate-180 text-blue-700' : 'group-hover:text-slate-700'
-                        }`}
-                      />
-                    </button>
+                    return (
+                      <div key={supplier.id} className="bg-white">
+                        <button
+                          type="button"
+                          onClick={() => toggleSupplierDropdown(supplier.id)}
+                          aria-expanded={isExpanded}
+                          aria-controls={`supplier-dropdown-${supplier.id}`}
+                          className={`group flex w-full items-center gap-3 px-4 py-3.5 text-right transition-colors sm:px-5 ${
+                            isExpanded ? 'bg-blue-50/60' : 'hover:bg-slate-50/80'
+                          }`}
+                        >
+                          <span className="w-5 shrink-0 font-mono text-xs font-semibold tabular-nums text-slate-400">
+                            {String(idx + 1).padStart(2, '0')}
+                          </span>
 
-                    {/* Dropdown Content: Supplier Meta + Catalog */}
-                    {isExpanded && (
-                      <div
-                        id={`supplier-dropdown-${supplier.id}`}
-                        className="border-t border-slate-200/75 bg-slate-50/40"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 bg-white/80 px-4 py-2.5 sm:px-5">
-                          <div className="min-w-0 flex-1">
-                            {isEditingThis ? (
-                              <form
-                                onSubmit={(e) => saveSupplierName(e, supplier.id)}
-                                className="flex items-center gap-2"
-                              >
-                                <input
-                                  type="text"
-                                  required
-                                  value={nameDraft}
-                                  onChange={(e) => setNameDraft(e.target.value)}
-                                  aria-label="تعديل اسم شركة التوريد"
-                                  className="w-full max-w-xs rounded-lg border border-blue-600 bg-white px-2.5 py-1 text-xs font-semibold text-slate-900 outline-none"
-                                />
-                                <button
-                                  type="submit"
-                                  disabled={savingName}
-                                  className="rounded-lg bg-blue-700 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
-                                >
-                                  حفظ
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingSupplierId(null)}
-                                  aria-label="إلغاء تعديل الاسم"
-                                  className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
-                                >
-                                  <X className="h-4 w-4" />
-                                </button>
-                              </form>
+                          <div className="h-11 w-14 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100 shadow-xs">
+                            {!hasFailed ? (
+                              <img
+                                src={coverImg}
+                                alt={supplier.name}
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setFailedSupplierImgs((prev) => ({
+                                    ...prev,
+                                    [supplier.id]: true,
+                                  }))
+                                }
+                                className="h-full w-full object-cover"
+                              />
                             ) : (
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
-                                <span className="font-mono tabular-nums text-slate-700">
-                                  {supplier.phone}
-                                </span>
-                                <span aria-hidden="true">·</span>
-                                <InlineStarSummary
-                                  summary={summary}
-                                  canReview={canReview}
-                                  onOpenReviews={() =>
-                                    setReviewTarget({
-                                      entityType: 'supplier',
-                                      entityId: supplier.id,
-                                      entityName: supplier.name,
-                                      baseRating: supplier.rating,
-                                      baseReviewCount: supplier.reviewCount,
-                                    })
-                                  }
-                                />
-                                {onRenameSupplier && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setNameDraft(supplier.name);
-                                        setEditingSupplierId(supplier.id);
-                                      }}
-                                      className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-blue-700"
-                                    >
-                                      <Pencil className="h-3 w-3" />
-                                      <span>تعديل الاسم</span>
-                                    </button>
-                                  </>
-                                )}
+                              <div className="flex h-full w-full items-center justify-center">
+                                <Package className="h-4 w-4 text-blue-700" />
                               </div>
                             )}
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setReviewTarget({
-                                entityType: 'supplier',
-                                entityId: supplier.id,
-                                entityName: supplier.name,
-                                baseRating: supplier.rating,
-                                baseReviewCount: supplier.reviewCount,
-                              })
-                            }
-                            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-amber-300 hover:bg-amber-50/60 hover:text-amber-900 whitespace-nowrap"
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <h3 className="truncate text-sm font-bold text-slate-900">
+                                {supplier.name}
+                              </h3>
+                              <div className="flex items-center gap-3 shrink-0">
+                                <span className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold tabular-nums text-amber-700">
+                                  <Star className="h-3 w-3 fill-amber-400 text-amber-500" />
+                                  {summary.averageRating.toFixed(1)}
+                                </span>
+                                <span className="font-mono text-[11px] font-medium tabular-nums text-slate-500">
+                                  {supplier.catalog.length} أصناف
+                                </span>
+                              </div>
+                            </div>
+                            <p className="mt-0.5 truncate text-xs text-slate-500">
+                              {supplier.city} · {supplier.deliverySpeed} · الحد الأدنى{' '}
+                              <span className="font-mono tabular-nums">
+                                {supplier.minOrder.toLocaleString('en-US')}
+                              </span>{' '}
+                              ج.م
+                            </p>
+                          </div>
+
+                          <ChevronDown
+                            className={`h-4 w-4 shrink-0 text-slate-500 transition-transform duration-150 ${
+                              isExpanded ? 'rotate-180 text-blue-700' : 'group-hover:text-slate-700'
+                            }`}
+                          />
+                        </button>
+
+                        {isExpanded && (
+                          <div
+                            id={`supplier-dropdown-${supplier.id}`}
+                            className="border-t border-slate-200/75 bg-slate-50/40"
                           >
-                            <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
-                            <span>{canReview ? 'قيّم تجربتك' : 'التقييمات'}</span>
-                          </button>
-                        </div>
-
-                        <div className="divide-y divide-slate-200/60">
-                          {supplier.catalog.map((product) => {
-                            const inCart =
-                              cartSupplierId === supplier.id
-                                ? cartItems.find((i) => i.productId === product.id)
-                                : undefined;
-
-                            return (
-                              <div
-                                key={product.id}
-                                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-white/90 sm:px-5"
-                              >
-                                <div className="min-w-0 flex-1">
-                                  <p className="truncate text-sm font-semibold text-slate-900">
-                                    {product.name}
-                                  </p>
-                                  <p className="truncate text-xs text-slate-500">
-                                    {product.brand} · {product.unit}
-                                  </p>
-                                </div>
-
-                                <div className="flex items-center gap-3 shrink-0">
-                                  <span className="font-mono text-sm font-semibold tabular-nums text-slate-900">
-                                    {product.price.toLocaleString('en-US')} ج.م
-                                  </span>
-
-                                  {inCart ? (
-                                    <div className="flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 p-0.5">
-                                      <button
-                                        type="button"
-                                        onClick={() => updateQty(product.id, 1)}
-                                        className="rounded-lg p-1 text-blue-800 hover:bg-blue-100"
-                                        aria-label="زيادة الكمية"
-                                      >
-                                        <Plus className="h-3 w-3" />
-                                      </button>
-                                      <span className="min-w-[18px] text-center font-mono text-xs font-semibold tabular-nums text-blue-900">
-                                        {inCart.qty}
-                                      </span>
-                                      <button
-                                        type="button"
-                                        onClick={() => updateQty(product.id, -1)}
-                                        className="rounded-lg p-1 text-blue-800 hover:bg-blue-100"
-                                        aria-label="تقليل الكمية"
-                                      >
-                                        <Minus className="h-3 w-3" />
-                                      </button>
-                                    </div>
-                                  ) : (
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 bg-white/80 px-4 py-2.5 sm:px-5">
+                              <div className="min-w-0 flex-1">
+                                {isEditingThis ? (
+                                  <form
+                                    onSubmit={(e) => saveSupplierName(e, supplier.id)}
+                                    className="flex items-center gap-2"
+                                  >
+                                    <input
+                                      type="text"
+                                      required
+                                      value={nameDraft}
+                                      onChange={(e) => setNameDraft(e.target.value)}
+                                      aria-label="تعديل اسم شركة التوريد"
+                                      className="w-full max-w-xs rounded-lg border border-blue-600 bg-white px-2.5 py-1 text-xs font-semibold text-slate-900 outline-none"
+                                    />
+                                    <button
+                                      type="submit"
+                                      disabled={savingName}
+                                      className="rounded-lg bg-blue-700 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+                                    >
+                                      حفظ
+                                    </button>
                                     <button
                                       type="button"
-                                      onClick={() => addToCart(supplier, product)}
-                                      className="inline-flex items-center gap-1 rounded-xl border border-blue-700/70 bg-white px-3 py-1.5 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-700 hover:text-white whitespace-nowrap"
+                                      onClick={() => setEditingSupplierId(null)}
+                                      aria-label="إلغاء تعديل الاسم"
+                                      className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
                                     >
-                                      <Plus className="h-3 w-3" />
-                                      <span>أضف</span>
+                                      <X className="h-4 w-4" />
                                     </button>
-                                  )}
-                                </div>
+                                  </form>
+                                ) : (
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
+                                    <span className="font-mono tabular-nums text-slate-700">
+                                      {supplier.phone}
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                    <InlineStarSummary
+                                      summary={summary}
+                                      canReview={canReview}
+                                      onOpenReviews={() =>
+                                        setReviewTarget({
+                                          entityType: 'supplier',
+                                          entityId: supplier.id,
+                                          entityName: supplier.name,
+                                          baseRating: supplier.rating,
+                                          baseReviewCount: supplier.reviewCount,
+                                        })
+                                      }
+                                    />
+                                    {canEditName && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setNameDraft(supplier.name);
+                                            setEditingSupplierId(supplier.id);
+                                          }}
+                                          className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-blue-700"
+                                        >
+                                          <Pencil className="h-3 w-3" />
+                                          <span>تعديل الاسم</span>
+                                        </button>
+                                      </>
+                                    )}
+                                  </div>
+                                )}
                               </div>
-                            );
-                          })}
-                        </div>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setReviewTarget({
+                                    entityType: 'supplier',
+                                    entityId: supplier.id,
+                                    entityName: supplier.name,
+                                    baseRating: supplier.rating,
+                                    baseReviewCount: supplier.reviewCount,
+                                  })
+                                }
+                                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-amber-300 hover:bg-amber-50/60 hover:text-amber-900 whitespace-nowrap"
+                              >
+                                <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
+                                <span>{canReview ? 'قيّم تجربتك' : 'التقييمات'}</span>
+                              </button>
+                            </div>
+
+                            {supplier.catalog.length === 0 ? (
+                              <div className="px-4 py-6 text-center text-xs text-slate-500">
+                                لم تقم هذه الشركة بإضافة منتجات إلى جدولها بعد.
+                              </div>
+                            ) : (
+                              <div className="overflow-x-auto">
+                                <table className="w-full min-w-[560px] text-right text-xs">
+                                  <thead className="border-b border-slate-200/80 bg-slate-100/70 text-[11px] font-bold text-slate-600">
+                                    <tr>
+                                      <th className="px-4 py-2.5">الصورة</th>
+                                      <th className="px-4 py-2.5">الخامة والماركة</th>
+                                      <th className="px-4 py-2.5">التصنيف والوحدة</th>
+                                      <th className="px-4 py-2.5">السعر</th>
+                                      <th className="px-4 py-2.5">الطلب</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-200/60 bg-white/70">
+                                    {supplier.catalog.map((product) => {
+                                      const inCart =
+                                        cartSupplierId === supplier.id
+                                          ? cartItems.find((i) => i.productId === product.id)
+                                          : undefined;
+                                      const prodImgSrc = resolveProductImageUrl(product.imageUrl);
+                                      const prodImgFailed = Boolean(
+                                        failedProductImgs[`${supplier.id}_${product.id}`]
+                                      );
+
+                                      return (
+                                        <tr
+                                          key={product.id}
+                                          className="transition-colors hover:bg-white"
+                                        >
+                                          <td className="px-4 py-2.5">
+                                            <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+                                              {prodImgSrc && !prodImgFailed ? (
+                                                <img
+                                                  src={prodImgSrc}
+                                                  alt={product.name}
+                                                  referrerPolicy="no-referrer"
+                                                  onError={() =>
+                                                    setFailedProductImgs((prev) => ({
+                                                      ...prev,
+                                                      [`${supplier.id}_${product.id}`]: true,
+                                                    }))
+                                                  }
+                                                  className="h-full w-full object-cover"
+                                                />
+                                              ) : (
+                                                <Package className="h-4 w-4 text-blue-700" />
+                                              )}
+                                            </div>
+                                          </td>
+                                          <td className="px-4 py-2.5">
+                                            <p className="font-semibold text-slate-900">
+                                              {product.name}
+                                            </p>
+                                            <p className="text-[11px] text-slate-500">
+                                              {product.brand}
+                                            </p>
+                                          </td>
+                                          <td className="px-4 py-2.5 text-slate-600">
+                                            <span>{product.category}</span>
+                                            <span className="mx-1 text-slate-400">·</span>
+                                            <span>{product.unit}</span>
+                                          </td>
+                                          <td className="px-4 py-2.5 font-mono font-semibold tabular-nums text-slate-900">
+                                            {product.price.toLocaleString('en-US')} ج.م
+                                          </td>
+                                          <td className="px-4 py-2.5">
+                                            {!product.inStock ? (
+                                              <span className="text-[11px] font-semibold text-red-600">
+                                                غير متوفر
+                                              </span>
+                                            ) : inCart ? (
+                                              <div className="inline-flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 p-0.5">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => updateQty(product.id, 1)}
+                                                  className="rounded-lg p-1 text-blue-800 hover:bg-blue-100"
+                                                  aria-label="زيادة الكمية"
+                                                >
+                                                  <Plus className="h-3 w-3" />
+                                                </button>
+                                                <span className="min-w-[18px] text-center font-mono text-xs font-semibold tabular-nums text-blue-900">
+                                                  {inCart.qty}
+                                                </span>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => updateQty(product.id, -1)}
+                                                  className="rounded-lg p-1 text-blue-800 hover:bg-blue-100"
+                                                  aria-label="تقليل الكمية"
+                                                >
+                                                  <Minus className="h-3 w-3" />
+                                                </button>
+                                              </div>
+                                            ) : (
+                                              <button
+                                                type="button"
+                                                onClick={() => addToCart(supplier, product)}
+                                                className="inline-flex items-center gap-1 rounded-xl border border-blue-700/70 bg-white px-3 py-1.5 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-700 hover:text-white whitespace-nowrap"
+                                              >
+                                                <Plus className="h-3 w-3" />
+                                                <span>أضف</span>
+                                              </button>
+                                            )}
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        {/* Cart & Checkout Panel (Shown when items added) */}
-        {hasCart && cartSupplier && (
-          <div className="lg:col-span-4">
-            <form
-              onSubmit={submitOrder}
-              className="clinical-surface sticky top-20 space-y-3 rounded-2xl border-blue-200 p-5"
-            >
-              <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-                <div className="flex items-center gap-2">
-                  <ShoppingBag className="h-4 w-4 text-blue-700" />
-                  <h4 className="font-display text-sm font-bold text-slate-900">
-                    طلب من {cartSupplier.name}
-                  </h4>
+                    );
+                  })}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCartItems([]);
-                    setCartSupplierId(null);
-                  }}
-                  className="inline-flex items-center gap-1 text-xs text-rose-600 hover:text-rose-700"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>تفريغ</span>
-                </button>
-              </div>
+              )}
+            </section>
 
-              <div className="divide-y divide-slate-100">
-                {cartItems.map((item) => (
-                  <div key={item.productId} className="flex items-center justify-between py-2 text-xs">
-                    <span className="truncate font-medium text-slate-800">
-                      {item.name} × <span className="font-mono tabular-nums">{item.qty}</span>
-                    </span>
-                    <span className="font-mono font-semibold tabular-nums text-slate-900 shrink-0">
-                      {(item.price * item.qty).toLocaleString('en-US')} ج.م
+            {/* Cart & Checkout Panel (Shown when items added) */}
+            {hasCart && cartSupplier && (
+              <div className="lg:col-span-4">
+                <form
+                  onSubmit={submitOrder}
+                  className="clinical-surface sticky top-20 space-y-3 rounded-2xl border-blue-200 p-5"
+                >
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <ShoppingBag className="h-4 w-4 text-blue-700" />
+                      <h4 className="font-display text-sm font-bold text-slate-900">
+                        طلب من {cartSupplier.name}
+                      </h4>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCartItems([]);
+                        setCartSupplierId(null);
+                      }}
+                      className="inline-flex items-center gap-1 text-xs text-rose-600 hover:text-rose-700"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>تفريغ</span>
+                    </button>
+                  </div>
+
+                  <div className="divide-y divide-slate-100">
+                    {cartItems.map((item) => (
+                      <div key={item.productId} className="flex items-center justify-between py-2 text-xs">
+                        <span className="truncate font-medium text-slate-800">
+                          {item.name} × <span className="font-mono tabular-nums">{item.qty}</span>
+                        </span>
+                        <span className="font-mono font-semibold tabular-nums text-slate-900 shrink-0">
+                          {(item.price * item.qty).toLocaleString('en-US')} ج.م
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center justify-between border-t border-slate-200 pt-2.5 text-sm font-bold text-slate-900">
+                    <span>الإجمالي</span>
+                    <span className="font-mono tabular-nums text-blue-700">
+                      {cartTotal.toLocaleString('en-US')} ج.م
                     </span>
                   </div>
-                ))}
-              </div>
 
-              <div className="flex items-center justify-between border-t border-slate-200 pt-2.5 text-sm font-bold text-slate-900">
-                <span>الإجمالي</span>
-                <span className="font-mono tabular-nums text-blue-700">
-                  {cartTotal.toLocaleString('en-US')} ج.م
-                </span>
-              </div>
+                  <div className="space-y-2.5">
+                    <input
+                      type="text"
+                      required
+                      value={deliveryAddress}
+                      onChange={(e) => setDeliveryAddress(e.target.value)}
+                      placeholder="عنوان التوصيل"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                    />
+                    <input
+                      type="text"
+                      value={orderNotes}
+                      onChange={(e) => setOrderNotes(e.target.value)}
+                      placeholder="ملاحظات (اختياري)"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  </div>
 
-              <div className="space-y-2.5">
-                <input
-                  type="text"
-                  required
-                  value={deliveryAddress}
-                  onChange={(e) => setDeliveryAddress(e.target.value)}
-                  placeholder="عنوان التوصيل"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                />
-                <input
-                  type="text"
-                  value={orderNotes}
-                  onChange={(e) => setOrderNotes(e.target.value)}
-                  placeholder="ملاحظات (اختياري)"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                />
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="w-full rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-60"
+                  >
+                    {submitting ? 'جاري الإرسال...' : 'إرسال الطلب'}
+                  </button>
+                </form>
               </div>
-
-              <button
-                type="submit"
-                disabled={submitting}
-                className="w-full rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-60"
-              >
-                {submitting ? 'جاري الإرسال...' : 'إرسال الطلب'}
-              </button>
-            </form>
+            )}
           </div>
-        )}
-      </div>
         </>
       )}
 
       <ServiceReviewsModal
         target={reviewTarget}
         reviews={reviews}
-        currentUserId={currentUserId}
+        currentUserId={effectiveUserId}
         canReview={canReview}
         onClose={() => setReviewTarget(null)}
         onSaveReview={async (payload) => {

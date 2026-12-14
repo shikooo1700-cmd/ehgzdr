@@ -51,6 +51,7 @@ import type {
   SupplyOrder,
   SupplyOrderItem,
   SupplyOrderStatus,
+  SupplyProduct,
   UserRole,
   VisitType,
   WorkspaceData,
@@ -825,32 +826,109 @@ export async function seedUserFirestoreIfEmpty(
   }
 }
 
-async function loadMergedUserSuppliers(uid: string): Promise<SupplierCompany[]> {
-  if (INITIAL_WORKSPACE_DATA.suppliers.length === 0) {
-    return [];
+function sanitizeProductImageUrl(url?: string): string | undefined {
+  if (typeof url !== 'string') return undefined;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith('data:')) return undefined;
+  if (
+    trimmed.startsWith('preset:') ||
+    trimmed.startsWith('/uploads/products/') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://')
+  ) {
+    return trimmed.slice(0, 400);
   }
-  try {
-    const snap = await getDocs(
-      query(collection(db, 'suppliers'), where('ownerId', '==', uid), limit(30))
-    );
-    if (snap.empty) {
-      return INITIAL_WORKSPACE_DATA.suppliers;
+  return undefined;
+}
+
+function sanitizeSupplyCatalog(items: SupplyProduct[]): SupplyProduct[] {
+  if (!Array.isArray(items)) return [];
+  return items.slice(0, 50).map((item, idx) => {
+    const cleanImg = sanitizeProductImageUrl(item.imageUrl);
+    const product: SupplyProduct = {
+      id: sanitizeId(item.id || `prod-${Date.now()}-${idx}`),
+      name: clip(item.name, 120, 'منتج خامات'),
+      brand: clip(item.brand, 80, 'علامة تجارية'),
+      category: clip(item.category, 80, 'خامات ومستهلكات'),
+      unit: clip(item.unit, 60, 'عبوة'),
+      price: Math.max(0, Math.min(10000000, Number(item.price) || 0)),
+      inStock: Boolean(item.inStock),
+    };
+    if (cleanImg) {
+      product.imageUrl = cleanImg;
     }
-    const overridesById = new Map<string, Partial<SupplierCompany>>();
-    for (const d of snap.docs) {
-      const data = d.data();
-      const supId = String(data.id || d.id);
-      overridesById.set(supId, {
-        name: typeof data.name === 'string' && data.name.trim() ? data.name.trim() : undefined,
-      });
-    }
-    return INITIAL_WORKSPACE_DATA.suppliers.map((sup) => {
-      const override = overridesById.get(sup.id);
-      return override?.name ? { ...sup, name: override.name } : sup;
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'suppliers');
+    return product;
+  });
+}
+
+function mapDocToSupplierCompany(d: QueryDocumentSnapshot<DocumentData>): SupplierCompany {
+  const data = d.data();
+  const rawCatalog = Array.isArray(data.catalog) ? (data.catalog as SupplyProduct[]) : [];
+  const rawSpecialties = Array.isArray(data.specialties)
+    ? data.specialties.filter((s): s is string => typeof s === 'string').slice(0, 10)
+    : [];
+  return {
+    id: String(data.id || d.id),
+    ownerId: typeof data.ownerId === 'string' ? data.ownerId : undefined,
+    name: String(data.name || 'شركة توريد خامات'),
+    city: String(data.city || 'القاهرة'),
+    area: String(data.area || 'القاهرة'),
+    specialties: rawSpecialties.length > 0 ? rawSpecialties : ['خامات ومستلزمات طبية'],
+    deliverySpeed: String(data.deliverySpeed || 'خلال 24 ساعة'),
+    rating: typeof data.rating === 'number' ? data.rating : 5,
+    reviewCount: typeof data.reviewCount === 'number' ? data.reviewCount : 0,
+    verified: Boolean(data.verified),
+    minOrder: typeof data.minOrder === 'number' ? data.minOrder : 0,
+    phone: String(data.phone || ''),
+    description: String(data.description || ''),
+    catalog: sanitizeSupplyCatalog(rawCatalog),
+  };
+}
+
+function mapDocToSupplyOrder(d: QueryDocumentSnapshot<DocumentData>): SupplyOrder {
+  const data = d.data();
+  return {
+    id: String(data.id || d.id),
+    ownerId: typeof data.ownerId === 'string' ? data.ownerId : undefined,
+    customerName:
+      typeof data.customerName === 'string' && data.customerName.trim()
+        ? data.customerName.trim()
+        : undefined,
+    customerPhone:
+      typeof data.customerPhone === 'string' && data.customerPhone.trim()
+        ? data.customerPhone.trim()
+        : undefined,
+    supplierId: String(data.supplierId || ''),
+    supplierOwnerId:
+      typeof data.supplierOwnerId === 'string' && data.supplierOwnerId.trim()
+        ? data.supplierOwnerId.trim()
+        : undefined,
+    supplierName: String(data.supplierName || ''),
+    items: Array.isArray(data.items) ? data.items : [],
+    totalAmount: Number(data.totalAmount || 0),
+    status: data.status as SupplyOrderStatus,
+    deliveryAddress: String(data.deliveryAddress || ''),
+    notes: typeof data.notes === 'string' ? data.notes : undefined,
+    confirmedAt: typeof data.confirmedAt === 'string' ? data.confirmedAt : undefined,
+    createdAt: toIsoTimestamp(data.createdAt),
+  };
+}
+
+function mergeSuppliersList(
+  verifiedSuppliers: SupplierCompany[],
+  ownSuppliers: SupplierCompany[]
+): SupplierCompany[] {
+  const byId = new Map<string, SupplierCompany>();
+  for (const sup of INITIAL_WORKSPACE_DATA.suppliers) {
+    byId.set(sup.id, sup);
   }
+  for (const sup of verifiedSuppliers) {
+    byId.set(sup.id, sup);
+  }
+  for (const sup of ownSuppliers) {
+    byId.set(sup.id, sup);
+  }
+  return Array.from(byId.values());
 }
 
 export function subscribeUserWorkspace(
@@ -860,7 +938,8 @@ export function subscribeUserWorkspace(
     labs: DentalLab[];
   },
   onUpdate: (updater: (prev: WorkspaceData | null) => WorkspaceData) => void,
-  onBookingsPagination?: (meta: PaginationMeta) => void
+  onBookingsPagination?: (meta: PaginationMeta) => void,
+  role: UserRole = 'doctor'
 ): Unsubscribe {
   const prefix = uidPrefix(uid);
   const legacySupplyOrderId = sanitizeId(`${prefix}_${LEGACY_SEEDED_SUPPLY_ORDER_ID}`);
@@ -877,12 +956,31 @@ export function subscribeUserWorkspace(
     labOrders: prev?.labOrders || [],
   });
 
-  let cancelled = false;
-  void loadMergedUserSuppliers(uid).then((suppliers) => {
-    if (!cancelled) {
-      onUpdate((prev) => ({ ...makeBase(prev), suppliers }));
-    }
-  });
+  let verifiedSuppliers: SupplierCompany[] = [];
+  let ownSuppliers: SupplierCompany[] = [];
+
+  const unsubVerifiedSuppliers = onSnapshot(
+    query(collection(db, 'suppliers'), where('verified', '==', true), limit(50)),
+    (snap) => {
+      verifiedSuppliers = snap.docs.map(mapDocToSupplierCompany);
+      const merged = mergeSuppliersList(verifiedSuppliers, ownSuppliers);
+      onUpdate((prev) => ({ ...makeBase(prev), suppliers: merged }));
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'suppliers')
+  );
+
+  let unsubOwnSuppliers: Unsubscribe | undefined;
+  if (role === 'supplier') {
+    unsubOwnSuppliers = onSnapshot(
+      query(collection(db, 'suppliers'), where('ownerId', '==', uid), limit(5)),
+      (snap) => {
+        ownSuppliers = snap.docs.map(mapDocToSupplierCompany);
+        const merged = mergeSuppliersList(verifiedSuppliers, ownSuppliers);
+        onUpdate((prev) => ({ ...makeBase(prev), suppliers: merged }));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'suppliers')
+    );
+  }
 
   const unsubBookings = onSnapshot(
     query(collection(db, 'bookings'), where('ownerId', '==', uid), limit(USER_BOOKINGS_PAGE_SIZE)),
@@ -912,11 +1010,24 @@ export function subscribeUserWorkspace(
     (err) => handleFirestoreError(err, OperationType.LIST, 'bookings')
   );
 
+  let buyerOrders: SupplyOrder[] = [];
+  let supplierIncomingOrders: SupplyOrder[] = [];
+
+  const publishMergedOrders = () => {
+    const byId = new Map<string, SupplyOrder>();
+    for (const o of buyerOrders) byId.set(o.id, o);
+    for (const o of supplierIncomingOrders) byId.set(o.id, o);
+    const merged = Array.from(byId.values()).sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt)
+    );
+    onUpdate((prev) => ({ ...makeBase(prev), supplyOrders: merged }));
+  };
+
   const unsubSupplyOrders = onSnapshot(
     query(collection(db, 'supplyOrders'), where('ownerId', '==', uid), limit(USER_ORDERS_PAGE_SIZE)),
     (snap) => {
       const legacyIds: string[] = [];
-      const supplyOrders: SupplyOrder[] = snap.docs
+      buyerOrders = snap.docs
         .filter((d) => {
           if (d.id === legacySupplyOrderId) {
             legacyIds.push(d.id);
@@ -924,29 +1035,30 @@ export function subscribeUserWorkspace(
           }
           return true;
         })
-        .map((d) => {
-          const data = d.data();
-          return {
-            id: String(data.id || d.id),
-            supplierId: String(data.supplierId || ''),
-            supplierName: String(data.supplierName || ''),
-            items: Array.isArray(data.items) ? data.items : [],
-            totalAmount: Number(data.totalAmount || 0),
-            status: data.status as SupplyOrderStatus,
-            deliveryAddress: String(data.deliveryAddress || ''),
-            notes: typeof data.notes === 'string' ? data.notes : undefined,
-            createdAt: toIsoTimestamp(data.createdAt),
-          };
-        })
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        .map(mapDocToSupplyOrder);
       if (legacyIds.length > 0) {
         cleanupLegacyDocsInBackground('supplyOrders', legacyIds);
       }
-
-      onUpdate((prev) => ({ ...makeBase(prev), supplyOrders }));
+      publishMergedOrders();
     },
     (err) => handleFirestoreError(err, OperationType.LIST, 'supplyOrders')
   );
+
+  let unsubIncomingSupplyOrders: Unsubscribe | undefined;
+  if (role === 'supplier') {
+    unsubIncomingSupplyOrders = onSnapshot(
+      query(
+        collection(db, 'supplyOrders'),
+        where('supplierOwnerId', '==', uid),
+        limit(USER_ORDERS_PAGE_SIZE)
+      ),
+      (snap) => {
+        supplierIncomingOrders = snap.docs.map(mapDocToSupplyOrder);
+        publishMergedOrders();
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'supplyOrders')
+    );
+  }
 
   const unsubTickets = onSnapshot(
     query(
@@ -1031,9 +1143,11 @@ export function subscribeUserWorkspace(
   );
 
   return () => {
-    cancelled = true;
+    unsubVerifiedSuppliers();
+    if (unsubOwnSuppliers) unsubOwnSuppliers();
     unsubBookings();
     unsubSupplyOrders();
+    if (unsubIncomingSupplyOrders) unsubIncomingSupplyOrders();
     unsubTickets();
     unsubLabs();
   };
@@ -1242,12 +1356,128 @@ export async function deleteFirestoreBooking(id: string): Promise<void> {
   }
 }
 
+export async function upsertFirestoreSupplierCompany(
+  uid: string,
+  payload: {
+    id?: string;
+    name: string;
+    city: string;
+    area: string;
+    phone: string;
+    deliverySpeed: string;
+    minOrder: number;
+    description: string;
+    specialties?: string[];
+    catalog: SupplyProduct[];
+  }
+): Promise<SupplierCompany> {
+  const docId = sanitizeId(payload.id || `sup_${uid}`);
+  const path = `suppliers/${docId}`;
+  const docRef = doc(db, 'suppliers', docId);
+
+  const cleanName = clip(payload.name, 140, 'شركة توريد خامات');
+  const cleanCity = clip(payload.city, 80, 'القاهرة');
+  const cleanArea = clip(payload.area, 80, 'مدينة نصر');
+  const cleanPhone = clip(payload.phone, 30, '01000000000');
+  const cleanSpeed = clip(payload.deliverySpeed, 100, 'خلال 24 ساعة');
+  const cleanMinOrder = Math.max(0, Math.min(10000000, Number(payload.minOrder) || 0));
+  const cleanDesc = clip(payload.description, 600, 'توريد خامات ومستلزمات طبية للعيادات');
+  const cleanSpecialties =
+    Array.isArray(payload.specialties) && payload.specialties.length > 0
+      ? payload.specialties.slice(0, 10).map((s) => clip(s, 80, 'خامات طبية'))
+      : ['خامات طبية', 'مستلزمات عيادات'];
+  const cleanCatalog = sanitizeSupplyCatalog(payload.catalog);
+
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(docRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+
+  try {
+    if (existingSnap.exists()) {
+      await updateDoc(docRef, {
+        name: cleanName,
+        city: cleanCity,
+        area: cleanArea,
+        phone: cleanPhone,
+        deliverySpeed: cleanSpeed,
+        minOrder: cleanMinOrder,
+        description: cleanDesc,
+        specialties: cleanSpecialties,
+        catalog: cleanCatalog,
+        updatedAt: serverTimestamp(),
+      });
+      const existingData = existingSnap.data();
+      return {
+        id: docId,
+        ownerId: uid,
+        name: cleanName,
+        city: cleanCity,
+        area: cleanArea,
+        specialties: cleanSpecialties,
+        deliverySpeed: cleanSpeed,
+        rating: typeof existingData.rating === 'number' ? existingData.rating : 5,
+        reviewCount: typeof existingData.reviewCount === 'number' ? existingData.reviewCount : 0,
+        verified: Boolean(existingData.verified),
+        minOrder: cleanMinOrder,
+        phone: cleanPhone,
+        description: cleanDesc,
+        catalog: cleanCatalog,
+      };
+    }
+
+    await setDoc(docRef, {
+      id: docId,
+      ownerId: uid,
+      name: cleanName,
+      city: cleanCity,
+      area: cleanArea,
+      specialties: cleanSpecialties,
+      deliverySpeed: cleanSpeed,
+      rating: 5,
+      reviewCount: 0,
+      verified: true,
+      minOrder: cleanMinOrder,
+      phone: cleanPhone,
+      description: cleanDesc,
+      catalog: cleanCatalog,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      existingSnap.exists() ? OperationType.UPDATE : OperationType.CREATE,
+      path
+    );
+  }
+
+  return {
+    id: docId,
+    ownerId: uid,
+    name: cleanName,
+    city: cleanCity,
+    area: cleanArea,
+    specialties: cleanSpecialties,
+    deliverySpeed: cleanSpeed,
+    rating: 5,
+    reviewCount: 0,
+    verified: true,
+    minOrder: cleanMinOrder,
+    phone: cleanPhone,
+    description: cleanDesc,
+    catalog: cleanCatalog,
+  };
+}
+
 export async function renameFirestoreSupplier(
   uid: string,
   supplierId: string,
   name: string
 ): Promise<void> {
-  const docId = sanitizeId(`${uidPrefix(uid)}_${supplierId}`);
+  const docId = sanitizeId(supplierId || `sup_${uid}`);
   const path = `suppliers/${docId}`;
   const docRef = doc(db, 'suppliers', docId);
   const cleanName = clip(name, 140);
@@ -1259,30 +1489,7 @@ export async function renameFirestoreSupplier(
         name: cleanName,
         updatedAt: serverTimestamp(),
       });
-      return;
     }
-
-    const template = INITIAL_WORKSPACE_DATA.suppliers.find((s) => s.id === supplierId);
-    if (!template) return;
-
-    await setDoc(docRef, {
-      id: template.id,
-      ownerId: uid,
-      name: cleanName,
-      city: clip(template.city, 80),
-      area: clip(template.area, 80),
-      specialties: template.specialties.slice(0, 10).map((s) => clip(s, 80)),
-      deliverySpeed: clip(template.deliverySpeed, 100),
-      rating: template.rating,
-      reviewCount: template.reviewCount,
-      verified: template.verified,
-      minOrder: template.minOrder,
-      phone: clip(template.phone, 30),
-      description: clip(template.description, 600),
-      catalog: template.catalog.slice(0, 20),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -1292,7 +1499,10 @@ export async function createFirestoreSupplyOrder(
   uid: string,
   payload: {
     supplierId: string;
+    supplierOwnerId?: string;
     supplierName: string;
+    customerName?: string;
+    customerPhone?: string;
     items: SupplyOrderItem[];
     deliveryAddress: string;
     notes?: string;
@@ -1313,6 +1523,15 @@ export async function createFirestoreSupplyOrder(
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+  if (payload.supplierOwnerId?.trim()) {
+    docData.supplierOwnerId = sanitizeId(payload.supplierOwnerId);
+  }
+  if (payload.customerName?.trim()) {
+    docData.customerName = clip(payload.customerName, 120);
+  }
+  if (payload.customerPhone?.trim()) {
+    docData.customerPhone = clip(payload.customerPhone, 30);
+  }
   if (payload.notes?.trim()) docData.notes = clip(payload.notes, 800);
 
   try {
@@ -1326,11 +1545,15 @@ export async function updateFirestoreSupplyStatus(
   id: string,
   status: SupplyOrderStatus
 ): Promise<void> {
+  const payload: Record<string, unknown> = {
+    status,
+    updatedAt: serverTimestamp(),
+  };
+  if (status === 'مؤكد') {
+    payload.confirmedAt = new Date().toISOString();
+  }
   try {
-    await updateDoc(doc(db, 'supplyOrders', id), {
-      status,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'supplyOrders', id), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `supplyOrders/${id}`);
   }

@@ -87,7 +87,7 @@ export function RequestsTracker({
               <table className="w-full text-right text-xs sm:text-sm">
                 <thead className="border-b border-slate-200/80 bg-slate-50/80 text-xs font-semibold text-slate-600">
                   <tr>
-                    <th className="px-4 py-3.5 whitespace-nowrap">شركة التوريد</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap">شركة التوريد / العميل</th>
                     <th className="px-4 py-3.5 whitespace-nowrap">الأصناف</th>
                     <th className="px-4 py-3.5 whitespace-nowrap">الإجمالي</th>
                     <th className="px-4 py-3.5 whitespace-nowrap">الحالة</th>
@@ -97,8 +97,13 @@ export function RequestsTracker({
                 <tbody className="divide-y divide-slate-100">
                   {supplyOrders.map((order) => (
                     <tr key={order.id} className="transition-colors hover:bg-slate-50/80">
-                      <td className="px-4 py-3.5 font-semibold text-slate-900">
-                        {order.supplierName}
+                      <td className="px-4 py-3.5">
+                        <div className="font-semibold text-slate-900">{order.supplierName}</div>
+                        {(order.customerName || order.deliveryAddress) && (
+                          <div className="mt-0.5 text-[11px] text-slate-500">
+                            {[order.customerName, order.deliveryAddress].filter(Boolean).join(' · ')}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3.5 text-xs text-slate-600">
                         {order.items.map((it) => `${it.name} (×${it.qty})`).join(' · ')}
@@ -110,19 +115,32 @@ export function RequestsTracker({
                         <StatusText status={order.status} />
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap">
-                        <select
-                          value={order.status}
-                          onChange={(e) =>
-                            onUpdateSupplyStatus(order.id, e.target.value as SupplyOrderStatus)
-                          }
-                          aria-label={`تحديث حالة طلب ${order.id}`}
-                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-blue-600"
-                        >
-                          <option value="جديد">جديد</option>
-                          <option value="قيد التجهيز">قيد التجهيز</option>
-                          <option value="في الطريق">في الطريق</option>
-                          <option value="تم التسليم">تم التسليم</option>
-                        </select>
+                        <div className="flex items-center gap-2">
+                          {order.status === 'جديد' && (
+                            <button
+                              type="button"
+                              onClick={() => void onUpdateSupplyStatus(order.id, 'مؤكد')}
+                              className="rounded-lg bg-blue-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
+                            >
+                              تأكيد الطلب
+                            </button>
+                          )}
+                          <select
+                            value={order.status}
+                            onChange={(e) =>
+                              onUpdateSupplyStatus(order.id, e.target.value as SupplyOrderStatus)
+                            }
+                            aria-label={`تحديث حالة طلب ${order.id}`}
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-blue-600"
+                          >
+                            <option value="جديد">جديد</option>
+                            <option value="مؤكد">مؤكد</option>
+                            <option value="قيد التجهيز">قيد التجهيز</option>
+                            <option value="في الطريق">في الطريق</option>
+                            <option value="تم التسليم">تم التسليم</option>
+                            <option value="ملغي">ملغي</option>
+                          </select>
+                        </div>
                       </td>
                     </tr>
                   ))}

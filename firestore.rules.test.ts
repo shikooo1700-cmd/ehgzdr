@@ -287,6 +287,23 @@ export const DIRTY_DOZEN_CASES: RuleTestCase[] = [
     auth: { uid: 'attackerUid', email: 'x@example.com', email_verified: true },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    name: '30. Non-supplier doctor attempting to edit supplier catalog',
+    operation: 'update',
+    path: 'suppliers/sup-owner1',
+    auth: { uid: 'doctorUid', email: 'doc@example.com', email_verified: true },
+    payload: {
+      catalog: [{ id: 'p-1', name: 'Tampered', brand: 'X', category: 'عام', unit: 'علبة', price: 1, inStock: true }],
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '31. Unrelated supplier attempting to confirm another supplier order',
+    operation: 'update',
+    path: 'supplyOrders/ord-target',
+    auth: { uid: 'otherSupplierUid', email: 'other@example.com', email_verified: true },
+    payload: { status: 'مؤكد' },
+    expected: 'PERMISSION_DENIED',
+  },
 ];
-
 

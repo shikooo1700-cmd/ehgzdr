@@ -26,6 +26,7 @@ const DATA_DIR = process.env.VERCEL
 const DB_FILE = path.join(DATA_DIR, 'workspace.json');
 const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
 const XRAYS_DIR = path.join(DATA_DIR, 'xrays');
+const PRODUCTS_DIR = path.join(DATA_DIR, 'products');
 
 interface StoredUser extends AuthUser {
   passwordHash: string;
@@ -140,6 +141,9 @@ function ensureDataDirsSync(): void {
   }
   if (!fs.existsSync(XRAYS_DIR)) {
     fs.mkdirSync(XRAYS_DIR, { recursive: true });
+  }
+  if (!fs.existsSync(PRODUCTS_DIR)) {
+    fs.mkdirSync(PRODUCTS_DIR, { recursive: true });
   }
   dataDirsReady = true;
 }
@@ -384,6 +388,13 @@ const app = express();
       immutable: true,
     })
   );
+  app.use(
+    '/uploads/products',
+    express.static(PRODUCTS_DIR, {
+      maxAge: '365d',
+      immutable: true,
+    })
+  );
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -567,6 +578,26 @@ const app = express();
     res.status(201).json({ url: `/uploads/xrays/${filename}` });
   });
 
+  app.post('/api/uploads/product-image', async (req, res) => {
+    const body = req.body as { dataUrl?: string };
+    const dataUrl = body.dataUrl?.trim() || '';
+    const match = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+    if (!match) {
+      res.status(400).json({ error: 'صيغة الصورة غير مدعومة. يرجى رفع صورة JPG أو PNG أو WebP.' });
+      return;
+    }
+    const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
+    const buffer = Buffer.from(match[2], 'base64');
+    if (buffer.length === 0 || buffer.length > 5 * 1024 * 1024) {
+      res.status(400).json({ error: 'حجم صورة المنتج يجب ألا يتجاوز 5 ميجابايت.' });
+      return;
+    }
+    ensureDataDirsSync();
+    const filename = `prod-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
+    await fs.promises.writeFile(path.join(PRODUCTS_DIR, filename), buffer);
+    res.status(201).json({ url: `/uploads/products/${filename}` });
+  });
+
   app.post('/api/bookings', (req, res) => {
     const db = ensureDb();
     const authUser = getBearerUser(req);
@@ -718,8 +749,8 @@ const app = express();
 
   app.patch('/api/suppliers/:id', (req, res) => {
     const authUser = getBearerUser(req);
-    if (!authUser) {
-      res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
+    if (!authUser || (authUser.role !== 'supplier' && authUser.role !== 'admin')) {
+      res.status(403).json({ error: 'هذه الصلاحية مخصصة لصاحب شركة الخامات فقط.' });
       return;
     }
     const db = ensureDb();
@@ -760,7 +791,10 @@ const app = express();
     const newOrder: SupplyOrder = {
       id: `ord-${Date.now()}`,
       ownerId: authUser.id,
+      customerName: authUser.entityName || authUser.fullName,
+      customerPhone: authUser.phone,
       supplierId: body.supplierId,
+      supplierOwnerId: body.supplierOwnerId,
       supplierName: body.supplierName,
       items: body.items,
       totalAmount,
@@ -797,6 +831,9 @@ const app = express();
     const body = req.body as { status?: SupplyOrderStatus };
     if (body.status) {
       db.supplyOrders[idx].status = body.status;
+      if (body.status === 'مؤكد' && !db.supplyOrders[idx].confirmedAt) {
+        db.supplyOrders[idx].confirmedAt = new Date().toISOString();
+      }
     }
     saveDb(db);
     res.json(db.supplyOrders[idx]);

@@ -231,7 +231,7 @@
     },
     "SupplierCompany": {
       "title": "SupplierCompany",
-      "description": "Dental raw material supplier company directory entry",
+      "description": "Dental raw material supplier company directory entry and catalog (max 50 products with optional imageUrl)",
       "type": "object",
       "properties": {
         "id": {
@@ -291,7 +291,8 @@
           "maxLength": 600
         },
         "catalog": {
-          "type": "array"
+          "type": "array",
+          "description": "List of SupplyProduct maps (max 50), each containing id, name, brand, category, unit, price, inStock, and optional imageUrl (<= 400 chars)"
         },
         "createdAt": {
           "type": "string",
@@ -338,7 +339,21 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "customerName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "customerPhone": {
+          "type": "string",
+          "maxLength": 30
+        },
         "supplierId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "supplierOwnerId": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -357,7 +372,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["جديد", "قيد التجهيز", "في الطريق", "تم التسليم"]
+          "enum": ["جديد", "مؤكد", "قيد التجهيز", "في الطريق", "تم التسليم", "ملغي"]
         },
         "deliveryAddress": {
           "type": "string",
@@ -367,6 +382,10 @@
         "notes": {
           "type": "string",
           "maxLength": 800
+        },
+        "confirmedAt": {
+          "type": "string",
+          "maxLength": 64
         },
         "createdAt": {
           "type": "string",

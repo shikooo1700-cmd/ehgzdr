@@ -65,3 +65,24 @@ export function resolveXrayUrl(url: string): string {
   return XRAY_PRESETS[url] ?? url;
 }
 
+export const PRODUCT_IMAGE_PRESETS: Array<{ key: string; label: string; src: string }> = [
+  { key: 'preset:sup-1', label: 'كمبوزيت وحشوات', src: supplierEliteImg },
+  { key: 'preset:sup-2', label: 'زراعة وغرسات', src: supplierMedicalProImg },
+  { key: 'preset:sup-3', label: 'تعقيم ومستهلكات', src: supplierPureCareImg },
+  { key: 'preset:sup-4', label: 'مستلزمات تقويم', src: supplierDeltaDentImg },
+  { key: 'preset:sup-5', label: 'مبارد وعلاج جذور', src: supplierRoyalEndoImg },
+  { key: 'preset:sup-6', label: 'تبييض وتجميل', src: supplierPrimeSmileImg },
+  { key: 'preset:sup-7', label: 'أفلام وأشعة', src: supplierAlphaMedImg },
+  { key: 'preset:sup-8', label: 'طب أسنان أطفال', src: supplierTrustCareImg },
+  { key: 'preset:sup-9', label: 'خامات كاد كام', src: supplierSmileTechImg },
+  { key: 'preset:sup-10', label: 'مواد استهلاكية', src: supplierGoldHorizonImg },
+];
+
+export function resolveProductImageUrl(url?: string): string {
+  if (!url) return '';
+  if (url.startsWith('preset:')) {
+    const key = url.slice('preset:'.length);
+    return SUPPLIER_IMAGES[key] ?? suppliesCatalogImg;
+  }
+  return url;
+}

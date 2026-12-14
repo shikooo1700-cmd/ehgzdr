@@ -19,6 +19,8 @@
 16. Every document in `/clinicExpenses/{expenseId}` MUST include an immutable `ownerId == request.auth.uid`, valid category in `['إيجار', 'رواتب', 'صيانة', 'مرافق', 'أخرى']`, positive finite `amount` (`> 0` and `<= 10000000`), valid `YYYY-MM-DD` `date`, and `isApprovedDoctorOrAdmin()` authorization.
 17. Optional `companyType` on `/users/{userId}` is restricted to `'maintenance'` or `'lab'` and is only permitted when `role == 'company'`.
 18. Verified non-admin users (`doctor`, `company`, `supplier`) may delete ONLY their own `/users/{userId}` document and owned subcollection docs (`private`, `notificationSettings`).
+19. Only approved suppliers (`role == 'supplier'`) or admins may create, update, or delete `/suppliers/{supplierId}` directory entries; updates by the supplier owner are limited to storefront profile and `catalog` (max 50 products) without altering `verified`, `rating`, or `reviewCount`.
+20. Supply orders (`/supplyOrders/{orderId}`) may only be listed/read/updated by the ordering clinic (`ownerId == request.auth.uid`), the target supplier company owner (`supplierOwnerId == request.auth.uid`), or an admin; terminal states (`تم التسليم`, `ملغي`) lock further non-admin updates.
 
 ## 2. "Dirty Dozen" Adversarial Payloads (Expected: PERMISSION_DENIED)
 1. **Unauthenticated Read**: `get` on `/bookings/bk-101` with `auth = null`.
@@ -41,4 +43,6 @@
 18. **Cross-Tenant / Negative ClinicExpense**: `create` on `/clinicExpenses/exp-bad` with `ownerId != request.auth.uid`, `amount <= 0`, or invalid category, or `list` on `/clinicExpenses` without `where('ownerId', '==', auth.uid)`.
 19. **Invalid companyType or Non-Company companyType**: `update` on `/users/{userId}` setting `companyType: 'lab'` when `role == 'doctor'` or `companyType: 'invalid'`.
 20. **Cross-User Account Deletion**: `delete` on `/users/victimUid` by `attackerUid`.
+21. **Non-Supplier Catalog Tampering / Oversized Catalog**: `create` or `update` on `/suppliers/{supplierId}` by a `doctor` user, or updating `catalog` with > 50 items or modifying `verified`/`rating`.
+22. **Cross-Supplier Order Confirmation**: `update` on `/supplyOrders/{orderId}` by another supplier whose `uid != supplierOwnerId`, or updating `totalAmount`/`items` after creation.
 

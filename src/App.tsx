@@ -99,6 +99,7 @@ import {
   updateFirestoreUserApproval,
   updateFirestoreUserProfile,
   upsertFirestoreServiceReview,
+  upsertFirestoreSupplierCompany,
   type FirestoreCursor,
 } from './services/firestoreSync.ts';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
@@ -119,8 +120,10 @@ import type {
   PlatformAggregateCounts,
   ServiceEntityType,
   ServiceReview,
+  SupplierCompany,
   SupplyOrderItem,
   SupplyOrderStatus,
+  SupplyProduct,
   UserRole,
   VisitType,
   WorkspaceData,
@@ -365,6 +368,18 @@ export default function App() {
     () => allClinicAlerts.filter((item) => !dismissedAlertIds.includes(item.id)),
     [allClinicAlerts, dismissedAlertIds]
   );
+
+  const supplierPendingOrdersCount = useMemo(() => {
+    if (!workspace || authUser?.role !== 'supplier') return 0;
+    const ownSup = workspace.suppliers.find(
+      (s) => s.ownerId === authUser.id || s.id === `sup_${authUser.id}`
+    );
+    return workspace.supplyOrders.filter(
+      (o) =>
+        o.status === 'جديد' &&
+        (o.supplierOwnerId === authUser.id || (ownSup ? o.supplierId === ownSup.id : false))
+    ).length;
+  }, [workspace, authUser]);
 
   useEffect(() => {
     if (!allowedSections.includes(activeSection)) {
@@ -656,10 +671,17 @@ export default function App() {
                     setBookingsCursor(meta.lastDoc);
                     setHasMoreBookings(meta.hasMore);
                   }
-                }
+                },
+                resolvedRole
               );
               setActiveSection((prev) =>
-                prev === 'home' ? (resolvedRole === 'doctor' ? 'bookings' : 'requests') : prev
+                prev === 'home'
+                  ? resolvedRole === 'doctor'
+                    ? 'bookings'
+                    : resolvedRole === 'supplier'
+                      ? 'suppliers'
+                      : 'requests'
+                  : prev
               );
               setLoading(false);
             }
@@ -1201,19 +1223,30 @@ export default function App() {
 
   async function handleCreateSupplyOrder(payload: {
     supplierId: string;
+    supplierOwnerId?: string;
     supplierName: string;
     items: SupplyOrderItem[];
     deliveryAddress: string;
     notes?: string;
   }) {
+    const customerName = authUser?.entityName || authUser?.fullName || undefined;
+    const customerPhone = authUser?.phone || undefined;
     if (firebaseUser) {
-      await createFirestoreSupplyOrder(firebaseUser.uid, payload);
+      await createFirestoreSupplyOrder(firebaseUser.uid, {
+        ...payload,
+        customerName,
+        customerPhone,
+      });
       return;
     }
     const res = await fetch('/api/supply-orders', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        ...payload,
+        customerName,
+        customerPhone,
+      }),
     });
     if (!res.ok) throw new Error('تعذر إرسال طلب التوريد.');
     const created = await res.json();
@@ -1258,6 +1291,33 @@ export default function App() {
         ? { ...prev, suppliers: prev.suppliers.map((s) => (s.id === id ? updated : s)) }
         : prev
     );
+  }
+
+  async function handleSaveSupplierCompany(payload: {
+    id?: string;
+    name: string;
+    city: string;
+    area: string;
+    phone: string;
+    deliverySpeed: string;
+    minOrder: number;
+    description: string;
+    specialties?: string[];
+    catalog: SupplyProduct[];
+  }): Promise<SupplierCompany | void> {
+    if (!firebaseUser) {
+      throw new Error('يجب تسجيل الدخول بحساب شركة خامات معتمد لحفظ جدول المنتجات.');
+    }
+    const saved = await upsertFirestoreSupplierCompany(firebaseUser.uid, payload);
+    setWorkspace((prev) => {
+      if (!prev) return prev;
+      const exists = prev.suppliers.some((s) => s.id === saved.id);
+      const nextSuppliers = exists
+        ? prev.suppliers.map((s) => (s.id === saved.id ? saved : s))
+        : [saved, ...prev.suppliers];
+      return { ...prev, suppliers: nextSuppliers };
+    });
+    return saved;
   }
 
   async function handleCreateMaintenanceTicket(payload: {
@@ -1577,6 +1637,49 @@ export default function App() {
           <nav className="flex-1 space-y-1 p-3.5" aria-label="التنقل الرئيسي">
             {isDoctorOrCompanySidebar ? (
               <>
+                {authUser?.role === 'supplier' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectSection('suppliers')}
+                      className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-all duration-150 whitespace-nowrap ${
+                        activeSection === 'suppliers'
+                          ? 'bg-gradient-to-l from-blue-50 to-blue-50/40 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
+                          : 'font-medium text-slate-700 hover:bg-blue-50/70 hover:text-blue-900'
+                      }`}
+                    >
+                      <Package className="h-4 w-4 shrink-0 text-blue-700" />
+                      <span>شركة الخامات والجدول</span>
+                      {supplierPendingOrdersCount > 0 && (
+                        <span className="mr-auto rounded-md bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-amber-800">
+                          {supplierPendingOrdersCount}
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRequestsTab('supplies');
+                        handleSelectSection('requests');
+                      }}
+                      className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-all duration-150 whitespace-nowrap ${
+                        activeSection === 'requests'
+                          ? 'bg-gradient-to-l from-blue-50 to-blue-50/40 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
+                          : 'font-medium text-slate-700 hover:bg-blue-50/70 hover:text-blue-900'
+                      }`}
+                    >
+                      <ClipboardList className="h-4 w-4 shrink-0 text-blue-700" />
+                      <span>سجل الطلبات</span>
+                      {supplierPendingOrdersCount > 0 && (
+                        <span className="mr-auto font-mono text-xs font-bold tabular-nums text-amber-700">
+                          {supplierPendingOrdersCount}
+                        </span>
+                      )}
+                    </button>
+                  </>
+                )}
+
                 <PWAInstallButton variant="sidebar" />
 
                 <button
@@ -1745,6 +1848,49 @@ export default function App() {
               <nav className="flex-1 space-y-1 overflow-y-auto p-3.5">
                 {isDoctorOrCompanySidebar ? (
                   <>
+                    {authUser?.role === 'supplier' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectSection('suppliers')}
+                          className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors whitespace-nowrap ${
+                            activeSection === 'suppliers'
+                              ? 'bg-blue-50 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
+                              : 'font-medium text-slate-700 hover:bg-blue-50/70 hover:text-blue-900'
+                          }`}
+                        >
+                          <Package className="h-4 w-4 shrink-0 text-blue-700" />
+                          <span>شركة الخامات والجدول</span>
+                          {supplierPendingOrdersCount > 0 && (
+                            <span className="mr-auto rounded-md bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-amber-800">
+                              {supplierPendingOrdersCount}
+                            </span>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRequestsTab('supplies');
+                            handleSelectSection('requests');
+                          }}
+                          className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors whitespace-nowrap ${
+                            activeSection === 'requests'
+                              ? 'bg-blue-50 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
+                              : 'font-medium text-slate-700 hover:bg-blue-50/70 hover:text-blue-900'
+                          }`}
+                        >
+                          <ClipboardList className="h-4 w-4 shrink-0 text-blue-700" />
+                          <span>سجل الطلبات</span>
+                          {supplierPendingOrdersCount > 0 && (
+                            <span className="mr-auto font-mono text-xs font-bold tabular-nums text-amber-700">
+                              {supplierPendingOrdersCount}
+                            </span>
+                          )}
+                        </button>
+                      </>
+                    )}
+
                     <PWAInstallButton
                       variant="sidebar"
                       onActionStart={() => setMobileNavOpen(false)}
@@ -2065,8 +2211,10 @@ export default function App() {
                       labs={authUser?.role === 'doctor' ? workspace.labs : undefined}
                       searchQuery={globalSearch}
                       reviews={serviceReviews}
+                      currentUser={authUser}
                       currentUserId={authUser?.id}
                       canReview={canReviewServices}
+                      supplyOrders={workspace.supplyOrders}
                       alerts={authUser?.role === 'doctor' ? visibleClinicAlerts : undefined}
                       hasDismissedAlerts={dismissedAlertIds.length > 0}
                       onDismissAlert={(id) =>
@@ -2083,7 +2231,15 @@ export default function App() {
                       onCreateLabOrder={
                         authUser?.role === 'doctor' ? handleCreateLabOrder : undefined
                       }
-                      onRenameSupplier={handleRenameSupplier}
+                      onRenameSupplier={
+                        authUser?.role === 'supplier' || authUser?.role === 'admin'
+                          ? handleRenameSupplier
+                          : undefined
+                      }
+                      onSaveSupplierCompany={
+                        authUser?.role === 'supplier' ? handleSaveSupplierCompany : undefined
+                      }
+                      onUpdateSupplyOrderStatus={handleUpdateSupplyStatus}
                     />
                   )}
                   {activeSection === 'maintenance' && allowedSections.includes('maintenance') && (

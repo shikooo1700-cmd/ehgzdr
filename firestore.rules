@@ -58,6 +58,15 @@ service cloud.firestore {
       );
     }
 
+    function isApprovedSupplierOrAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.approvalStatus == 'approved'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['supplier', 'admin']
+      );
+    }
+
     // Validation Blueprints (Static only: no existing(), diff(), get(), or exists())
     function isValidUserDoc(data) {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'approvalStatus', 'createdAt', 'updatedAt'])
@@ -177,17 +186,17 @@ service cloud.firestore {
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
         && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
         && data.area is string && data.area.size() >= 1 && data.area.size() <= 80
-        && data.specialties is list && data.specialties.size() >= 1 && data.specialties.size() <= 10
-        && data.specialties[0] is string && data.specialties[0].size() <= 80
+        && data.specialties is list && data.specialties.size() <= 10
+        && (data.specialties.size() == 0 || (data.specialties[0] is string && data.specialties[0].size() <= 80))
         && data.deliverySpeed is string && data.deliverySpeed.size() >= 1 && data.deliverySpeed.size() <= 100
         && data.rating is number && data.rating >= 0 && data.rating <= 5
         && data.reviewCount is number && data.reviewCount >= 0
         && data.verified is bool
-        && data.minOrder is number && data.minOrder >= 0
+        && data.minOrder is number && data.minOrder >= 0 && data.minOrder <= 10000000
         && data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 30
         && data.description is string && data.description.size() <= 600
-        && data.catalog is list && data.catalog.size() >= 1 && data.catalog.size() <= 20
-        && data.catalog[0] is map
+        && data.catalog is list && data.catalog.size() <= 50
+        && (data.catalog.size() == 0 || data.catalog[0] is map)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -198,20 +207,25 @@ service cloud.firestore {
           'totalAmount', 'status', 'deliveryAddress', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerId', 'supplierId', 'supplierName', 'items',
-          'totalAmount', 'status', 'deliveryAddress', 'notes', 'createdAt', 'updatedAt'
+          'id', 'ownerId', 'customerName', 'customerPhone',
+          'supplierId', 'supplierOwnerId', 'supplierName', 'items',
+          'totalAmount', 'status', 'deliveryAddress', 'notes', 'confirmedAt',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.ownerId)
+        && (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 120))
+        && (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 30))
         && isValidId(data.supplierId)
-        && (data.ownerId == request.auth.uid || isBootstrappedAdmin())
+        && (!('supplierOwnerId' in data) || isValidId(data.supplierOwnerId))
         && data.supplierName is string && data.supplierName.size() >= 1 && data.supplierName.size() <= 140
         && data.items is list && data.items.size() >= 1 && data.items.size() <= 25
         && data.items[0] is map
         && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 10000000
-        && data.status in ['جديد', 'قيد التجهيز', 'في الطريق', 'تم التسليم']
+        && data.status in ['جديد', 'مؤكد', 'قيد التجهيز', 'في الطريق', 'تم التسليم', 'ملغي']
         && data.deliveryAddress is string && data.deliveryAddress.size() >= 2 && data.deliveryAddress.size() <= 240
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 800))
+        && (!('confirmedAt' in data) || (data.confirmedAt is string && data.confirmedAt.size() <= 64))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -470,51 +484,77 @@ service cloud.firestore {
       allow delete: if isApprovedUser() && isValidId(bookingId) && (isOwner(existing().ownerId) || isAdmin());
     }
 
-    // Suppliers Directory Collection (Per-Clinic Overrides)
+    // Suppliers Directory Collection (Owned by Approved Suppliers, Readable by Verified Platform Users)
     match /suppliers/{supplierId} {
-      allow get: if isVerifiedUser() && isValidId(supplierId) && (isOwner(existing().ownerId) || isAdmin());
-      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isBootstrappedAdmin());
-      allow create: if isApprovedUser()
+      allow get: if isVerifiedUser() && isValidId(supplierId) && (isOwner(existing().ownerId) || existing().verified == true || isAdmin());
+      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || existing().verified == true || isBootstrappedAdmin());
+      allow create: if isApprovedSupplierOrAdmin()
         && isValidId(supplierId)
         && isValidSupplier(incoming())
+        && incoming().id == supplierId
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isApprovedUser()
+      allow update: if isApprovedSupplierOrAdmin()
         && isValidId(supplierId)
         && isValidSupplier(incoming())
         && (isAdmin() || (
           isOwner(existing().ownerId)
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'city', 'area', 'specialties', 'deliverySpeed',
+            'minOrder', 'phone', 'description', 'catalog', 'updatedAt'
+          ])
         ))
         && incoming().id == existing().id
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isApprovedUser() && isValidId(supplierId) && (isOwner(existing().ownerId) || isAdmin());
+      allow delete: if isApprovedSupplierOrAdmin() && isValidId(supplierId) && (isOwner(existing().ownerId) || isAdmin());
     }
 
-    // Supply Orders Collection
+    // Supply Orders Collection (Buyer + Target Supplier Collaboration)
     match /supplyOrders/{orderId} {
-      allow get: if isVerifiedUser() && isValidId(orderId) && (isOwner(existing().ownerId) || isAdmin());
-      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isBootstrappedAdmin());
+      allow get: if isVerifiedUser()
+        && isValidId(orderId)
+        && (isOwner(existing().ownerId)
+          || ('supplierOwnerId' in existing() && isOwner(existing().supplierOwnerId))
+          || isAdmin());
+      allow list: if isVerifiedUser()
+        && (existing().ownerId == request.auth.uid
+          || existing().supplierOwnerId == request.auth.uid
+          || isBootstrappedAdmin());
       allow create: if isApprovedUser()
         && isValidId(orderId)
         && isValidSupplyOrder(incoming())
         && incoming().id == orderId
         && incoming().ownerId == request.auth.uid
+        && incoming().status == 'جديد'
+        && (!('supplierOwnerId' in incoming())
+          || (exists(/databases/$(database)/documents/suppliers/$(incoming().supplierId))
+            && get(/databases/$(database)/documents/suppliers/$(incoming().supplierId)).data.ownerId == incoming().supplierOwnerId))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isApprovedUser()
         && isValidId(orderId)
         && isValidSupplyOrder(incoming())
         && (isAdmin() || (
-          isOwner(existing().ownerId)
-          && existing().status != 'تم التسليم'
-          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          existing().status != 'تم التسليم'
+          && existing().status != 'ملغي'
+          && (
+            (isOwner(existing().ownerId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            ('supplierOwnerId' in existing()
+              && isOwner(existing().supplierOwnerId)
+              && (
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'confirmedAt', 'updatedAt'])
+              ))
+          )
         ))
         && incoming().id == existing().id
         && incoming().ownerId == existing().ownerId
+        && incoming().supplierId == existing().supplierId
+        && (!('supplierOwnerId' in existing()) || incoming().supplierOwnerId == existing().supplierOwnerId)
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
       allow delete: if isApprovedUser() && isValidId(orderId) && (isOwner(existing().ownerId) || isAdmin());
