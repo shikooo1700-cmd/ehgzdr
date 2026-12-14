@@ -1660,6 +1660,22 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => {
+                        handleSelectSection('suppliers');
+                        window.setTimeout(() => {
+                          document
+                            .getElementById('supplier-sales-analytics')
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }, 80);
+                      }}
+                      className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-700 transition-all duration-150 hover:bg-blue-50/70 hover:text-blue-900 whitespace-nowrap"
+                    >
+                      <BarChart3 className="h-4 w-4 shrink-0 text-blue-700" />
+                      <span>إحصائيات المبيعات والأرباح</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
                         setRequestsTab('supplies');
                         handleSelectSection('requests');
                       }}
@@ -1866,6 +1882,22 @@ export default function App() {
                               {supplierPendingOrdersCount}
                             </span>
                           )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleSelectSection('suppliers');
+                            window.setTimeout(() => {
+                              document
+                                .getElementById('supplier-sales-analytics')
+                                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                            }, 80);
+                          }}
+                          className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-blue-50/70 hover:text-blue-900 whitespace-nowrap"
+                        >
+                          <BarChart3 className="h-4 w-4 shrink-0 text-blue-700" />
+                          <span>إحصائيات المبيعات والأرباح</span>
                         </button>
 
                         <button

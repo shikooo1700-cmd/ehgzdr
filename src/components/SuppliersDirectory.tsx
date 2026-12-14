@@ -13,6 +13,7 @@ import {
   Pencil,
   Phone,
   Plus,
+  Search,
   ShoppingBag,
   Star,
   Trash2,
@@ -53,9 +54,178 @@ import {
   type ReviewModalTarget,
 } from './ServiceReviewsModal.tsx';
 import { StatusText } from './StatusText.tsx';
+import { SupplierSalesAnalytics } from './SupplierSalesAnalytics.tsx';
 
 type ClinicCompanyCategory = 'supplies' | 'maintenance' | 'labs';
 type OwnerOrderFilter = 'all' | 'pending' | 'active' | 'delivered';
+type ProductPriceBand = 'all' | 'under_500' | '500_2000' | 'over_2000';
+type ProductSortOrder = 'default' | 'price_asc' | 'price_desc';
+
+interface ProductFilterState {
+  query: string;
+  category: string;
+  priceBand: ProductPriceBand;
+  sortBy: ProductSortOrder;
+}
+
+const DEFAULT_PRODUCT_FILTER: ProductFilterState = {
+  query: '',
+  category: 'all',
+  priceBand: 'all',
+  sortBy: 'default',
+};
+
+function filterAndSortCatalog(
+  catalog: SupplyProduct[],
+  filter: ProductFilterState
+): SupplyProduct[] {
+  const q = filter.query.trim().toLowerCase();
+  const filtered = catalog.filter((product) => {
+    if (filter.category !== 'all' && product.category !== filter.category) {
+      return false;
+    }
+    if (filter.priceBand === 'under_500' && product.price >= 500) {
+      return false;
+    }
+    if (
+      filter.priceBand === '500_2000' &&
+      (product.price < 500 || product.price > 2000)
+    ) {
+      return false;
+    }
+    if (filter.priceBand === 'over_2000' && product.price <= 2000) {
+      return false;
+    }
+    if (q) {
+      const hay = `${product.name} ${product.brand} ${product.category} ${product.unit}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (filter.sortBy === 'price_asc') {
+    return [...filtered].sort((a, b) => a.price - b.price);
+  }
+  if (filter.sortBy === 'price_desc') {
+    return [...filtered].sort((a, b) => b.price - a.price);
+  }
+  return filtered;
+}
+
+function ProductTableFilterBar({
+  catalog,
+  filteredCount,
+  value,
+  onChange,
+  onReset,
+}: {
+  catalog: SupplyProduct[];
+  filteredCount: number;
+  value: ProductFilterState;
+  onChange: (next: ProductFilterState) => void;
+  onReset: () => void;
+}) {
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of catalog) {
+      if (item.category?.trim()) set.add(item.category.trim());
+    }
+    return Array.from(set);
+  }, [catalog]);
+
+  const isDirty =
+    Boolean(value.query.trim()) ||
+    value.category !== 'all' ||
+    value.priceBand !== 'all' ||
+    value.sortBy !== 'default';
+
+  return (
+    <div className="flex flex-col gap-2.5 border-b border-slate-200/80 bg-slate-50/75 px-4 py-3 sm:px-5">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center">
+        <div className="relative min-w-[190px] flex-1">
+          <Search className="pointer-events-none absolute top-1/2 right-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={value.query}
+            onChange={(e) => onChange({ ...value, query: e.target.value })}
+            placeholder="بحث سريع في الجدول (اسم الخامة، الماركة، الوحدة)..."
+            aria-label="بحث في جدول منتجات الخامات"
+            className="w-full rounded-xl border border-slate-200 bg-white py-1.5 pr-8 pl-7 text-xs text-slate-900 outline-none transition-colors focus:border-blue-600"
+          />
+          {value.query && (
+            <button
+              type="button"
+              onClick={() => onChange({ ...value, query: '' })}
+              aria-label="مسح بحث المنتجات"
+              className="absolute top-1/2 left-2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+
+        <select
+          aria-label="تصفية المنتجات حسب الفئة"
+          value={value.category}
+          onChange={(e) => onChange({ ...value, category: e.target.value })}
+          className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-blue-600"
+        >
+          <option value="all">كل الفئات ({categories.length})</option>
+          {categories.map((cat) => (
+            <option key={cat} value={cat}>
+              {cat}
+            </option>
+          ))}
+        </select>
+
+        <select
+          aria-label="تصفية المنتجات حسب السعر"
+          value={value.priceBand}
+          onChange={(e) =>
+            onChange({ ...value, priceBand: e.target.value as ProductPriceBand })
+          }
+          className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-blue-600"
+        >
+          <option value="all">كل الأسعار</option>
+          <option value="under_500">أقل من 500 ج.م</option>
+          <option value="500_2000">من 500 إلى 2,000 ج.م</option>
+          <option value="over_2000">أكثر من 2,000 ج.م</option>
+        </select>
+
+        <select
+          aria-label="ترتيب المنتجات حسب السعر"
+          value={value.sortBy}
+          onChange={(e) =>
+            onChange({ ...value, sortBy: e.target.value as ProductSortOrder })
+          }
+          className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-blue-600"
+        >
+          <option value="default">الترتيب الافتراضي</option>
+          <option value="price_asc">السعر: الأقل أولاً</option>
+          <option value="price_desc">السعر: الأعلى أولاً</option>
+        </select>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+        <span>
+          عرض <strong className="font-mono tabular-nums text-slate-800">{filteredCount}</strong> من
+          أصل <strong className="font-mono tabular-nums text-slate-800">{catalog.length}</strong>{' '}
+          صنف
+        </span>
+        {isDirty && (
+          <button
+            type="button"
+            onClick={onReset}
+            className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:text-blue-900"
+          >
+            <X className="h-3 w-3" />
+            <span>مسح الفلاتر</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 const SUPPLY_STATUS_OPTIONS: SupplyOrderStatus[] = [
   'جديد',
@@ -289,6 +459,17 @@ export function SuppliersDirectory({
   }, [isSupplierOwner, ownSupplier, currentUser]);
 
   const ownerCatalog = useMemo(() => ownSupplier?.catalog ?? [], [ownSupplier]);
+  const [ownerProductFilter, setOwnerProductFilter] = useState<ProductFilterState>(
+    DEFAULT_PRODUCT_FILTER
+  );
+  const [supplierTableFilters, setSupplierTableFilters] = useState<
+    Record<string, ProductFilterState>
+  >({});
+
+  const filteredOwnerCatalog = useMemo(
+    () => filterAndSortCatalog(ownerCatalog, ownerProductFilter),
+    [ownerCatalog, ownerProductFilter]
+  );
 
   const incomingOrders = useMemo(() => {
     if (!isSupplierOwner || !effectiveUserId) return [];
@@ -994,6 +1175,24 @@ export function SuppliersDirectory({
             </section>
           )}
 
+          {/* Supplier Owner: Detailed Recharts Sales & Monthly Profits */}
+          {isSupplierOwner && (
+            <SupplierSalesAnalytics
+              supplierId={ownSupplier?.id || (effectiveUserId ? `sup_${effectiveUserId}` : undefined)}
+              supplierName={
+                ownSupplier?.name ||
+                currentUser?.entityName ||
+                currentUser?.fullName ||
+                'شركة توريد الخامات'
+              }
+              orders={incomingOrders}
+              catalog={ownerCatalog}
+              onJumpToCatalog={() =>
+                productFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+              }
+            />
+          )}
+
           {/* Supplier Owner: Company Profile & Products Table Management */}
           {isSupplierOwner && onSaveSupplierCompany && (
             <section
@@ -1353,6 +1552,17 @@ export function SuppliersDirectory({
                 </div>
               </form>
 
+              {/* Owner Products Search & Filter Bar */}
+              {ownerCatalog.length > 0 && (
+                <ProductTableFilterBar
+                  catalog={ownerCatalog}
+                  filteredCount={filteredOwnerCatalog.length}
+                  value={ownerProductFilter}
+                  onChange={setOwnerProductFilter}
+                  onReset={() => setOwnerProductFilter(DEFAULT_PRODUCT_FILTER)}
+                />
+              )}
+
               {/* Owner Products Management Table */}
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[720px] text-right text-xs">
@@ -1374,8 +1584,21 @@ export function SuppliersDirectory({
                           الجدول فارغ حالياً. استخدم النموذج أعلاه لإضافة خاماتك وأسعارها وصورها.
                         </td>
                       </tr>
+                    ) : filteredOwnerCatalog.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="px-4 py-8 text-center text-xs text-slate-500">
+                          <p>لا توجد خامات مطابقة لمعايير البحث أو الفلترة الحالية.</p>
+                          <button
+                            type="button"
+                            onClick={() => setOwnerProductFilter(DEFAULT_PRODUCT_FILTER)}
+                            className="mt-2 font-semibold text-blue-700 hover:underline"
+                          >
+                            عرض كل المنتجات
+                          </button>
+                        </td>
+                      </tr>
                     ) : (
-                      ownerCatalog.map((product) => {
+                      filteredOwnerCatalog.map((product) => {
                         const imgSrc = resolveProductImageUrl(product.imageUrl);
                         const imgFailed = Boolean(failedProductImgs[product.id]);
                         return (
@@ -1710,19 +1933,67 @@ export function SuppliersDirectory({
                                 لم تقم هذه الشركة بإضافة منتجات إلى جدولها بعد.
                               </div>
                             ) : (
-                              <div className="overflow-x-auto">
-                                <table className="w-full min-w-[560px] text-right text-xs">
-                                  <thead className="border-b border-slate-200/80 bg-slate-100/70 text-[11px] font-bold text-slate-600">
-                                    <tr>
-                                      <th className="px-4 py-2.5">الصورة</th>
-                                      <th className="px-4 py-2.5">الخامة والماركة</th>
-                                      <th className="px-4 py-2.5">التصنيف والوحدة</th>
-                                      <th className="px-4 py-2.5">السعر</th>
-                                      <th className="px-4 py-2.5">الطلب</th>
-                                    </tr>
-                                  </thead>
-                                  <tbody className="divide-y divide-slate-200/60 bg-white/70">
-                                    {supplier.catalog.map((product) => {
+                              (() => {
+                                const tableFilter =
+                                  supplierTableFilters[supplier.id] ?? DEFAULT_PRODUCT_FILTER;
+                                const filteredProducts = filterAndSortCatalog(
+                                  supplier.catalog,
+                                  tableFilter
+                                );
+                                return (
+                                  <>
+                                    <ProductTableFilterBar
+                                      catalog={supplier.catalog}
+                                      filteredCount={filteredProducts.length}
+                                      value={tableFilter}
+                                      onChange={(next) =>
+                                        setSupplierTableFilters((prev) => ({
+                                          ...prev,
+                                          [supplier.id]: next,
+                                        }))
+                                      }
+                                      onReset={() =>
+                                        setSupplierTableFilters((prev) => ({
+                                          ...prev,
+                                          [supplier.id]: DEFAULT_PRODUCT_FILTER,
+                                        }))
+                                      }
+                                    />
+                                    <div className="overflow-x-auto">
+                                      <table className="w-full min-w-[560px] text-right text-xs">
+                                        <thead className="border-b border-slate-200/80 bg-slate-100/70 text-[11px] font-bold text-slate-600">
+                                          <tr>
+                                            <th className="px-4 py-2.5">الصورة</th>
+                                            <th className="px-4 py-2.5">الخامة والماركة</th>
+                                            <th className="px-4 py-2.5">التصنيف والوحدة</th>
+                                            <th className="px-4 py-2.5">السعر</th>
+                                            <th className="px-4 py-2.5">الطلب</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-200/60 bg-white/70">
+                                          {filteredProducts.length === 0 ? (
+                                            <tr>
+                                              <td
+                                                colSpan={5}
+                                                className="px-4 py-6 text-center text-xs text-slate-500"
+                                              >
+                                                <p>لا توجد خامات مطابقة للبحث أو الفلترة المختارة.</p>
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setSupplierTableFilters((prev) => ({
+                                                      ...prev,
+                                                      [supplier.id]: DEFAULT_PRODUCT_FILTER,
+                                                    }))
+                                                  }
+                                                  className="mt-1.5 font-semibold text-blue-700 hover:underline"
+                                                >
+                                                  إعادة ضبط الفلاتر
+                                                </button>
+                                              </td>
+                                            </tr>
+                                          ) : (
+                                            filteredProducts.map((product) => {
                                       const inCart =
                                         cartSupplierId === supplier.id
                                           ? cartItems.find((i) => i.productId === product.id)
@@ -1813,10 +2084,14 @@ export function SuppliersDirectory({
                                           </td>
                                         </tr>
                                       );
-                                    })}
-                                  </tbody>
-                                </table>
-                              </div>
+                                    })
+                                  )}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </>
+                                );
+                              })()
                             )}
                           </div>
                         )}
