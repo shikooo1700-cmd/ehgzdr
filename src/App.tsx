@@ -654,6 +654,7 @@ export default function App() {
             id: user.uid,
             role: resolvedRole,
             clinicType: approval.clinicType,
+            specialty: approval.specialty,
             companyType: approval.companyType,
             fullName:
               approval.fullName ||
@@ -819,6 +820,7 @@ export default function App() {
         entityName: options.entityName,
         phone: options.phone,
         clinicType: options.clinicType,
+        specialty: options.specialty,
         companyType: options.companyType,
       });
       const cred = await createUserWithEmailAndPassword(auth, options.email, options.password);
@@ -1522,6 +1524,7 @@ export default function App() {
     entityName: string;
     phone: string;
     clinicType?: ClinicType;
+    specialty?: string;
     companyType?: 'maintenance' | 'lab';
   }) {
     if (!authUser) return;
@@ -1540,6 +1543,8 @@ export default function App() {
             phone: updates.phone,
             clinicType:
               prev.role === 'doctor' ? (updates.clinicType ?? prev.clinicType) : prev.clinicType,
+            specialty:
+              prev.role === 'doctor' ? (updates.specialty ?? prev.specialty) : prev.specialty,
             companyType:
               prev.role === 'company' ? (updates.companyType ?? prev.companyType) : prev.companyType,
           }
@@ -2594,7 +2599,13 @@ export default function App() {
           prefillPatient={bookingPrefill}
           prefillDoctor={doctorBookingPrefill}
           patientMode={!authUser || Boolean(doctorBookingPrefill)}
-          defaultDoctorName={authUser?.role === 'doctor' ? authUser.fullName : undefined}
+          defaultDoctorName={
+            authUser?.role === 'doctor'
+              ? authUser.specialty
+                ? `${authUser.fullName} — ${authUser.specialty}`
+                : authUser.fullName
+              : undefined
+          }
           onSubmit={handleCreateBooking}
           onTriggerWhatsAppReminder={(booking) =>
             setWhatsAppTarget({ booking, isConfirmation: true })

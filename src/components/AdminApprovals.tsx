@@ -83,8 +83,11 @@ function getClinicTypeLabel(user: AuthUser): string | null {
 
 function getRoleLabel(user: AuthUser): string {
   if (user.role === 'doctor') {
+    const parts = ['طبيب'];
+    if (user.specialty) parts.push(user.specialty);
     const clinicLabel = getClinicTypeLabel(user);
-    return clinicLabel ? `طبيب · ${clinicLabel}` : 'طبيب';
+    if (clinicLabel) parts.push(clinicLabel);
+    return parts.join(' · ');
   }
   const base: Record<UserRole, string> = {
     doctor: 'طبيب',
@@ -201,6 +204,7 @@ export function AdminApprovals({
       return (
         u.fullName.toLowerCase().includes(q) ||
         u.entityName.toLowerCase().includes(q) ||
+        (u.specialty || '').toLowerCase().includes(q) ||
         u.email.toLowerCase().includes(q) ||
         u.phone.toLowerCase().includes(q) ||
         getRoleLabel(u).toLowerCase().includes(q)
@@ -223,6 +227,7 @@ export function AdminApprovals({
       if (cat === 'doctors') {
         const clinicLabel = getClinicTypeLabel(user);
         const roleParts = ['طبيب'];
+        if (user.specialty) roleParts.push(user.specialty);
         if (clinicLabel) roleParts.push(clinicLabel);
         items.push({
           id: `usr-${user.id}`,

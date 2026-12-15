@@ -19,16 +19,24 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { MEDICAL_SPECIALTIES } from '../data/seedData.ts';
 import { ACCOUNT_REAUTH_PASSWORD_REQUIRED } from '../services/firestoreSync.ts';
 import type { AuthUser, ClinicType, NavSection, UserRole } from '../types/dental.ts';
 import type { RequestsTab } from './RequestsTracker.tsx';
 
 export type AuthPortalMode = 'login' | 'register';
 
+const CUSTOM_SPECIALTY_VALUE = '__custom__';
+
+function isKnownMedicalSpecialty(value?: string): boolean {
+  return Boolean(value && (MEDICAL_SPECIALTIES as readonly string[]).includes(value));
+}
+
 export interface GoogleSignInOptions {
   role: UserRole;
   fullName?: string;
   clinicType?: ClinicType;
+  specialty?: string;
   companyType?: 'maintenance' | 'lab';
   entityName?: string;
   phone?: string;
@@ -38,6 +46,7 @@ export interface EmailRegisterOptions {
   role: UserRole;
   fullName: string;
   clinicType?: ClinicType;
+  specialty?: string;
   companyType?: 'maintenance' | 'lab';
   entityName: string;
   phone: string;
@@ -61,6 +70,7 @@ interface AccountSidePanelProps {
     entityName: string;
     phone: string;
     clinicType?: ClinicType;
+    specialty?: string;
     companyType?: 'maintenance' | 'lab';
   }) => Promise<void>;
   onDeleteAccount?: (password?: string) => Promise<void>;
@@ -171,6 +181,8 @@ export function AccountSidePanel({
     initialRole === 'admin' || initialRole === 'company' ? 'doctor' : initialRole
   );
   const [regClinicType, setRegClinicType] = useState<ClinicType>('single');
+  const [regSpecialtyChoice, setRegSpecialtyChoice] = useState<string>(MEDICAL_SPECIALTIES[0]);
+  const [regCustomSpecialty, setRegCustomSpecialty] = useState('');
   const [fullName, setFullName] = useState('');
   const [entityName, setEntityName] = useState('');
   const [phone, setPhone] = useState('');
@@ -185,6 +197,8 @@ export function AccountSidePanel({
   const [editEntityName, setEditEntityName] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editClinicType, setEditClinicType] = useState<ClinicType>('single');
+  const [editSpecialtyChoice, setEditSpecialtyChoice] = useState<string>(MEDICAL_SPECIALTIES[0]);
+  const [editCustomSpecialty, setEditCustomSpecialty] = useState('');
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileSuccess, setProfileSuccess] = useState('');
   const [profileError, setProfileError] = useState('');
@@ -212,6 +226,16 @@ export function AccountSidePanel({
         setEditEntityName(currentUser.entityName);
         setEditPhone(currentUser.phone || '');
         setEditClinicType(currentUser.clinicType || 'single');
+        if (!currentUser.specialty) {
+          setEditSpecialtyChoice(MEDICAL_SPECIALTIES[0]);
+          setEditCustomSpecialty('');
+        } else if (isKnownMedicalSpecialty(currentUser.specialty)) {
+          setEditSpecialtyChoice(currentUser.specialty);
+          setEditCustomSpecialty('');
+        } else {
+          setEditSpecialtyChoice(CUSTOM_SPECIALTY_VALUE);
+          setEditCustomSpecialty(currentUser.specialty);
+        }
         setEditProfileOpen(false);
       }
     }
@@ -221,6 +245,14 @@ export function AccountSidePanel({
 
   const activeRoleMeta =
     ROLE_OPTIONS.find((r) => r.id === selectedRole) || ROLE_OPTIONS[0];
+  const resolvedRegSpecialty =
+    regSpecialtyChoice === CUSTOM_SPECIALTY_VALUE
+      ? regCustomSpecialty.trim()
+      : regSpecialtyChoice;
+  const resolvedEditSpecialty =
+    editSpecialtyChoice === CUSTOM_SPECIALTY_VALUE
+      ? editCustomSpecialty.trim()
+      : editSpecialtyChoice;
 
   function switchMode(nextMode: AuthPortalMode) {
     setAuthMode(nextMode);
@@ -233,6 +265,9 @@ export function AccountSidePanel({
     }
     if (!entityName.trim()) {
       return `يُرجى إدخال ${activeRoleMeta.entityLabel}.`;
+    }
+    if (selectedRole === 'doctor' && !resolvedRegSpecialty) {
+      return 'يُرجى تحديد التخصص الطبي أو كتابته.';
     }
     if (!phone.trim() || phone.trim().length < 7) {
       return 'يُرجى إدخال رقم هاتف صحيح للتواصل.';
@@ -266,7 +301,9 @@ export function AccountSidePanel({
         fullName: fullName.trim(),
         entityName: entityName.trim(),
         phone: phone.trim(),
-        ...(selectedRole === 'doctor' ? { clinicType: regClinicType } : {}),
+        ...(selectedRole === 'doctor'
+          ? { clinicType: regClinicType, specialty: resolvedRegSpecialty }
+          : {}),
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر إتمام التسجيل عبر حساب Google.');
@@ -317,7 +354,9 @@ export function AccountSidePanel({
         phone: phone.trim(),
         email: email.trim(),
         password,
-        ...(selectedRole === 'doctor' ? { clinicType: regClinicType } : {}),
+        ...(selectedRole === 'doctor'
+          ? { clinicType: regClinicType, specialty: resolvedRegSpecialty }
+          : {}),
       });
       setPassword('');
     } catch (err) {
@@ -338,6 +377,10 @@ export function AccountSidePanel({
       setProfileError('يُرجى إدخال اسم العيادة أو الشركة.');
       return;
     }
+    if (currentUser.role === 'doctor' && !resolvedEditSpecialty) {
+      setProfileError('يُرجى تحديد التخصص الطبي أو كتابته.');
+      return;
+    }
     setProfileError('');
     setProfileSuccess('');
     setProfileSaving(true);
@@ -346,7 +389,9 @@ export function AccountSidePanel({
         displayName: editFullName.trim(),
         entityName: editEntityName.trim(),
         phone: editPhone.trim(),
-        ...(currentUser.role === 'doctor' ? { clinicType: editClinicType } : {}),
+        ...(currentUser.role === 'doctor'
+          ? { clinicType: editClinicType, specialty: resolvedEditSpecialty }
+          : {}),
       });
       setProfileSuccess('تم حفظ تعديلات الحساب بنجاح.');
       setEditProfileOpen(false);
@@ -431,11 +476,18 @@ export function AccountSidePanel({
                   {currentUser.entityName}
                 </p>
                 {currentUser.role === 'doctor' && (
-                  <p className="mt-1 inline-flex items-center gap-1.5 rounded-md border border-blue-200/70 bg-white/80 px-2 py-0.5 text-[11px] font-semibold text-blue-800">
-                    {currentUser.clinicType === 'polyclinic'
-                      ? 'مجموعة عيادات (بولي كلينيك)'
-                      : 'عيادة شخصية (طبيب واحد)'}
-                  </p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-md border border-blue-200/70 bg-white/80 px-2 py-0.5 text-[11px] font-semibold text-blue-800">
+                      {currentUser.clinicType === 'polyclinic'
+                        ? 'مجموعة عيادات (بولي كلينيك)'
+                        : 'عيادة شخصية (طبيب واحد)'}
+                    </span>
+                    {currentUser.specialty && (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-sky-200/80 bg-white/80 px-2 py-0.5 text-[11px] font-semibold text-sky-900">
+                        تخصص: {currentUser.specialty}
+                      </span>
+                    )}
+                  </div>
                 )}
                 <p className="mt-1 font-mono text-xs text-slate-500">{currentUser.email}</p>
                 {isCloudSynced && (
@@ -491,37 +543,71 @@ export function AccountSidePanel({
                       )}
 
                       {currentUser.role === 'doctor' && (
-                        <div>
-                          <p className="mb-1.5 text-[11px] font-semibold text-slate-700">
-                            نوع العيادة
-                          </p>
-                          <div className="grid grid-cols-2 gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setEditClinicType('single')}
-                              className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
-                                editClinicType === 'single'
-                                  ? 'border-blue-600 bg-blue-50 text-blue-900'
-                                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                              }`}
-                            >
-                              <Stethoscope className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                              <span>عيادة شخصية</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditClinicType('polyclinic')}
-                              className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
-                                editClinicType === 'polyclinic'
-                                  ? 'border-blue-600 bg-blue-50 text-blue-900'
-                                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                              }`}
-                            >
-                              <Building2 className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                              <span>بولي كلينيك</span>
-                            </button>
+                        <>
+                          <div>
+                            <p className="mb-1.5 text-[11px] font-semibold text-slate-700">
+                              نوع العيادة
+                            </p>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setEditClinicType('single')}
+                                className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
+                                  editClinicType === 'single'
+                                    ? 'border-blue-600 bg-blue-50 text-blue-900'
+                                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                }`}
+                              >
+                                <Stethoscope className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                                <span>عيادة شخصية</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditClinicType('polyclinic')}
+                                className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
+                                  editClinicType === 'polyclinic'
+                                    ? 'border-blue-600 bg-blue-50 text-blue-900'
+                                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                }`}
+                              >
+                                <Building2 className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                                <span>بولي كلينيك</span>
+                              </button>
+                            </div>
                           </div>
-                        </div>
+
+                          <div>
+                            <label
+                              htmlFor="side-edit-specialty"
+                              className="mb-1 block text-[11px] font-semibold text-slate-700"
+                            >
+                              التخصص الطبي
+                            </label>
+                            <select
+                              id="side-edit-specialty"
+                              value={editSpecialtyChoice}
+                              onChange={(e) => setEditSpecialtyChoice(e.target.value)}
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                            >
+                              {MEDICAL_SPECIALTIES.map((spec) => (
+                                <option key={spec} value={spec}>
+                                  {spec}
+                                </option>
+                              ))}
+                              <option value={CUSTOM_SPECIALTY_VALUE}>تخصص آخر (كتابة يدوية)...</option>
+                            </select>
+                            {editSpecialtyChoice === CUSTOM_SPECIALTY_VALUE && (
+                              <input
+                                type="text"
+                                value={editCustomSpecialty}
+                                onChange={(e) => setEditCustomSpecialty(e.target.value)}
+                                maxLength={100}
+                                placeholder="اكتب التخصص الطبي..."
+                                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                              />
+                            )}
+                          </div>
+                        </>
                       )}
 
                       <div>
@@ -1007,33 +1093,67 @@ export function AccountSidePanel({
                   </div>
 
                   {selectedRole === 'doctor' && (
-                    <div>
-                      <p className="mb-1.5 text-xs font-semibold text-slate-700">نوع العيادة</p>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setRegClinicType('single')}
-                          className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
-                            regClinicType === 'single'
-                              ? 'border-blue-600 bg-blue-50 text-blue-900'
-                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                          }`}
+                    <div className="space-y-3">
+                      <div>
+                        <p className="mb-1.5 text-xs font-semibold text-slate-700">نوع العيادة</p>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setRegClinicType('single')}
+                            className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
+                              regClinicType === 'single'
+                                ? 'border-blue-600 bg-blue-50 text-blue-900'
+                                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            <Stethoscope className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                            <span>عيادة شخصية</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRegClinicType('polyclinic')}
+                            className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
+                              regClinicType === 'polyclinic'
+                                ? 'border-blue-600 bg-blue-50 text-blue-900'
+                                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            <Building2 className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                            <span>بولي كلينيك</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="reg-doctor-specialty"
+                          className="mb-1 block text-xs font-medium text-slate-700"
                         >
-                          <Stethoscope className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                          <span>عيادة شخصية</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setRegClinicType('polyclinic')}
-                          className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
-                            regClinicType === 'polyclinic'
-                              ? 'border-blue-600 bg-blue-50 text-blue-900'
-                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                          }`}
+                          التخصص الطبي
+                        </label>
+                        <select
+                          id="reg-doctor-specialty"
+                          value={regSpecialtyChoice}
+                          onChange={(e) => setRegSpecialtyChoice(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
                         >
-                          <Building2 className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                          <span>بولي كلينيك</span>
-                        </button>
+                          {MEDICAL_SPECIALTIES.map((spec) => (
+                            <option key={spec} value={spec}>
+                              {spec}
+                            </option>
+                          ))}
+                          <option value={CUSTOM_SPECIALTY_VALUE}>تخصص آخر (كتابة يدوية)...</option>
+                        </select>
+                        {regSpecialtyChoice === CUSTOM_SPECIALTY_VALUE && (
+                          <input
+                            type="text"
+                            value={regCustomSpecialty}
+                            onChange={(e) => setRegCustomSpecialty(e.target.value)}
+                            maxLength={100}
+                            placeholder="اكتب التخصص الطبي..."
+                            className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                          />
+                        )}
                       </div>
                     </div>
                   )}

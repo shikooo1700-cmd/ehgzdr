@@ -11,10 +11,17 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { MEDICAL_SPECIALTIES } from '../data/seedData.ts';
 import { ACCOUNT_REAUTH_PASSWORD_REQUIRED } from '../services/firestoreSync.ts';
 import type { AuthUser, ClinicType } from '../types/dental.ts';
 
 export type ProfileOrUpgradeMode = 'profile' | 'upgrade';
+
+const CUSTOM_SPECIALTY_VALUE = '__custom__';
+
+function isKnownMedicalSpecialty(value?: string): boolean {
+  return Boolean(value && (MEDICAL_SPECIALTIES as readonly string[]).includes(value));
+}
 
 interface DoctorProfileAndUpgradeModalProps {
   isOpen: boolean;
@@ -27,6 +34,7 @@ interface DoctorProfileAndUpgradeModalProps {
     entityName: string;
     phone: string;
     clinicType?: ClinicType;
+    specialty?: string;
   }) => Promise<void>;
   onDeleteAccount?: (password?: string) => Promise<void>;
 }
@@ -78,6 +86,17 @@ export function DoctorProfileAndUpgradeModal({
   const [clinicType, setClinicType] = useState<ClinicType>(
     currentUser.clinicType || 'single'
   );
+  const [specialtyChoice, setSpecialtyChoice] = useState<string>(() => {
+    if (!currentUser.specialty) return MEDICAL_SPECIALTIES[0];
+    return isKnownMedicalSpecialty(currentUser.specialty)
+      ? currentUser.specialty
+      : CUSTOM_SPECIALTY_VALUE;
+  });
+  const [customSpecialty, setCustomSpecialty] = useState<string>(() =>
+    currentUser.specialty && !isKnownMedicalSpecialty(currentUser.specialty)
+      ? currentUser.specialty
+      : ''
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [savedMessage, setSavedMessage] = useState('');
@@ -93,6 +112,16 @@ export function DoctorProfileAndUpgradeModal({
       setEntityName(currentUser.entityName);
       setPhone(currentUser.phone);
       setClinicType(currentUser.clinicType || 'single');
+      if (!currentUser.specialty) {
+        setSpecialtyChoice(MEDICAL_SPECIALTIES[0]);
+        setCustomSpecialty('');
+      } else if (isKnownMedicalSpecialty(currentUser.specialty)) {
+        setSpecialtyChoice(currentUser.specialty);
+        setCustomSpecialty('');
+      } else {
+        setSpecialtyChoice(CUSTOM_SPECIALTY_VALUE);
+        setCustomSpecialty(currentUser.specialty);
+      }
       setError('');
       setSavedMessage('');
       setConfirmDeleteOpen(false);
@@ -102,6 +131,9 @@ export function DoctorProfileAndUpgradeModal({
   }, [isOpen, initialMode, currentUser, usesPasswordAuth]);
 
   if (!isOpen) return null;
+
+  const resolvedSpecialty =
+    specialtyChoice === CUSTOM_SPECIALTY_VALUE ? customSpecialty.trim() : specialtyChoice;
 
   async function handleSubmitProfile(e: FormEvent) {
     e.preventDefault();
@@ -113,6 +145,10 @@ export function DoctorProfileAndUpgradeModal({
       setError('يرجى إدخال اسم العيادة أو المركز.');
       return;
     }
+    if (!resolvedSpecialty) {
+      setError('يرجى تحديد التخصص الطبي أو كتابته.');
+      return;
+    }
     setError('');
     setSavedMessage('');
     setSaving(true);
@@ -122,8 +158,9 @@ export function DoctorProfileAndUpgradeModal({
         entityName: entityName.trim(),
         phone: phone.trim(),
         clinicType,
+        specialty: resolvedSpecialty,
       });
-      setSavedMessage('تم حفظ بيانات الملف الشخصي ونوع العيادة بنجاح.');
+      setSavedMessage('تم حفظ بيانات الملف الشخصي والتخصص ونوع العيادة بنجاح.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر حفظ التعديلات.');
     } finally {
@@ -146,6 +183,9 @@ export function DoctorProfileAndUpgradeModal({
         entityName: entityName.trim(),
         phone: phone.trim(),
         clinicType,
+        ...(resolvedSpecialty || currentUser.specialty
+          ? { specialty: resolvedSpecialty || currentUser.specialty }
+          : {}),
       });
       setSavedMessage(
         clinicType === 'polyclinic'
@@ -213,7 +253,7 @@ export function DoctorProfileAndUpgradeModal({
               </h2>
               <p className="text-xs text-slate-500">
                 {mode === 'profile'
-                  ? 'تحديث بيانات الطبيب ونوع العيادة أو إدارة الحساب'
+                  ? 'تحديث بيانات الطبيب والتخصص ونوع العيادة أو إدارة الحساب'
                   : 'متابعة وتطوير نظام التشغيل المناسب لحجم عيادتك أو مركزك الطبي'}
               </p>
             </div>
@@ -296,6 +336,12 @@ export function DoctorProfileAndUpgradeModal({
                         : 'عيادة شخصية (طبيب واحد)'}
                     </span>
                   </div>
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2">
+                    <span>التخصص الطبي الحالي</span>
+                    <span className="font-semibold text-blue-800">
+                      {currentUser.specialty || 'غير محدد بعد'}
+                    </span>
+                  </div>
                 </div>
 
                 <div>
@@ -336,6 +382,39 @@ export function DoctorProfileAndUpgradeModal({
                       </div>
                     </button>
                   </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="profile-specialty"
+                    className="mb-1.5 block text-xs font-semibold text-slate-700"
+                  >
+                    التخصص الطبي
+                  </label>
+                  <select
+                    id="profile-specialty"
+                    value={specialtyChoice}
+                    onChange={(e) => setSpecialtyChoice(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-600"
+                  >
+                    {MEDICAL_SPECIALTIES.map((spec) => (
+                      <option key={spec} value={spec}>
+                        {spec}
+                      </option>
+                    ))}
+                    <option value={CUSTOM_SPECIALTY_VALUE}>تخصص آخر (كتابة يدوية)...</option>
+                  </select>
+                  {specialtyChoice === CUSTOM_SPECIALTY_VALUE && (
+                    <input
+                      id="profile-specialty-custom"
+                      type="text"
+                      value={customSpecialty}
+                      onChange={(e) => setCustomSpecialty(e.target.value)}
+                      maxLength={100}
+                      placeholder="اكتب التخصص الطبي (مثال: جراحة تجميل، تخدير، علاج طبيعي...)"
+                      className="mt-2 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  )}
                 </div>
 
                 <div>

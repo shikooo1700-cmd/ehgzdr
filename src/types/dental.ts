@@ -215,6 +215,7 @@ export interface AuthUser {
   email: string;
   phone: string;
   clinicType?: ClinicType;
+  specialty?: string;
   companyType?: 'maintenance' | 'lab';
   approvalStatus?: AccountApprovalStatus;
   reviewedAt?: string;

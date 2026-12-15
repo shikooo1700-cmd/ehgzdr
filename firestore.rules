@@ -70,7 +70,7 @@ service cloud.firestore {
     // Validation Blueprints (Static only: no existing(), diff(), get(), or exists())
     function isValidUserDoc(data) {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'approvalStatus', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'entityName', 'phone', 'role', 'clinicType', 'companyType', 'approvalStatus', 'rejectionReason', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'entityName', 'phone', 'role', 'clinicType', 'specialty', 'companyType', 'approvalStatus', 'rejectionReason', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && (data.uid == request.auth.uid || isBootstrappedAdmin())
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
@@ -78,6 +78,7 @@ service cloud.firestore {
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
         && data.role in ['doctor', 'supplier', 'lab', 'maintenance', 'company', 'admin']
         && (!('clinicType' in data) || (data.role == 'doctor' && data.clinicType in ['single', 'polyclinic']))
+        && (!('specialty' in data) || (data.role == 'doctor' && data.specialty is string && data.specialty.size() >= 1 && data.specialty.size() <= 100))
         && (!('companyType' in data) || (data.role in ['company', 'lab', 'maintenance'] && data.companyType in ['maintenance', 'lab']))
         && data.approvalStatus in ['pending', 'approved', 'rejected']
         && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300))
@@ -353,7 +354,7 @@ service cloud.firestore {
         && isValidUserDoc(incoming())
         && (isAdmin() || (
           request.auth.uid == userId
-          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'entityName', 'phone', 'clinicType', 'companyType', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'entityName', 'phone', 'clinicType', 'specialty', 'companyType', 'updatedAt'])
           && incoming().role == existing().role
           && incoming().approvalStatus == existing().approvalStatus
         ))
