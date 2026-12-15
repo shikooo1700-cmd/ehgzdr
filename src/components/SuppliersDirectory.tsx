@@ -783,7 +783,7 @@ export function SuppliersDirectory({
         detailText: `التسليم خلال ${l.turnaroundDays} أيام${l.digitalScanSupport ? ' · يدعم المسح الرقمي' : ''}`,
         countLabel: `${l.pricing.length} تركيبات`,
         averageRating: summary.averageRating,
-        reviewCount: summary.reviewCount,
+        reviewCount: summary.totalReviews,
         coverImg: MEDIA_ASSETS.labCadcam,
       });
     }
@@ -809,7 +809,7 @@ export function SuppliersDirectory({
         detailText: `استجابة ${m.responseTime}${m.emergency24h ? ' · طوارئ ٢٤ ساعة' : ''}`,
         countLabel: `${m.servicePackages.length} باقات`,
         averageRating: summary.averageRating,
-        reviewCount: summary.reviewCount,
+        reviewCount: summary.totalReviews,
         coverImg: MEDIA_ASSETS.equipmentTech,
       });
     }

@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getCountFromServer,
   getDoc,
@@ -14,24 +15,19 @@ import {
   startAfter,
   updateDoc,
   where,
-  writeBatch,
   type DocumentData,
   type QueryDocumentSnapshot,
   type Unsubscribe,
 } from 'firebase/firestore';
-import {
-  deleteUser,
-  EmailAuthProvider,
-  reauthenticateWithCredential,
-  reauthenticateWithPopup,
-  type User,
-} from 'firebase/auth';
+import type { User } from 'firebase/auth';
 import { INITIAL_WORKSPACE_DATA } from '../data/seedData.ts';
-import { db, googleProvider, handleFirestoreError, OperationType } from '../firebase.ts';
+import { db, handleFirestoreError, OperationType } from '../firebase.ts';
 import type {
   AccountApprovalStatus,
   AuthUser,
+  BloodType,
   BookingStatus,
+  ClinicDoctorMember,
   ClinicExpense,
   ClinicExpenseCategory,
   ClinicType,
@@ -44,9 +40,13 @@ import type {
   MaintenanceTicket,
   MaintenanceUrgency,
   PatientBooking,
+  PatientGender,
+  PatientGeneralProfile,
+  PatientSpecialtyFile,
   PlatformAggregateCounts,
   ServiceEntityType,
   ServiceReview,
+  SpecialtyFileStatus,
   SupplierCompany,
   SupplyOrder,
   SupplyOrderItem,
@@ -106,6 +106,19 @@ function sanitizeId(raw: string): string {
   return cleaned.slice(0, 120) || `id-${Date.now()}`;
 }
 
+function stableAsciiHash(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= code + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(36)}${(h2 >>> 0).toString(36)}`;
+}
+
 function toIsoTimestamp(val: unknown): string {
   if (
     val &&
@@ -131,6 +144,10 @@ function mapDocToBooking(d: QueryDocumentSnapshot<DocumentData>, includeOwner = 
         : undefined,
     patientAge: typeof data.patientAge === 'number' ? data.patientAge : undefined,
     doctorName: String(data.doctorName || ''),
+    specialty:
+      typeof data.specialty === 'string' && data.specialty.trim()
+        ? data.specialty.trim()
+        : undefined,
     chairNumber: String(data.chairNumber || 'عيادة 1'),
     date: String(data.date || ''),
     timeSlot: String(data.timeSlot || ''),
@@ -207,6 +224,18 @@ function mapDocToAuthUser(d: QueryDocumentSnapshot<DocumentData>): AuthUser {
     data.targetSpecialty.trim()
       ? data.targetSpecialty.trim()
       : undefined;
+  const invitedClinicOwnerId =
+    role === 'doctor' &&
+    typeof data.invitedClinicOwnerId === 'string' &&
+    data.invitedClinicOwnerId.trim()
+      ? data.invitedClinicOwnerId.trim()
+      : undefined;
+  const invitedClinicName =
+    role === 'doctor' &&
+    typeof data.invitedClinicName === 'string' &&
+    data.invitedClinicName.trim()
+      ? data.invitedClinicName.trim()
+      : undefined;
   return {
     id: String(data.uid || d.id),
     role,
@@ -214,6 +243,8 @@ function mapDocToAuthUser(d: QueryDocumentSnapshot<DocumentData>): AuthUser {
     specialty,
     targetSpecialty,
     companyType: legacyCompanyType,
+    invitedClinicOwnerId,
+    invitedClinicName,
     fullName: String(data.displayName || 'مستخدم'),
     entityName: String(data.entityName || 'عيادة مسجلة عبر Google'),
     email: '',
@@ -255,6 +286,8 @@ export interface FirestoreApprovalResult {
   specialty?: string;
   targetSpecialty?: string;
   companyType?: 'maintenance' | 'lab';
+  invitedClinicOwnerId?: string;
+  invitedClinicName?: string;
   entityName?: string;
   phone?: string;
   rejectionReason?: string;
@@ -351,6 +384,8 @@ export async function ensureUserProfiles(
   let resolvedDisplayName = fallbackDisplayName;
   let resolvedEntityName = isBootstrapAdmin ? 'إدارة منصة احجز' : requestedEntity;
   let resolvedPhone = requestedPhone;
+  let resolvedInvitedClinicOwnerId: string | undefined;
+  let resolvedInvitedClinicName: string | undefined;
   let rejectionReason: string | undefined;
   let workspaceSeeded = isBootstrapAdmin;
 
@@ -426,6 +461,18 @@ export async function ensureUserProfiles(
           : resolvedEntityName;
       resolvedPhone =
         typeof data.phone === 'string' && data.phone.trim() ? data.phone.trim() : resolvedPhone;
+      resolvedInvitedClinicOwnerId =
+        resolvedRole === 'doctor' &&
+        typeof data.invitedClinicOwnerId === 'string' &&
+        data.invitedClinicOwnerId.trim()
+          ? data.invitedClinicOwnerId.trim()
+          : undefined;
+      resolvedInvitedClinicName =
+        resolvedRole === 'doctor' &&
+        typeof data.invitedClinicName === 'string' &&
+        data.invitedClinicName.trim()
+          ? data.invitedClinicName.trim()
+          : undefined;
       rejectionReason =
         typeof data.rejectionReason === 'string' && data.rejectionReason.trim()
           ? data.rejectionReason.trim()
@@ -509,6 +556,107 @@ export async function ensureUserProfiles(
     handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}/private/profile`);
   }
 
+  if (resolvedRole === 'doctor' && user.emailVerified && user.email) {
+    const normalizedEmail = user.email.trim().toLowerCase();
+    try {
+      if (resolvedInvitedClinicOwnerId) {
+        const existingMembershipRef = doc(
+          db,
+          'clinicMemberships',
+          `${resolvedInvitedClinicOwnerId}_${user.uid}`
+        );
+        const existingMembershipSnap = await getDoc(existingMembershipRef);
+        if (!existingMembershipSnap.exists()) {
+          await updateDoc(userDocRef, {
+            invitedClinicOwnerId: deleteField(),
+            invitedClinicName: deleteField(),
+            updatedAt: serverTimestamp(),
+          });
+          resolvedInvitedClinicOwnerId = undefined;
+          resolvedInvitedClinicName = undefined;
+        }
+      }
+
+      if (!resolvedInvitedClinicOwnerId && approvalStatus !== 'approved') {
+        const inviteSnap = await getDocs(
+          query(
+            collection(db, 'clinicDoctors'),
+            where('email', '==', normalizedEmail),
+            limit(5)
+          )
+        );
+        for (const inviteDoc of inviteSnap.docs) {
+          const inviteData = inviteDoc.data();
+          const clinicOwnerId = String(inviteData.clinicOwnerId || '').trim();
+          const clinicName = clip(
+            typeof inviteData.clinicName === 'string' ? inviteData.clinicName : undefined,
+            140,
+            'عيادة طبية'
+          );
+          const doctorName = clip(
+            typeof inviteData.name === 'string' ? inviteData.name : undefined,
+            120,
+            resolvedDisplayName
+          );
+          const inviteSpecialty = clip(
+            typeof inviteData.specialty === 'string' ? inviteData.specialty : undefined,
+            100,
+            resolvedSpecialty || 'أسنان'
+          );
+          if (!clinicOwnerId || clinicOwnerId === user.uid) continue;
+
+          try {
+            if (inviteData.memberUid !== user.uid) {
+              await updateDoc(inviteDoc.ref, {
+                memberUid: user.uid,
+                updatedAt: serverTimestamp(),
+              });
+            }
+
+            const membershipId = sanitizeId(`${clinicOwnerId}_${user.uid}`);
+            const membershipRef = doc(db, 'clinicMemberships', membershipId);
+            const membershipSnap = await getDoc(membershipRef);
+            if (!membershipSnap.exists()) {
+              await setDoc(membershipRef, {
+                id: membershipId,
+                clinicOwnerId,
+                memberUid: user.uid,
+                clinicDoctorId: inviteDoc.id,
+                clinicName,
+                doctorName,
+                specialty: inviteSpecialty,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+
+            const userUpdatePayload: Record<string, unknown> = {
+              invitedClinicOwnerId: clinicOwnerId,
+              invitedClinicName: clinicName,
+              clinicType: 'polyclinic',
+              entityName: clinicName,
+              displayName: doctorName,
+              specialty: inviteSpecialty,
+              updatedAt: serverTimestamp(),
+            };
+            await updateDoc(userDocRef, userUpdatePayload);
+            resolvedInvitedClinicOwnerId = clinicOwnerId;
+            resolvedInvitedClinicName = clinicName;
+            resolvedClinicType = 'polyclinic';
+            resolvedEntityName = clinicName;
+            resolvedDisplayName = doctorName;
+            resolvedSpecialty = inviteSpecialty;
+            break;
+          } catch {
+            // Skip if inviting clinic is unapproved or membership cannot be claimed yet
+          }
+        }
+      }
+    } catch {
+      // Non-fatal: continue normal sign-in flow if invite check fails
+    }
+  }
+
   return {
     approvalStatus,
     role: resolveNormalizedAccountRole(resolvedRole, resolvedCompanyType),
@@ -517,6 +665,8 @@ export async function ensureUserProfiles(
     specialty: resolvedSpecialty,
     targetSpecialty: resolvedTargetSpecialty,
     companyType: resolvedCompanyType,
+    invitedClinicOwnerId: resolvedInvitedClinicOwnerId,
+    invitedClinicName: resolvedInvitedClinicName,
     entityName: resolvedEntityName,
     phone: resolvedPhone,
     rejectionReason,
@@ -800,111 +950,6 @@ export async function updateFirestoreUserProfile(
   }
 
   return result;
-}
-
-export const ACCOUNT_REAUTH_PASSWORD_REQUIRED = 'REAUTH_REQUIRED_PASSWORD';
-
-async function deleteCollectionDocsByOwner(collectionName: string, uid: string): Promise<void> {
-  while (true) {
-    let snap;
-    try {
-      snap = await getDocs(
-        query(collection(db, collectionName), where('ownerId', '==', uid), limit(400))
-      );
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, collectionName);
-    }
-    if (snap.empty) break;
-
-    const batch = writeBatch(db);
-    for (const d of snap.docs) {
-      batch.delete(d.ref);
-    }
-    try {
-      await batch.commit();
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, collectionName);
-    }
-    if (snap.docs.length < 400) break;
-  }
-}
-
-export async function deleteFirestoreUserAccount(
-  user: User,
-  role: UserRole,
-  passwordForReauth?: string
-): Promise<void> {
-  if (role === 'admin') {
-    throw new Error('لا يمكن حذف حساب إدارة المنصة من هذه الواجهة.');
-  }
-
-  // Re-authenticate BEFORE deleting Firestore documents if session auth_time is older than 3 minutes
-  // so we never end up in a half-deleted state if Firebase Auth requests recent login.
-  const tokenResult = await user.getIdTokenResult();
-  const authTimeMs = Date.parse(tokenResult.authTime);
-  const needsRecentLogin =
-    !Number.isFinite(authTimeMs) || Date.now() - authTimeMs > 3 * 60 * 1000;
-
-  if (needsRecentLogin) {
-    const usesPassword = user.providerData.some((p) => p.providerId === 'password');
-    if (usesPassword) {
-      if (!passwordForReauth?.trim()) {
-        throw new Error(ACCOUNT_REAUTH_PASSWORD_REQUIRED);
-      }
-      if (!user.email) {
-        throw new Error('تعذر التحقق من البريد الإلكتروني لإتمام الحذف.');
-      }
-      const cred = EmailAuthProvider.credential(user.email, passwordForReauth);
-      await reauthenticateWithCredential(user, cred);
-    } else {
-      await reauthenticateWithPopup(user, googleProvider);
-    }
-  }
-
-  const ownedCollections = [
-    'bookings',
-    'suppliers',
-    'labs',
-    'maintenanceCompanies',
-    'supplyOrders',
-    'maintenanceTickets',
-    'labOrders',
-  ];
-  if (role === 'doctor') {
-    ownedCollections.push('clinicExpenses', 'serviceReviews');
-  }
-
-  for (const colName of ownedCollections) {
-    await deleteCollectionDocsByOwner(colName, user.uid);
-  }
-
-  const notifRef = doc(db, 'users', user.uid, 'notificationSettings', 'dailySummary');
-  try {
-    const notifSnap = await getDoc(notifRef);
-    if (notifSnap.exists()) {
-      await deleteDoc(notifRef);
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, `users/${user.uid}/notificationSettings/dailySummary`);
-  }
-
-  const privateRef = doc(db, 'users', user.uid, 'private', 'profile');
-  try {
-    const privateSnap = await getDoc(privateRef);
-    if (privateSnap.exists()) {
-      await deleteDoc(privateRef);
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, `users/${user.uid}/private/profile`);
-  }
-
-  try {
-    await deleteDoc(doc(db, 'users', user.uid));
-  } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, `users/${user.uid}`);
-  }
-
-  await deleteUser(user);
 }
 
 const LEGACY_SEEDED_BOOKING_ID_REGEX =
@@ -1529,6 +1574,7 @@ export async function createFirestoreBooking(
     patientNationalId?: string;
     patientAge?: number;
     doctorName: string;
+    specialty?: string;
     chairNumber: string;
     date: string;
     timeSlot: string;
@@ -1570,6 +1616,7 @@ export async function createFirestoreBooking(
   if (typeof payload.patientAge === 'number' && !Number.isNaN(payload.patientAge)) {
     docData.patientAge = Math.max(0, Math.min(120, payload.patientAge));
   }
+  if (payload.specialty?.trim()) docData.specialty = clip(payload.specialty, 100);
   if (payload.visitType) docData.visitType = payload.visitType;
   if (payload.treatmentSite?.trim()) docData.treatmentSite = clip(payload.treatmentSite, 120);
   if (payload.treatmentTeeth && payload.treatmentTeeth.length > 0) {
@@ -1591,6 +1638,7 @@ export async function createFirestoreBooking(
     patientNationalId: docData.patientNationalId as string | undefined,
     patientAge: docData.patientAge as number | undefined,
     doctorName: String(docData.doctorName),
+    specialty: docData.specialty as string | undefined,
     chairNumber: String(docData.chairNumber),
     date: String(docData.date),
     timeSlot: String(docData.timeSlot),
@@ -1623,6 +1671,7 @@ export async function updateFirestoreBooking(
     treatmentSite: string;
     treatmentTeeth: number[];
     treatmentColor: string;
+    specialty: string;
     xrayImages: XrayImageItem[];
     whatsappReminderSent: boolean;
     whatsappReminderSentAt: string;
@@ -1662,6 +1711,10 @@ export async function updateFirestoreBooking(
   }
   if (typeof updates.treatmentColor === 'string') {
     cleanUpdates.treatmentColor = clip(updates.treatmentColor, 20);
+  }
+  if (typeof updates.specialty === 'string') {
+    const cleanSpec = clip(updates.specialty, 100);
+    cleanUpdates.specialty = cleanSpec ? cleanSpec : deleteField();
   }
   if (updates.xrayImages !== undefined) {
     cleanUpdates.xrayImages = sanitizeXrayImages(updates.xrayImages);
@@ -2514,3 +2567,591 @@ export async function saveDailySummarySettings(
     );
   }
 }
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function mapDocToClinicDoctorMember(
+  d: QueryDocumentSnapshot<DocumentData>
+): ClinicDoctorMember {
+  const data = d.data();
+  return {
+    id: String(data.id || d.id),
+    clinicOwnerId: String(data.clinicOwnerId || ''),
+    clinicName: String(data.clinicName || ''),
+    name: String(data.name || ''),
+    email: String(data.email || ''),
+    specialty: String(data.specialty || 'أسنان'),
+    phone:
+      typeof data.phone === 'string' && data.phone.trim() ? data.phone.trim() : undefined,
+    chairNumber:
+      typeof data.chairNumber === 'string' && data.chairNumber.trim()
+        ? data.chairNumber.trim()
+        : undefined,
+    memberUid:
+      typeof data.memberUid === 'string' && data.memberUid.trim()
+        ? data.memberUid.trim()
+        : undefined,
+    createdAt: toIsoTimestamp(data.createdAt),
+    updatedAt: data.updatedAt ? toIsoTimestamp(data.updatedAt) : undefined,
+  };
+}
+
+export function subscribeClinicDoctors(
+  clinicOwnerId: string,
+  onUpdate: (doctors: ClinicDoctorMember[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'clinicDoctors'),
+    where('clinicOwnerId', '==', clinicOwnerId),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const doctors = snap.docs
+        .map(mapDocToClinicDoctorMember)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      onUpdate(doctors);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'clinicDoctors')
+  );
+}
+
+export async function upsertFirestoreClinicDoctor(
+  clinicOwnerId: string,
+  clinicName: string,
+  payload: {
+    id?: string;
+    name: string;
+    email: string;
+    specialty: string;
+    phone?: string;
+    chairNumber?: string;
+  }
+): Promise<ClinicDoctorMember> {
+  const cleanName = clip(payload.name, 120);
+  const cleanEmail = payload.email.trim().toLowerCase();
+  const cleanSpecialty = clip(payload.specialty, 100);
+  const cleanClinicName = clip(clinicName, 140, 'العيادة');
+  const cleanPhone = clip(payload.phone, 30, '');
+  const cleanChair = clip(payload.chairNumber, 60, '');
+
+  if (!cleanName) {
+    throw new Error('يُرجى إدخال اسم الطبيب.');
+  }
+  if (!EMAIL_PATTERN.test(cleanEmail) || cleanEmail.length > 160) {
+    throw new Error('صيغة البريد الإلكتروني للطبيب غير صحيحة.');
+  }
+  if (!cleanSpecialty) {
+    throw new Error('يُرجى تحديد التخصص الطبي للطبيب.');
+  }
+
+  const isUpdate = Boolean(payload.id?.trim());
+  const id = isUpdate
+    ? sanitizeId(payload.id!)
+    : sanitizeId(
+        `cdoc_${uidPrefix(clinicOwnerId)}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+      );
+  const docRef = doc(db, 'clinicDoctors', id);
+
+  try {
+    if (isUpdate) {
+      await updateDoc(docRef, {
+        clinicName: cleanClinicName,
+        name: cleanName,
+        email: cleanEmail,
+        specialty: cleanSpecialty,
+        phone: cleanPhone,
+        chairNumber: cleanChair,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        id,
+        clinicOwnerId,
+        clinicName: cleanClinicName,
+        name: cleanName,
+        email: cleanEmail,
+        specialty: cleanSpecialty,
+        phone: cleanPhone,
+        chairNumber: cleanChair,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      isUpdate ? OperationType.UPDATE : OperationType.CREATE,
+      `clinicDoctors/${id}`
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  return {
+    id,
+    clinicOwnerId,
+    clinicName: cleanClinicName,
+    name: cleanName,
+    email: cleanEmail,
+    specialty: cleanSpecialty,
+    phone: cleanPhone || undefined,
+    chairNumber: cleanChair || undefined,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export async function deleteFirestoreClinicDoctor(
+  member: Pick<ClinicDoctorMember, 'id' | 'clinicOwnerId' | 'memberUid'>
+): Promise<void> {
+  const safeId = sanitizeId(member.id);
+  try {
+    await deleteDoc(doc(db, 'clinicDoctors', safeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `clinicDoctors/${safeId}`);
+  }
+
+  if (member.memberUid?.trim()) {
+    const membershipId = sanitizeId(`${member.clinicOwnerId}_${member.memberUid.trim()}`);
+    try {
+      await deleteDoc(doc(db, 'clinicMemberships', membershipId));
+    } catch {
+      // Non-fatal if membership was already absent
+    }
+  }
+}
+
+const VALID_BLOOD_TYPES: ReadonlySet<string> = new Set([
+  'A+',
+  'A-',
+  'B+',
+  'B-',
+  'AB+',
+  'AB-',
+  'O+',
+  'O-',
+  'غير محدد',
+]);
+
+function mapDocToPatientProfile(
+  d: QueryDocumentSnapshot<DocumentData>
+): PatientGeneralProfile {
+  const data = d.data();
+  return {
+    id: String(data.id || d.id),
+    ownerId: String(data.ownerId || ''),
+    patientKey: String(data.patientKey || ''),
+    patientName: String(data.patientName || ''),
+    patientPhone: String(data.patientPhone || ''),
+    patientNationalId:
+      typeof data.patientNationalId === 'string' && data.patientNationalId.trim()
+        ? data.patientNationalId.trim()
+        : undefined,
+    patientAge: typeof data.patientAge === 'number' ? data.patientAge : undefined,
+    gender:
+      data.gender === 'ذكر' || data.gender === 'أنثى'
+        ? (data.gender as PatientGender)
+        : undefined,
+    bloodType:
+      typeof data.bloodType === 'string' && VALID_BLOOD_TYPES.has(data.bloodType)
+        ? (data.bloodType as BloodType)
+        : undefined,
+    allergies:
+      typeof data.allergies === 'string' && data.allergies.trim() ? data.allergies : undefined,
+    chronicDiseases:
+      typeof data.chronicDiseases === 'string' && data.chronicDiseases.trim()
+        ? data.chronicDiseases
+        : undefined,
+    currentMedications:
+      typeof data.currentMedications === 'string' && data.currentMedications.trim()
+        ? data.currentMedications
+        : undefined,
+    emergencyContact:
+      typeof data.emergencyContact === 'string' && data.emergencyContact.trim()
+        ? data.emergencyContact
+        : undefined,
+    generalNotes:
+      typeof data.generalNotes === 'string' && data.generalNotes.trim()
+        ? data.generalNotes
+        : undefined,
+    createdAt: toIsoTimestamp(data.createdAt),
+    updatedAt: data.updatedAt ? toIsoTimestamp(data.updatedAt) : undefined,
+  };
+}
+
+export function subscribePatientProfiles(
+  clinicOwnerId: string,
+  onUpdate: (profiles: PatientGeneralProfile[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'patientProfiles'),
+    where('ownerId', '==', clinicOwnerId),
+    limit(250)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map(mapDocToPatientProfile));
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'patientProfiles')
+  );
+}
+
+export async function upsertFirestorePatientProfile(
+  clinicOwnerId: string,
+  payload: {
+    patientKey: string;
+    patientName: string;
+    patientPhone: string;
+    patientNationalId?: string;
+    patientAge?: number;
+    gender?: PatientGender;
+    bloodType?: BloodType;
+    allergies?: string;
+    chronicDiseases?: string;
+    currentMedications?: string;
+    emergencyContact?: string;
+    generalNotes?: string;
+  }
+): Promise<PatientGeneralProfile> {
+  const cleanKey = clip(payload.patientKey, 140);
+  const cleanName = clip(payload.patientName, 120);
+  const cleanPhone = clip(payload.patientPhone, 30);
+  if (!cleanKey || !cleanName || !cleanPhone) {
+    throw new Error('يُرجى إدخال اسم المريض ورقم الهاتف.');
+  }
+
+  const id = sanitizeId(`pat_${uidPrefix(clinicOwnerId)}_${stableAsciiHash(cleanKey)}`);
+  const docRef = doc(db, 'patientProfiles', id);
+
+  let existsAlready = false;
+  try {
+    const existingSnap = await getDoc(docRef);
+    existsAlready = existingSnap.exists();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `patientProfiles/${id}`);
+  }
+
+  const cleanNationalId = clip(payload.patientNationalId, 30);
+  const cleanAllergies = clip(payload.allergies, 400);
+  const cleanChronic = clip(payload.chronicDiseases, 400);
+  const cleanMeds = clip(payload.currentMedications, 400);
+  const cleanEmergency = clip(payload.emergencyContact, 120);
+  const cleanNotes = clip(payload.generalNotes, 1000);
+  const hasAge =
+    typeof payload.patientAge === 'number' &&
+    !Number.isNaN(payload.patientAge) &&
+    payload.patientAge >= 0 &&
+    payload.patientAge <= 120;
+  const cleanGender =
+    payload.gender === 'ذكر' || payload.gender === 'أنثى' ? payload.gender : undefined;
+  const cleanBlood =
+    payload.bloodType && VALID_BLOOD_TYPES.has(payload.bloodType)
+      ? payload.bloodType
+      : undefined;
+
+  try {
+    if (existsAlready) {
+      const updatePayload: Record<string, unknown> = {
+        patientName: cleanName,
+        patientPhone: cleanPhone,
+        patientNationalId: cleanNationalId,
+        allergies: cleanAllergies,
+        chronicDiseases: cleanChronic,
+        currentMedications: cleanMeds,
+        emergencyContact: cleanEmergency,
+        generalNotes: cleanNotes,
+        updatedAt: serverTimestamp(),
+      };
+      updatePayload.patientAge = hasAge ? Math.round(payload.patientAge!) : deleteField();
+      updatePayload.gender = cleanGender ? cleanGender : deleteField();
+      updatePayload.bloodType = cleanBlood ? cleanBlood : deleteField();
+      await updateDoc(docRef, updatePayload);
+    } else {
+      const createPayload: Record<string, unknown> = {
+        id,
+        ownerId: clinicOwnerId,
+        patientKey: cleanKey,
+        patientName: cleanName,
+        patientPhone: cleanPhone,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (cleanNationalId) createPayload.patientNationalId = cleanNationalId;
+      if (hasAge) createPayload.patientAge = Math.round(payload.patientAge!);
+      if (cleanGender) createPayload.gender = cleanGender;
+      if (cleanBlood) createPayload.bloodType = cleanBlood;
+      if (cleanAllergies) createPayload.allergies = cleanAllergies;
+      if (cleanChronic) createPayload.chronicDiseases = cleanChronic;
+      if (cleanMeds) createPayload.currentMedications = cleanMeds;
+      if (cleanEmergency) createPayload.emergencyContact = cleanEmergency;
+      if (cleanNotes) createPayload.generalNotes = cleanNotes;
+      await setDoc(docRef, createPayload);
+    }
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      existsAlready ? OperationType.UPDATE : OperationType.CREATE,
+      `patientProfiles/${id}`
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  return {
+    id,
+    ownerId: clinicOwnerId,
+    patientKey: cleanKey,
+    patientName: cleanName,
+    patientPhone: cleanPhone,
+    patientNationalId: cleanNationalId || undefined,
+    patientAge: hasAge ? Math.round(payload.patientAge!) : undefined,
+    gender: cleanGender,
+    bloodType: cleanBlood,
+    allergies: cleanAllergies || undefined,
+    chronicDiseases: cleanChronic || undefined,
+    currentMedications: cleanMeds || undefined,
+    emergencyContact: cleanEmergency || undefined,
+    generalNotes: cleanNotes || undefined,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+function mapDocToPatientSpecialtyFile(
+  d: QueryDocumentSnapshot<DocumentData>
+): PatientSpecialtyFile {
+  const data = d.data();
+  const status: SpecialtyFileStatus =
+    data.status === 'متابعة' || data.status === 'مكتمل' ? data.status : 'نشط';
+  return {
+    id: String(data.id || d.id),
+    ownerId: String(data.ownerId || ''),
+    patientKey: String(data.patientKey || ''),
+    patientName: String(data.patientName || ''),
+    patientPhone: String(data.patientPhone || ''),
+    specialty: String(data.specialty || 'أسنان'),
+    fileCode: typeof data.fileCode === 'string' && data.fileCode.trim() ? data.fileCode : undefined,
+    attendingDoctor:
+      typeof data.attendingDoctor === 'string' && data.attendingDoctor.trim()
+        ? data.attendingDoctor
+        : undefined,
+    chiefComplaint:
+      typeof data.chiefComplaint === 'string' && data.chiefComplaint.trim()
+        ? data.chiefComplaint
+        : undefined,
+    diagnosis:
+      typeof data.diagnosis === 'string' && data.diagnosis.trim() ? data.diagnosis : undefined,
+    treatmentPlan:
+      typeof data.treatmentPlan === 'string' && data.treatmentPlan.trim()
+        ? data.treatmentPlan
+        : undefined,
+    prescriptions:
+      typeof data.prescriptions === 'string' && data.prescriptions.trim()
+        ? data.prescriptions
+        : undefined,
+    specialtyMetrics:
+      typeof data.specialtyMetrics === 'string' && data.specialtyMetrics.trim()
+        ? data.specialtyMetrics
+        : undefined,
+    clinicalNotes:
+      typeof data.clinicalNotes === 'string' && data.clinicalNotes.trim()
+        ? data.clinicalNotes
+        : undefined,
+    treatmentSite:
+      typeof data.treatmentSite === 'string' && data.treatmentSite.trim()
+        ? data.treatmentSite
+        : undefined,
+    treatmentTeeth: Array.isArray(data.treatmentTeeth)
+      ? sanitizeTeeth(data.treatmentTeeth as number[])
+      : undefined,
+    treatmentColor:
+      typeof data.treatmentColor === 'string' && data.treatmentColor.trim()
+        ? data.treatmentColor
+        : undefined,
+    lastVisitDate:
+      typeof data.lastVisitDate === 'string' && data.lastVisitDate.trim()
+        ? data.lastVisitDate
+        : undefined,
+    status,
+    createdAt: toIsoTimestamp(data.createdAt),
+    updatedAt: data.updatedAt ? toIsoTimestamp(data.updatedAt) : undefined,
+  };
+}
+
+export function subscribePatientSpecialtyFiles(
+  clinicOwnerId: string,
+  onUpdate: (files: PatientSpecialtyFile[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'patientSpecialtyFiles'),
+    where('ownerId', '==', clinicOwnerId),
+    limit(300)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const files = snap.docs
+        .map(mapDocToPatientSpecialtyFile)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      onUpdate(files);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'patientSpecialtyFiles')
+  );
+}
+
+export async function upsertFirestorePatientSpecialtyFile(
+  clinicOwnerId: string,
+  payload: {
+    id?: string;
+    patientKey: string;
+    patientName: string;
+    patientPhone: string;
+    specialty: string;
+    fileCode?: string;
+    attendingDoctor?: string;
+    chiefComplaint?: string;
+    diagnosis?: string;
+    treatmentPlan?: string;
+    prescriptions?: string;
+    specialtyMetrics?: string;
+    clinicalNotes?: string;
+    treatmentSite?: string;
+    treatmentTeeth?: number[];
+    treatmentColor?: string;
+    lastVisitDate?: string;
+    status: SpecialtyFileStatus;
+  }
+): Promise<PatientSpecialtyFile> {
+  const cleanKey = clip(payload.patientKey, 140);
+  const cleanName = clip(payload.patientName, 120);
+  const cleanPhone = clip(payload.patientPhone, 30);
+  const cleanSpecialty = clip(payload.specialty, 100);
+  if (!cleanKey || !cleanName || !cleanPhone || !cleanSpecialty) {
+    throw new Error('يُرجى تحديد بيانات المريض والتخصص الطبي.');
+  }
+
+  const normalizedSpecKey = cleanSpecialty.toLowerCase().replace(/\s+/g, ' ').trim();
+  const id = payload.id?.trim()
+    ? sanitizeId(payload.id)
+    : sanitizeId(
+        `psf_${uidPrefix(clinicOwnerId)}_${stableAsciiHash(`${cleanKey}::${normalizedSpecKey}`)}`
+      );
+  const docRef = doc(db, 'patientSpecialtyFiles', id);
+
+  let existsAlready = false;
+  try {
+    const existingSnap = await getDoc(docRef);
+    existsAlready = existingSnap.exists();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `patientSpecialtyFiles/${id}`);
+  }
+
+  const cleanFileCode = clip(
+    payload.fileCode || `SP-${stableAsciiHash(`${cleanKey}:${cleanSpecialty}`).slice(0, 6).toUpperCase()}`,
+    40
+  );
+  const cleanDoctor = clip(payload.attendingDoctor, 140);
+  const cleanComplaint = clip(payload.chiefComplaint, 500);
+  const cleanDiagnosis = clip(payload.diagnosis, 600);
+  const cleanPlan = clip(payload.treatmentPlan, 1000);
+  const cleanPrescriptions = clip(payload.prescriptions, 800);
+  const cleanMetrics = clip(payload.specialtyMetrics, 600);
+  const cleanNotes = clip(payload.clinicalNotes, 1000);
+  const cleanTreatmentSite = clip(payload.treatmentSite, 120);
+  const cleanTreatmentTeeth = sanitizeTeeth(payload.treatmentTeeth);
+  const cleanTreatmentColor = clip(payload.treatmentColor, 20);
+  const cleanLastVisit = clip(payload.lastVisitDate, 20);
+  const status: SpecialtyFileStatus =
+    payload.status === 'متابعة' || payload.status === 'مكتمل' ? payload.status : 'نشط';
+
+  try {
+    if (existsAlready) {
+      await updateDoc(docRef, {
+        patientName: cleanName,
+        patientPhone: cleanPhone,
+        specialty: cleanSpecialty,
+        fileCode: cleanFileCode,
+        attendingDoctor: cleanDoctor,
+        chiefComplaint: cleanComplaint,
+        diagnosis: cleanDiagnosis,
+        treatmentPlan: cleanPlan,
+        prescriptions: cleanPrescriptions,
+        specialtyMetrics: cleanMetrics,
+        clinicalNotes: cleanNotes,
+        treatmentSite: cleanTreatmentSite,
+        treatmentTeeth: cleanTreatmentTeeth,
+        treatmentColor: cleanTreatmentColor,
+        lastVisitDate: cleanLastVisit,
+        status,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const createPayload: Record<string, unknown> = {
+        id,
+        ownerId: clinicOwnerId,
+        patientKey: cleanKey,
+        patientName: cleanName,
+        patientPhone: cleanPhone,
+        specialty: cleanSpecialty,
+        fileCode: cleanFileCode,
+        status,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (cleanDoctor) createPayload.attendingDoctor = cleanDoctor;
+      if (cleanComplaint) createPayload.chiefComplaint = cleanComplaint;
+      if (cleanDiagnosis) createPayload.diagnosis = cleanDiagnosis;
+      if (cleanPlan) createPayload.treatmentPlan = cleanPlan;
+      if (cleanPrescriptions) createPayload.prescriptions = cleanPrescriptions;
+      if (cleanMetrics) createPayload.specialtyMetrics = cleanMetrics;
+      if (cleanNotes) createPayload.clinicalNotes = cleanNotes;
+      if (cleanTreatmentSite) createPayload.treatmentSite = cleanTreatmentSite;
+      if (cleanTreatmentTeeth.length > 0) createPayload.treatmentTeeth = cleanTreatmentTeeth;
+      if (cleanTreatmentColor) createPayload.treatmentColor = cleanTreatmentColor;
+      if (cleanLastVisit) createPayload.lastVisitDate = cleanLastVisit;
+      await setDoc(docRef, createPayload);
+    }
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      existsAlready ? OperationType.UPDATE : OperationType.CREATE,
+      `patientSpecialtyFiles/${id}`
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  return {
+    id,
+    ownerId: clinicOwnerId,
+    patientKey: cleanKey,
+    patientName: cleanName,
+    patientPhone: cleanPhone,
+    specialty: cleanSpecialty,
+    fileCode: cleanFileCode || undefined,
+    attendingDoctor: cleanDoctor || undefined,
+    chiefComplaint: cleanComplaint || undefined,
+    diagnosis: cleanDiagnosis || undefined,
+    treatmentPlan: cleanPlan || undefined,
+    prescriptions: cleanPrescriptions || undefined,
+    specialtyMetrics: cleanMetrics || undefined,
+    clinicalNotes: cleanNotes || undefined,
+    treatmentSite: cleanTreatmentSite || undefined,
+    treatmentTeeth: cleanTreatmentTeeth.length > 0 ? cleanTreatmentTeeth : undefined,
+    treatmentColor: cleanTreatmentColor || undefined,
+    lastVisitDate: cleanLastVisit || undefined,
+    status,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export async function deleteFirestorePatientSpecialtyFile(fileId: string): Promise<void> {
+  const safeId = sanitizeId(fileId);
+  try {
+    await deleteDoc(doc(db, 'patientSpecialtyFiles', safeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `patientSpecialtyFiles/${safeId}`);
+  }
+}
+

@@ -48,6 +48,18 @@
           "type": "string",
           "enum": ["maintenance", "lab"]
         },
+        "invitedClinicOwnerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Approved clinic owner UID that this doctor joined via verified email invitation"
+        },
+        "invitedClinicName": {
+          "type": "string",
+          "maxLength": 140,
+          "description": "Display name of the clinic that invited this doctor"
+        },
         "approvalStatus": {
           "type": "string",
           "enum": ["pending", "approved", "rejected"]
@@ -146,6 +158,12 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 140
+        },
+        "specialty": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Medical specialty associated with the booking"
         },
         "chairNumber": {
           "type": "string",
@@ -973,6 +991,344 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ClinicDoctorMember": {
+      "title": "ClinicDoctorMember",
+      "description": "Doctor roster entry managed in a clinic profile, associated by the doctor's email",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clinicOwnerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clinicName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "specialty": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "chairNumber": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "memberUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "clinicOwnerId",
+        "clinicName",
+        "name",
+        "email",
+        "specialty",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClinicMembership": {
+      "title": "ClinicMembership",
+      "description": "Verified membership link between a clinic owner UID and an invited doctor UID",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clinicOwnerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clinicDoctorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clinicName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "doctorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "specialty": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "clinicOwnerId",
+        "memberUid",
+        "clinicDoctorId",
+        "clinicName",
+        "doctorName",
+        "specialty",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PatientGeneralProfile": {
+      "title": "PatientGeneralProfile",
+      "description": "General patient demographic and baseline medical profile shared across clinic specialties",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "patientKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "patientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "patientPhone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "patientNationalId": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "patientAge": {
+          "type": "number"
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["ذكر", "أنثى"]
+        },
+        "bloodType": {
+          "type": "string",
+          "enum": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-", "غير محدد"]
+        },
+        "allergies": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "chronicDiseases": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "currentMedications": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "emergencyContact": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "generalNotes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "patientKey",
+        "patientName",
+        "patientPhone",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PatientSpecialtyFile": {
+      "title": "PatientSpecialtyFile",
+      "description": "Dedicated medical specialty clinical file per patient within a clinic",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "patientKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "patientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "patientPhone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "specialty": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "fileCode": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "attendingDoctor": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "chiefComplaint": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "diagnosis": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "treatmentPlan": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "prescriptions": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "specialtyMetrics": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "clinicalNotes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "treatmentSite": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "treatmentTeeth": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 11,
+            "maximum": 85
+          },
+          "maxItems": 32
+        },
+        "treatmentColor": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "lastVisitDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "status": {
+          "type": "string",
+          "enum": ["نشط", "متابعة", "مكتمل"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "patientKey",
+        "patientName",
+        "patientPhone",
+        "specialty",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -987,6 +1343,22 @@
     "/users/{userId}/notificationSettings/{settingId}": {
       "schema": { "$ref": "#/entities/NotificationSettings" },
       "description": "Per-doctor automated daily appointment summary notification settings and last delivery state"
+    },
+    "/clinicDoctors/{memberId}": {
+      "schema": { "$ref": "#/entities/ClinicDoctorMember" },
+      "description": "Doctors added to a clinic profile by email, managed by the clinic owner"
+    },
+    "/clinicMemberships/{membershipId}": {
+      "schema": { "$ref": "#/entities/ClinicMembership" },
+      "description": "Verified clinic membership links claimed by invited doctors"
+    },
+    "/patientProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/PatientGeneralProfile" },
+      "description": "Patient general medical and demographic profiles scoped by clinic ownerId"
+    },
+    "/patientSpecialtyFiles/{fileId}": {
+      "schema": { "$ref": "#/entities/PatientSpecialtyFile" },
+      "description": "Per-specialty patient medical records scoped by clinic ownerId"
     },
     "/bookings/{bookingId}": {
       "schema": { "$ref": "#/entities/PatientBooking" },

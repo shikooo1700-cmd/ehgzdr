@@ -15,6 +15,7 @@ interface BottomClinicDockProps {
   currentUser: AuthUser;
   activeSection: NavSection;
   alertCount?: number;
+  clinicDoctorsCount?: number;
   onNavigate: (section: NavSection) => void;
   onOpenProfile: () => void;
   onOpenUpgrade: () => void;
@@ -25,6 +26,7 @@ export function BottomClinicDock({
   currentUser,
   activeSection,
   alertCount = 0,
+  clinicDoctorsCount = 0,
   onNavigate,
   onOpenProfile,
   onOpenUpgrade,
@@ -75,11 +77,15 @@ export function BottomClinicDock({
     },
   ];
 
+  const totalClinicDoctors = clinicDoctorsCount + 1;
   const sideItemsLeft = [
     {
-      id: 'personal-profile',
-      title: 'الملف الشخصي',
-      subtitle: currentUser.fullName,
+      id: 'clinic-profile',
+      title: 'ملف العيادة',
+      subtitle:
+        clinicDoctorsCount > 0
+          ? `${currentUser.entityName} · ${totalClinicDoctors} أطباء`
+          : currentUser.entityName || currentUser.fullName,
       icon: UserCheck,
       active: false,
       onClick: onOpenProfile,

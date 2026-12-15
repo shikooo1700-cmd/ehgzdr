@@ -25,9 +25,15 @@ import {
   CHAIRS_LIST,
   DOCTORS_DIRECTORY,
   DOCTORS_LIST,
+  MEDICAL_SPECIALTIES,
 } from '../data/seedData.ts';
 import { useCurrentDateIso } from '../utils/dateSync.ts';
-import type { DoctorProfile, PatientBooking, VisitType } from '../types/dental.ts';
+import type {
+  ClinicDoctorMember,
+  DoctorProfile,
+  PatientBooking,
+  VisitType,
+} from '../types/dental.ts';
 import {
   DEFAULT_TREATMENT_COLOR,
   DentalChartPickerModal,
@@ -81,6 +87,29 @@ interface PatientFileSummary {
   visitsCount: number;
 }
 
+function inferSpecialtyFromDoctor(
+  docLabel: string,
+  clinicDocs: ClinicDoctorMember[],
+  fallback?: string
+): string {
+  const clean = docLabel.trim();
+  if (!clean) return fallback?.trim() || '';
+  const found = DOCTORS_DIRECTORY.find(
+    (d) => d.fullLabel === clean || d.name === clean
+  );
+  if (found?.specialty) return found.specialty;
+  const member = clinicDocs.find((m) => {
+    const label = m.specialty ? `${m.name} — ${m.specialty}` : m.name;
+    return label === clean || m.name === clean;
+  });
+  if (member?.specialty) return member.specialty;
+  if (clean.includes('—')) {
+    const part = clean.split('—')[1]?.trim();
+    if (part) return part;
+  }
+  return fallback?.trim() || '';
+}
+
 interface BookingModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -91,6 +120,7 @@ interface BookingModalProps {
     patientNationalId?: string;
     patientAge?: number;
     doctorName: string;
+    specialty?: string;
   } | null;
   prefillDoctor?: {
     doctorName: string;
@@ -108,6 +138,7 @@ interface BookingModalProps {
     patientNationalId?: string;
     patientAge?: number;
     doctorName: string;
+    specialty?: string;
     chairNumber: string;
     date: string;
     timeSlot: string;
@@ -124,6 +155,8 @@ interface BookingModalProps {
   onTriggerWhatsAppReminder?: (booking: PatientBooking) => void;
   defaultDate?: string;
   defaultDoctorName?: string;
+  defaultDoctorSpecialty?: string;
+  clinicDoctors?: ClinicDoctorMember[];
 }
 
 export function BookingModal({
@@ -137,6 +170,8 @@ export function BookingModal({
   onTriggerWhatsAppReminder,
   defaultDate,
   defaultDoctorName,
+  defaultDoctorSpecialty,
+  clinicDoctors = [],
 }: BookingModalProps) {
   const { todayIso, tomorrowIso } = useCurrentDateIso();
   const effectiveDefaultDate = defaultDate || todayIso;
@@ -151,10 +186,16 @@ export function BookingModal({
       list.push(clean);
     };
     addDoc(defaultDoctorName);
+    for (const member of clinicDoctors) {
+      const label = member.specialty
+        ? `${member.name} — ${member.specialty}`
+        : member.name;
+      addDoc(label);
+    }
     for (const d of DOCTORS_LIST) addDoc(d);
     for (const b of existingBookings) addDoc(b.doctorName);
     return list;
-  }, [defaultDoctorName, existingBookings]);
+  }, [defaultDoctorName, clinicDoctors, existingBookings]);
 
   const [bookingChannel, setBookingChannel] = useState<'website' | 'clinic'>('website');
   const [copiedPhone, setCopiedPhone] = useState(false);
@@ -167,8 +208,16 @@ export function BookingModal({
       prefillDoctor?.doctorName ||
       prefillPatient?.doctorName ||
       defaultDoctorName ||
+      (clinicDoctors[0]
+        ? clinicDoctors[0].specialty
+          ? `${clinicDoctors[0].name} — ${clinicDoctors[0].specialty}`
+          : clinicDoctors[0].name
+        : '') ||
       DOCTORS_LIST[0] ||
       ''
+  );
+  const [specialty, setSpecialty] = useState(
+    () => prefillPatient?.specialty || prefillDoctor?.clinicProfile?.specialty || defaultDoctorSpecialty || ''
   );
   const [chairNumber, setChairNumber] = useState(CHAIRS_LIST[0]);
   const [date, setDate] = useState(effectiveDefaultDate);
@@ -362,6 +411,14 @@ export function BookingModal({
         setDoctorName(prefillPatient.doctorName);
         initialDoctor = prefillPatient.doctorName;
       }
+      setSpecialty(
+        prefillPatient.specialty?.trim() ||
+          inferSpecialtyFromDoctor(
+            prefillPatient.doctorName || initialDoctor,
+            clinicDoctors,
+            defaultDoctorSpecialty
+          )
+      );
       setDate(effectiveDefaultDate);
       setVisitType('متابعة');
       setTreatmentCost('800');
@@ -374,6 +431,10 @@ export function BookingModal({
       setLinkedPatientKey(null);
       setDoctorName(prefillDoctor.doctorName);
       initialDoctor = prefillDoctor.doctorName;
+      setSpecialty(
+        prefillDoctor.clinicProfile?.specialty?.trim() ||
+          inferSpecialtyFromDoctor(prefillDoctor.doctorName, clinicDoctors, defaultDoctorSpecialty)
+      );
       if (prefillDoctor.chairNumber && CHAIRS_LIST.includes(prefillDoctor.chairNumber)) {
         setChairNumber(prefillDoctor.chairNumber);
         initialChair = prefillDoctor.chairNumber;
@@ -396,6 +457,9 @@ export function BookingModal({
         setDoctorName(fallbackDoc);
         initialDoctor = fallbackDoc;
       }
+      setSpecialty(
+        inferSpecialtyFromDoctor(initialDoctor || fallbackDoc, clinicDoctors, defaultDoctorSpecialty)
+      );
       setDate(effectiveDefaultDate);
       setPatientNationalId('');
       setVisitType('كشف جديد');
@@ -476,12 +540,17 @@ export function BookingModal({
 
     setSubmitting(true);
     try {
+      const resolvedSpecialty =
+        specialty.trim() ||
+        inferSpecialtyFromDoctor(doctorName, clinicDoctors, defaultDoctorSpecialty) ||
+        undefined;
       const created = await onSubmit({
         patientName: patientName.trim(),
         patientPhone: patientPhone.trim(),
         patientNationalId: patientNationalId.trim() || undefined,
         patientAge: patientAge ? Number(patientAge) : undefined,
         doctorName,
+        specialty: resolvedSpecialty,
         chairNumber,
         date,
         timeSlot,
@@ -499,6 +568,7 @@ export function BookingModal({
       setPatientPhone('');
       setPatientNationalId('');
       setPatientAge('');
+      setSpecialty(defaultDoctorSpecialty || '');
       setTreatmentSite('');
       setTreatmentTeeth([]);
       setTreatmentColor(DEFAULT_TREATMENT_COLOR);
@@ -962,12 +1032,28 @@ export function BookingModal({
                   onChange={(e) => {
                     const nextDoc = e.target.value;
                     setDoctorName(nextDoc);
+                    const inferredSpec = inferSpecialtyFromDoctor(
+                      nextDoc,
+                      clinicDoctors,
+                      defaultDoctorSpecialty
+                    );
+                    if (inferredSpec && !prefillPatient?.specialty) {
+                      setSpecialty(inferredSpec);
+                    }
                     const found = DOCTORS_DIRECTORY.find((d) => d.fullLabel === nextDoc);
                     if (found) {
                       if (CHAIRS_LIST.includes(found.chairNumber)) {
                         setChairNumber(found.chairNumber);
                       }
                       setTreatmentCost(String(found.consultationFee));
+                      return;
+                    }
+                    const clinicMember = clinicDoctors.find((m) => {
+                      const label = m.specialty ? `${m.name} — ${m.specialty}` : m.name;
+                      return label === nextDoc || m.name === nextDoc;
+                    });
+                    if (clinicMember?.chairNumber && CHAIRS_LIST.includes(clinicMember.chairNumber)) {
+                      setChairNumber(clinicMember.chairNumber);
                     }
                   }}
                   className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-all focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/15"
@@ -977,7 +1063,7 @@ export function BookingModal({
                     : availableDoctors
                   ).map((doc) => (
                     <option key={doc} value={doc}>
-                      {doc.split('—')[0].trim()}
+                      {doc}
                     </option>
                   ))}
                 </select>
@@ -1009,6 +1095,31 @@ export function BookingModal({
                 ))}
               </select>
             </div>
+
+            {!isPatientBooking && (
+              <div className="sm:col-span-2">
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  التخصص الطبي للزيارة (لربط الزيارة بملف التخصص الخاص بالمريض)
+                </label>
+                <select
+                  value={specialty}
+                  onChange={(e) => setSpecialty(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2 text-xs font-medium text-slate-900 outline-none transition-all focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/15"
+                >
+                  <option value="">تحديد تلقائي حسب تخصص الطبيب</option>
+                  {Array.from(
+                    new Set([
+                      ...(specialty ? [specialty] : []),
+                      ...MEDICAL_SPECIALTIES,
+                    ])
+                  ).map((spec) => (
+                    <option key={spec} value={spec}>
+                      {spec}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           {/* Date & Time Slots Surface */}

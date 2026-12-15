@@ -1,6 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
-  AlertTriangle,
   Building2,
   CheckCircle2,
   Clock,
@@ -13,14 +12,12 @@ import {
   Pencil,
   ShieldCheck,
   Stethoscope,
-  Trash2,
   UserCheck,
   UserPlus,
   Wrench,
   X,
 } from 'lucide-react';
 import { COMPANY_TARGET_SPECIALTIES, MEDICAL_SPECIALTIES } from '../data/seedData.ts';
-import { ACCOUNT_REAUTH_PASSWORD_REQUIRED } from '../services/firestoreSync.ts';
 import type { AuthUser, ClinicType, NavSection, UserRole } from '../types/dental.ts';
 import type { RequestsTab } from './RequestsTracker.tsx';
 
@@ -65,7 +62,6 @@ interface AccountSidePanelProps {
   initialRole: UserRole;
   currentUser: AuthUser | null;
   authNotice?: string;
-  usesPasswordAuth?: boolean;
   onClose: () => void;
   onLogout: () => Promise<void>;
   onGoogleSignIn: (options: GoogleSignInOptions) => Promise<void>;
@@ -80,8 +76,9 @@ interface AccountSidePanelProps {
     targetSpecialty?: string;
     companyType?: 'maintenance' | 'lab';
   }) => Promise<void>;
-  onDeleteAccount?: (password?: string) => Promise<void>;
   isCloudSynced?: boolean;
+  clinicDoctorsCount?: number;
+  onOpenClinicProfile?: () => void;
   onNavigateWorkspace: (section: NavSection, reqTab?: RequestsTab) => void;
 }
 
@@ -172,15 +169,15 @@ export function AccountSidePanel({
   initialRole,
   currentUser,
   authNotice = '',
-  usesPasswordAuth = false,
   onClose,
   onLogout,
   onGoogleSignIn,
   onEmailSignIn,
   onEmailRegister,
   onUpdateProfile,
-  onDeleteAccount,
   isCloudSynced = false,
+  clinicDoctorsCount = 0,
+  onOpenClinicProfile,
   onNavigateWorkspace,
 }: AccountSidePanelProps) {
   const [authMode, setAuthMode] = useState<AuthPortalMode>('login');
@@ -218,12 +215,6 @@ export function AccountSidePanel({
   const [profileSuccess, setProfileSuccess] = useState('');
   const [profileError, setProfileError] = useState('');
 
-  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
-  const [deletePassword, setDeletePassword] = useState('');
-  const [needsPasswordPrompt, setNeedsPasswordPrompt] = useState(usesPasswordAuth);
-  const [deletingAccount, setDeletingAccount] = useState(false);
-  const [deleteError, setDeleteError] = useState('');
-
   useEffect(() => {
     if (isOpen) {
       setSelectedRole(
@@ -232,10 +223,6 @@ export function AccountSidePanel({
       setError('');
       setProfileError('');
       setProfileSuccess('');
-      setDeleteError('');
-      setDeleteConfirmOpen(false);
-      setDeletePassword('');
-      setNeedsPasswordPrompt(usesPasswordAuth);
       if (currentUser) {
         setEditFullName(currentUser.fullName);
         setEditEntityName(currentUser.entityName);
@@ -264,7 +251,7 @@ export function AccountSidePanel({
         setEditProfileOpen(false);
       }
     }
-  }, [isOpen, initialRole, currentUser, usesPasswordAuth]);
+  }, [isOpen, initialRole, currentUser]);
 
   if (!isOpen) return null;
 
@@ -448,30 +435,6 @@ export function AccountSidePanel({
     }
   }
 
-  async function handleDeleteAccountConfirm() {
-    if (!onDeleteAccount) return;
-    setDeleteError('');
-    if (needsPasswordPrompt && !deletePassword.trim()) {
-      setDeleteError('يُرجى إدخال كلمة المرور الحالية لتأكيد حذف الحساب.');
-      return;
-    }
-    setDeletingAccount(true);
-    try {
-      await onDeleteAccount(deletePassword.trim() || undefined);
-      onClose();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg === ACCOUNT_REAUTH_PASSWORD_REQUIRED) {
-        setNeedsPasswordPrompt(true);
-        setDeleteError('يُرجى إدخال كلمة المرور الحالية لإتمام مسح الحساب.');
-      } else {
-        setDeleteError(msg || 'تعذر مسح الحساب. يُرجى المحاولة مرة أخرى.');
-      }
-    } finally {
-      setDeletingAccount(false);
-    }
-  }
-
   return (
     <div
       className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-xs"
@@ -559,6 +522,30 @@ export function AccountSidePanel({
                 </div>
               )}
 
+              {/* Clinic Profile Shortcut for Doctors */}
+              {currentUser.role === 'doctor' && onOpenClinicProfile && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenClinicProfile();
+                  }}
+                  className="flex w-full items-center justify-between rounded-xl border border-blue-200 bg-blue-50/50 px-4 py-3 text-right transition-colors hover:bg-blue-50"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-blue-950">ملف العيادة والأطباء</p>
+                    <p className="mt-0.5 text-[11px] text-blue-800/85 tabular-nums">
+                      {clinicDoctorsCount > 0
+                        ? `${clinicDoctorsCount + 1} أطباء مسجلين · إضافة أو تعديل بالبريد`
+                        : 'إضافة أطباء آخرين بالبريد الإلكتروني'}
+                    </p>
+                  </div>
+                  <span className="shrink-0 text-xs font-semibold text-blue-700 whitespace-nowrap">
+                    فتح ملف العيادة
+                  </span>
+                </button>
+              )}
+
               {/* Edit Clinic Type / Account Profile for Doctors, Suppliers, Labs & Maintenance */}
               {currentUser.role !== 'admin' && onUpdateProfile && (
                 <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
@@ -575,7 +562,7 @@ export function AccountSidePanel({
                       <Pencil className="h-3.5 w-3.5 text-blue-700" />
                       <span>
                         {currentUser.role === 'doctor'
-                          ? 'تعديل نوع العيادة والبيانات'
+                          ? 'تعديل ملف العيادة والبيانات'
                           : currentUser.role === 'lab'
                             ? 'تعديل بيانات المعمل'
                             : currentUser.role === 'maintenance'
@@ -701,7 +688,7 @@ export function AccountSidePanel({
 
                       <div>
                         <label className="mb-1 block text-[11px] font-semibold text-slate-700">
-                          {currentUser.role === 'doctor' ? 'اسم الطبيب' : 'اسم المسؤول'}
+                          {currentUser.role === 'doctor' ? 'اسم الطبيب المسؤول' : 'اسم المسؤول'}
                         </label>
                         <input
                           type="text"
@@ -930,86 +917,6 @@ export function AccountSidePanel({
                 <LogOut className="h-4 w-4" />
                 <span>تسجيل الخروج</span>
               </button>
-
-              {currentUser.role !== 'admin' && onDeleteAccount && (
-                <div className="border-t border-slate-200 pt-3">
-                  {!deleteConfirmOpen ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDeleteConfirmOpen(true);
-                        setDeleteError('');
-                      }}
-                      className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-red-200 bg-red-50/70 px-4 py-2.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100/80"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                      <span>مسح الحساب نهائياً</span>
-                    </button>
-                  ) : (
-                    <div className="space-y-3 rounded-xl border border-red-300 bg-red-50/80 p-3.5">
-                      <div className="flex items-start gap-2">
-                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
-                        <div className="text-[11px] leading-relaxed text-red-900">
-                          <p className="font-bold">تأكيد مسح الحساب نهائياً</p>
-                          <p className="mt-0.5 text-red-800">
-                            سيتم حذف حسابك وجميع البيانات والطلبات والحجوزات المرتبطة به نهائياً دون إمكانية التراجع.
-                          </p>
-                        </div>
-                      </div>
-
-                      {deleteError && (
-                        <div className="rounded-lg border border-red-300 bg-white px-3 py-2 text-[11px] font-medium text-red-800">
-                          {deleteError}
-                        </div>
-                      )}
-
-                      {needsPasswordPrompt && (
-                        <div>
-                          <label
-                            htmlFor="side-delete-password"
-                            className="mb-1 block text-[11px] font-semibold text-red-900"
-                          >
-                            كلمة المرور الحالية للتأكيد
-                          </label>
-                          <input
-                            id="side-delete-password"
-                            type="password"
-                            dir="ltr"
-                            value={deletePassword}
-                            onChange={(e) => setDeletePassword(e.target.value)}
-                            placeholder="••••••••"
-                            className="w-full rounded-lg border border-red-300 bg-white px-3 py-2 text-left text-xs text-slate-900 outline-none focus:border-red-600"
-                          />
-                        </div>
-                      )}
-
-                      <div className="flex items-center justify-end gap-2">
-                        <button
-                          type="button"
-                          disabled={deletingAccount}
-                          onClick={() => {
-                            setDeleteConfirmOpen(false);
-                            setDeletePassword('');
-                            setDeleteError('');
-                          }}
-                          className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                        >
-                          تراجع
-                        </button>
-                        <button
-                          type="button"
-                          disabled={deletingAccount}
-                          onClick={() => void handleDeleteAccountConfirm()}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          <span>{deletingAccount ? 'جاري المسح...' : 'تأكيد المسح'}</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
           ) : (
             <>

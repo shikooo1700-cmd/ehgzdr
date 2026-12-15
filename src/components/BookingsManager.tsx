@@ -225,7 +225,7 @@ export function BookingsManager({
   const baseFilteredBookings = useMemo(() => {
     if (!effectiveSearch) return bookings;
     return bookings.filter((b) => {
-      const hay = `${b.patientName} ${b.patientPhone} ${b.procedure} ${b.timeSlot}`.toLowerCase();
+      const hay = `${b.patientName} ${b.patientPhone} ${b.procedure} ${b.timeSlot} ${b.doctorName} ${b.chairNumber} ${b.specialty ?? ''}`.toLowerCase();
       return hay.includes(effectiveSearch);
     });
   }, [bookings, effectiveSearch]);
@@ -806,6 +806,8 @@ export function BookingsManager({
                         <tr>
                           <th className="px-4 py-3.5 whitespace-nowrap">الموعد</th>
                           <th className="px-4 py-3.5 whitespace-nowrap">المريض</th>
+                          <th className="px-4 py-3.5 whitespace-nowrap">الطبيب المعالج</th>
+                          <th className="px-4 py-3.5 whitespace-nowrap">العيادة</th>
                           <th className="px-4 py-3.5 whitespace-nowrap">الإجراء</th>
                           <th className="px-4 py-3.5 whitespace-nowrap">إجراءات</th>
                         </tr>
@@ -813,6 +815,12 @@ export function BookingsManager({
                       <tbody className="divide-y divide-slate-100">
                         {dailyBookings.map((booking) => {
                           const statusMeta = getStatusBadgeMeta(booking.status);
+                          const [rawDoctorName, rawDoctorSpecialty] = booking.doctorName
+                            .split('—')
+                            .map((part) => part.trim());
+                          const doctorDisplay = rawDoctorName || 'غير محدد';
+                          const specialtyDisplay =
+                            booking.specialty?.trim() || rawDoctorSpecialty || '';
                           return (
                           <tr key={booking.id} className="transition-colors hover:bg-slate-50/80">
                             <td className="px-4 py-3.5 align-middle whitespace-nowrap">
@@ -851,6 +859,19 @@ export function BookingsManager({
                               <div className="mt-0.5 font-mono text-xs tabular-nums text-slate-500">
                                 {booking.patientPhone}
                               </div>
+                            </td>
+                            <td className="px-4 py-3.5 align-middle whitespace-nowrap">
+                              <div className="text-xs font-semibold text-slate-900">
+                                {doctorDisplay}
+                              </div>
+                              {specialtyDisplay && (
+                                <div className="mt-0.5 text-[11px] text-slate-500">
+                                  {specialtyDisplay}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3.5 align-middle text-xs font-medium text-slate-700 whitespace-nowrap">
+                              {booking.chairNumber || 'عيادة 1'}
                             </td>
                             <td className="px-4 py-3.5 align-middle text-xs font-medium text-slate-800">
                               <div>{booking.procedure}</div>
@@ -985,6 +1006,11 @@ export function BookingsManager({
             <div className="mt-4 space-y-4">
               <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-xs text-slate-700">
                 <p className="font-semibold text-slate-900">{activeCalendarBooking.procedure}</p>
+                <p className="mt-1 text-[11px] text-slate-600">
+                  {activeCalendarBooking.doctorName.split('—')[0].trim()}
+                  <span aria-hidden="true"> · </span>
+                  {activeCalendarBooking.chairNumber || 'عيادة 1'}
+                </p>
                 {activeCalendarBooking.notes && (
                   <p className="mt-1 text-slate-500">{activeCalendarBooking.notes}</p>
                 )}

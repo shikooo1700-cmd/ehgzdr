@@ -1,23 +1,25 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
-  AlertTriangle,
   Building2,
   CheckCircle2,
-  Lock,
+  Mail,
+  Pencil,
   Phone,
+  Plus,
   Stethoscope,
   Trash2,
   TrendingUp,
-  UserCheck,
+  UserPlus,
+  Users,
   X,
 } from 'lucide-react';
-import { MEDICAL_SPECIALTIES } from '../data/seedData.ts';
-import { ACCOUNT_REAUTH_PASSWORD_REQUIRED } from '../services/firestoreSync.ts';
-import type { AuthUser, ClinicType } from '../types/dental.ts';
+import { CHAIRS_LIST, MEDICAL_SPECIALTIES } from '../data/seedData.ts';
+import type { AuthUser, ClinicDoctorMember, ClinicType } from '../types/dental.ts';
 
 export type ProfileOrUpgradeMode = 'profile' | 'upgrade';
 
 const CUSTOM_SPECIALTY_VALUE = '__custom__';
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function isKnownMedicalSpecialty(value?: string): boolean {
   return Boolean(value && (MEDICAL_SPECIALTIES as readonly string[]).includes(value));
@@ -27,7 +29,7 @@ interface DoctorProfileAndUpgradeModalProps {
   isOpen: boolean;
   initialMode: ProfileOrUpgradeMode;
   currentUser: AuthUser;
-  usesPasswordAuth?: boolean;
+  clinicDoctors?: ClinicDoctorMember[];
   onClose: () => void;
   onSaveProfile: (updates: {
     displayName: string;
@@ -36,7 +38,15 @@ interface DoctorProfileAndUpgradeModalProps {
     clinicType?: ClinicType;
     specialty?: string;
   }) => Promise<void>;
-  onDeleteAccount?: (password?: string) => Promise<void>;
+  onSaveClinicDoctor?: (payload: {
+    id?: string;
+    name: string;
+    email: string;
+    specialty: string;
+    phone?: string;
+    chairNumber?: string;
+  }) => Promise<void>;
+  onDeleteClinicDoctor?: (member: ClinicDoctorMember) => Promise<void>;
 }
 
 const CLINIC_PLANS: Array<{
@@ -74,11 +84,14 @@ export function DoctorProfileAndUpgradeModal({
   isOpen,
   initialMode,
   currentUser,
-  usesPasswordAuth = false,
+  clinicDoctors = [],
   onClose,
   onSaveProfile,
-  onDeleteAccount,
+  onSaveClinicDoctor,
+  onDeleteClinicDoctor,
 }: DoctorProfileAndUpgradeModalProps) {
+  const isInvitedMember = Boolean(currentUser.invitedClinicOwnerId);
+
   const [mode, setMode] = useState<ProfileOrUpgradeMode>(initialMode);
   const [fullName, setFullName] = useState(currentUser.fullName);
   const [entityName, setEntityName] = useState(currentUser.entityName);
@@ -100,10 +113,20 @@ export function DoctorProfileAndUpgradeModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [savedMessage, setSavedMessage] = useState('');
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
-  const [deletePassword, setDeletePassword] = useState('');
-  const [needsPasswordPrompt, setNeedsPasswordPrompt] = useState(usesPasswordAuth);
-  const [deleting, setDeleting] = useState(false);
+
+  // Clinic doctors roster form states
+  const [doctorFormOpen, setDoctorFormOpen] = useState(false);
+  const [editingDoctorId, setEditingDoctorId] = useState<string | null>(null);
+  const [doctorName, setDoctorName] = useState('');
+  const [doctorEmail, setDoctorEmail] = useState('');
+  const [doctorSpecialtyChoice, setDoctorSpecialtyChoice] = useState<string>(
+    MEDICAL_SPECIALTIES[0]
+  );
+  const [doctorCustomSpecialty, setDoctorCustomSpecialty] = useState('');
+  const [doctorPhone, setDoctorPhone] = useState('');
+  const [doctorChair, setDoctorChair] = useState('');
+  const [doctorSaving, setDoctorSaving] = useState(false);
+  const [doctorDeletingId, setDoctorDeletingId] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -124,24 +147,152 @@ export function DoctorProfileAndUpgradeModal({
       }
       setError('');
       setSavedMessage('');
-      setConfirmDeleteOpen(false);
-      setDeletePassword('');
-      setNeedsPasswordPrompt(usesPasswordAuth);
+      setDoctorFormOpen(false);
+      setEditingDoctorId(null);
+      setDoctorName('');
+      setDoctorEmail('');
+      setDoctorSpecialtyChoice(currentUser.specialty && isKnownMedicalSpecialty(currentUser.specialty) ? currentUser.specialty : MEDICAL_SPECIALTIES[0]);
+      setDoctorCustomSpecialty('');
+      setDoctorPhone('');
+      setDoctorChair('');
     }
-  }, [isOpen, initialMode, currentUser, usesPasswordAuth]);
+  }, [isOpen, initialMode, currentUser]);
 
   if (!isOpen) return null;
 
   const resolvedSpecialty =
     specialtyChoice === CUSTOM_SPECIALTY_VALUE ? customSpecialty.trim() : specialtyChoice;
 
+  const resolvedDoctorSpecialty =
+    doctorSpecialtyChoice === CUSTOM_SPECIALTY_VALUE
+      ? doctorCustomSpecialty.trim()
+      : doctorSpecialtyChoice;
+
+  function openAddDoctorForm() {
+    setEditingDoctorId(null);
+    setDoctorName('');
+    setDoctorEmail('');
+    setDoctorSpecialtyChoice(
+      resolvedSpecialty && isKnownMedicalSpecialty(resolvedSpecialty)
+        ? resolvedSpecialty
+        : MEDICAL_SPECIALTIES[0]
+    );
+    setDoctorCustomSpecialty(
+      resolvedSpecialty && !isKnownMedicalSpecialty(resolvedSpecialty)
+        ? resolvedSpecialty
+        : ''
+    );
+    setDoctorPhone('');
+    setDoctorChair('');
+    setError('');
+    setSavedMessage('');
+    setDoctorFormOpen(true);
+  }
+
+  function openEditDoctorForm(member: ClinicDoctorMember) {
+    setEditingDoctorId(member.id);
+    setDoctorName(member.name);
+    setDoctorEmail(member.email);
+    if (isKnownMedicalSpecialty(member.specialty)) {
+      setDoctorSpecialtyChoice(member.specialty);
+      setDoctorCustomSpecialty('');
+    } else {
+      setDoctorSpecialtyChoice(CUSTOM_SPECIALTY_VALUE);
+      setDoctorCustomSpecialty(member.specialty);
+    }
+    setDoctorPhone(member.phone || '');
+    setDoctorChair(member.chairNumber || '');
+    setError('');
+    setSavedMessage('');
+    setDoctorFormOpen(true);
+  }
+
+  async function handleSaveDoctorEntry(e: FormEvent) {
+    e.preventDefault();
+    if (!onSaveClinicDoctor) return;
+    const cleanName = doctorName.trim();
+    const cleanEmail = doctorEmail.trim().toLowerCase();
+
+    if (!cleanName) {
+      setError('يُرجى إدخال اسم الطبيب المراد إضافته للعيادة.');
+      return;
+    }
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      setError('يُرجى إدخال بريد إلكتروني صحيح للطبيب.');
+      return;
+    }
+    if (!resolvedDoctorSpecialty) {
+      setError('يُرجى تحديد التخصص الطبي للطبيب.');
+      return;
+    }
+    if (currentUser.email && cleanEmail === currentUser.email.trim().toLowerCase()) {
+      setError('هذا البريد يخص حسابك الأساسي كمدير للعيادة بالفعل.');
+      return;
+    }
+    const duplicate = clinicDoctors.find(
+      (d) => d.email.trim().toLowerCase() === cleanEmail && d.id !== editingDoctorId
+    );
+    if (duplicate) {
+      setError(`البريد الإلكتروني (${cleanEmail}) مسجّل بالفعل للطبيب ${duplicate.name}.`);
+      return;
+    }
+
+    setError('');
+    setSavedMessage('');
+    setDoctorSaving(true);
+    try {
+      await onSaveClinicDoctor({
+        id: editingDoctorId || undefined,
+        name: cleanName,
+        email: cleanEmail,
+        specialty: resolvedDoctorSpecialty,
+        phone: doctorPhone.trim() || undefined,
+        chairNumber: doctorChair.trim() || undefined,
+      });
+      setDoctorFormOpen(false);
+      setEditingDoctorId(null);
+      setDoctorName('');
+      setDoctorEmail('');
+      setDoctorPhone('');
+      setDoctorChair('');
+      setSavedMessage(
+        editingDoctorId
+          ? `تم تحديث بيانات الطبيب ${cleanName} في ملف العيادة بنجاح.`
+          : `تمت إضافة د. ${cleanName} (${cleanEmail}) إلى ملف العيادة بنجاح.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر حفظ بيانات الطبيب.');
+    } finally {
+      setDoctorSaving(false);
+    }
+  }
+
+  async function handleRemoveDoctorEntry(member: ClinicDoctorMember) {
+    if (!onDeleteClinicDoctor) return;
+    setError('');
+    setSavedMessage('');
+    setDoctorDeletingId(member.id);
+    try {
+      await onDeleteClinicDoctor(member);
+      if (editingDoctorId === member.id) {
+        setDoctorFormOpen(false);
+        setEditingDoctorId(null);
+      }
+      setSavedMessage(`تمت إزالة ${member.name} من أطباء العيادة.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر حذف الطبيب من العيادة.');
+    } finally {
+      setDoctorDeletingId(null);
+    }
+  }
+
   async function handleSubmitProfile(e: FormEvent) {
     e.preventDefault();
     if (!fullName.trim()) {
-      setError('يرجى إدخال الاسم الكامل.');
+      setError('يرجى إدخال اسم الطبيب المسؤول.');
       return;
     }
-    if (!entityName.trim()) {
+    if (!isInvitedMember && !entityName.trim()) {
       setError('يرجى إدخال اسم العيادة أو المركز.');
       return;
     }
@@ -155,12 +306,12 @@ export function DoctorProfileAndUpgradeModal({
     try {
       await onSaveProfile({
         displayName: fullName.trim(),
-        entityName: entityName.trim(),
+        entityName: isInvitedMember ? currentUser.entityName : entityName.trim(),
         phone: phone.trim(),
-        clinicType,
+        ...(isInvitedMember ? {} : { clinicType }),
         specialty: resolvedSpecialty,
       });
-      setSavedMessage('تم حفظ بيانات الملف الشخصي والتخصص ونوع العيادة بنجاح.');
+      setSavedMessage('تم حفظ بيانات ملف العيادة والتخصص بنجاح.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر حفظ التعديلات.');
     } finally {
@@ -189,8 +340,8 @@ export function DoctorProfileAndUpgradeModal({
       });
       setSavedMessage(
         clinicType === 'polyclinic'
-          ? 'تمت ترقية الحساب إلى مجموعة عيادات (بولي كلينيك) بنجاح.'
-          : 'تم تحديث نوع العيادة إلى عيادة شخصية (طبيب واحد).'
+          ? 'تمت ترقية العيادة إلى مجموعة عيادات (بولي كلينيك) بنجاح.'
+          : 'تم تحديث نظام العيادة إلى عيادة شخصية (طبيب واحد).'
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر تنفيذ الترقية.');
@@ -199,30 +350,7 @@ export function DoctorProfileAndUpgradeModal({
     }
   }
 
-  async function handleConfirmDeleteAccount() {
-    if (!onDeleteAccount) return;
-    setError('');
-    setSavedMessage('');
-    if (needsPasswordPrompt && !deletePassword.trim()) {
-      setError('يُرجى إدخال كلمة المرور الحالية لتأكيد حذف الحساب.');
-      return;
-    }
-    setDeleting(true);
-    try {
-      await onDeleteAccount(deletePassword.trim() || undefined);
-      onClose();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg === ACCOUNT_REAUTH_PASSWORD_REQUIRED) {
-        setNeedsPasswordPrompt(true);
-        setError('يُرجى إدخال كلمة المرور الحالية لإتمام حذف الحساب.');
-      } else {
-        setError(msg || 'تعذر حذف الحساب. يُرجى المحاولة مرة أخرى.');
-      }
-    } finally {
-      setDeleting(false);
-    }
-  }
+  const totalDoctorsCount = clinicDoctors.length + 1;
 
   return (
     <div
@@ -233,13 +361,13 @@ export function DoctorProfileAndUpgradeModal({
     >
       <div className="fixed inset-0" onClick={onClose} />
 
-      <div className="relative z-10 w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+      <div className="relative z-10 w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
               {mode === 'profile' ? (
-                <UserCheck className="h-4.5 w-4.5" />
+                <Building2 className="h-4.5 w-4.5" />
               ) : (
                 <TrendingUp className="h-4.5 w-4.5" />
               )}
@@ -249,11 +377,11 @@ export function DoctorProfileAndUpgradeModal({
                 id="profile-upgrade-title"
                 className="font-display text-base font-bold text-slate-900"
               >
-                {mode === 'profile' ? 'الملف الشخصي للطبيب' : 'متابعة وتطوير'}
+                {mode === 'profile' ? 'ملف العيادة' : 'متابعة وتطوير العيادة'}
               </h2>
               <p className="text-xs text-slate-500">
                 {mode === 'profile'
-                  ? 'تحديث بيانات الطبيب والتخصص ونوع العيادة أو إدارة الحساب'
+                  ? 'بيانات العيادة وإدارة الأطباء المشاركين بالبريد الإلكتروني'
                   : 'متابعة وتطوير نظام التشغيل المناسب لحجم عيادتك أو مركزك الطبي'}
               </p>
             </div>
@@ -279,13 +407,13 @@ export function DoctorProfileAndUpgradeModal({
                 setError('');
                 setSavedMessage('');
               }}
-              className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+              className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
                 mode === 'profile'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              الملف الشخصي
+              ملف العيادة
             </button>
             <button
               type="button"
@@ -294,7 +422,7 @@ export function DoctorProfileAndUpgradeModal({
                 setError('');
                 setSavedMessage('');
               }}
-              className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+              className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
                 mode === 'upgrade'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -305,7 +433,7 @@ export function DoctorProfileAndUpgradeModal({
           </div>
         </div>
 
-        <div className="max-h-[75vh] overflow-y-auto p-5 sm:p-6">
+        <div className="max-h-[76vh] overflow-y-auto p-5 sm:p-6">
           {error && (
             <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800">
               {error}
@@ -319,77 +447,404 @@ export function DoctorProfileAndUpgradeModal({
           )}
 
           {mode === 'profile' ? (
-            <div className="space-y-5">
-              <form onSubmit={handleSubmitProfile} className="space-y-4">
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs text-slate-600">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span>البريد الإلكتروني الموثّق</span>
-                    <span className="font-mono font-semibold text-slate-800" dir="ltr">
-                      {currentUser.email || '—'}
-                    </span>
+            <div className="space-y-6">
+              {isInvitedMember && (
+                <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-blue-950">
+                  <p className="font-bold">
+                    أنت منضم حالياً كطبيب مشارك في: {currentUser.invitedClinicName || currentUser.entityName}
+                  </p>
+                  <p className="mt-1 leading-relaxed text-blue-900/85">
+                    تم ربط حسابك بالعيادة عبر بريدك الإلكتروني الموثّق. يمكنك متابعة الحجوزات وملفات المرضى وتحديث اسمك وتخصصك هنا، بينما يتولى مدير العيادة تعديل بيانات العيادة وإضافة الأطباء.
+                  </p>
+                </div>
+              )}
+
+              {/* Clinic Summary Block */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs text-slate-600">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>البريد الإلكتروني للحساب</span>
+                  <span className="font-mono font-semibold text-slate-800" dir="ltr">
+                    {currentUser.email || '—'}
+                  </span>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2">
+                  <span>نظام العيادة الحالي</span>
+                  <span className="font-semibold text-blue-800">
+                    {currentUser.clinicType === 'polyclinic'
+                      ? 'مجموعة عيادات (بولي كلينيك)'
+                      : 'عيادة شخصية (طبيب واحد)'}
+                  </span>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2">
+                  <span>الأطباء المسجّلون في العيادة</span>
+                  <span className="font-semibold tabular-nums text-blue-800">
+                    {clinicDoctors.length > 0
+                      ? `${totalDoctorsCount} أطباء (مدير العيادة + ${clinicDoctors.length} مضافين)`
+                      : 'طبيب واحد حتى الآن'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Clinic Doctors Roster Section */}
+              <section className="rounded-xl border border-slate-200 bg-white">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-4 py-3.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
+                      <Users className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-xs font-bold text-slate-900 sm:text-sm">
+                        أطباء العيادة (إضافة بالبريد الإلكتروني)
+                      </h3>
+                      <p className="text-[11px] text-slate-500">
+                        أضف أطباء العيادة ببريدهم الإلكتروني ليظهروا في جدول المواعيد ويتمكنوا من الدخول لملفات العيادة
+                      </p>
+                    </div>
                   </div>
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2">
-                    <span>نوع العيادة الحالي</span>
-                    <span className="font-semibold text-blue-800">
-                      {currentUser.clinicType === 'polyclinic'
-                        ? 'مجموعة عيادات (بولي كلينيك)'
-                        : 'عيادة شخصية (طبيب واحد)'}
-                    </span>
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2">
-                    <span>التخصص الطبي الحالي</span>
-                    <span className="font-semibold text-blue-800">
-                      {currentUser.specialty || 'غير محدد بعد'}
-                    </span>
-                  </div>
+                  {!isInvitedMember && onSaveClinicDoctor && !doctorFormOpen && (
+                    <button
+                      type="button"
+                      onClick={openAddDoctorForm}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
+                    >
+                      <UserPlus className="h-3.5 w-3.5" />
+                      <span>إضافة طبيب بالإيميل</span>
+                    </button>
+                  )}
                 </div>
 
-                <div>
-                  <span className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    تعديل نوع العيادة
-                  </span>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <button
-                      type="button"
-                      onClick={() => setClinicType('single')}
-                      aria-pressed={clinicType === 'single'}
-                      className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-right transition-colors ${
-                        clinicType === 'single'
-                          ? 'border-blue-600 bg-blue-50/70 text-blue-950 ring-1 ring-blue-600/20'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      <Stethoscope className="h-4 w-4 shrink-0 text-blue-700" />
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold">عيادة شخصية</p>
-                        <p className="text-[11px] text-slate-500">طبيب واحد</p>
+                {/* Add / Edit Doctor Inline Form */}
+                {!isInvitedMember && doctorFormOpen && onSaveClinicDoctor && (
+                  <form
+                    onSubmit={handleSaveDoctorEntry}
+                    className="space-y-3 border-b border-slate-200 bg-blue-50/35 p-4"
+                  >
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-bold text-slate-900">
+                        {editingDoctorId ? 'تعديل بيانات الطبيب المضاف' : 'إضافة طبيب جديد للعيادة'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDoctorFormOpen(false);
+                          setEditingDoctorId(null);
+                        }}
+                        className="text-xs font-medium text-slate-500 hover:text-slate-900"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor="clinic-doctor-name"
+                          className="mb-1 block text-[11px] font-semibold text-slate-700"
+                        >
+                          اسم الطبيب
+                        </label>
+                        <input
+                          id="clinic-doctor-name"
+                          type="text"
+                          required
+                          maxLength={120}
+                          value={doctorName}
+                          onChange={(e) => setDoctorName(e.target.value)}
+                          placeholder="مثال: د. أحمد محمود"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                        />
                       </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setClinicType('polyclinic')}
-                      aria-pressed={clinicType === 'polyclinic'}
-                      className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-right transition-colors ${
-                        clinicType === 'polyclinic'
-                          ? 'border-blue-600 bg-blue-50/70 text-blue-950 ring-1 ring-blue-600/20'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      <Building2 className="h-4 w-4 shrink-0 text-blue-700" />
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold">مجموعة عيادات</p>
-                        <p className="text-[11px] text-slate-500">بولي كلينيك متعدد التخصصات</p>
+
+                      <div>
+                        <label
+                          htmlFor="clinic-doctor-email"
+                          className="mb-1 block text-[11px] font-semibold text-slate-700"
+                        >
+                          البريد الإلكتروني الخاص بالطبيب
+                        </label>
+                        <div className="relative">
+                          <Mail className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                          <input
+                            id="clinic-doctor-email"
+                            type="email"
+                            dir="ltr"
+                            required
+                            maxLength={160}
+                            value={doctorEmail}
+                            onChange={(e) => setDoctorEmail(e.target.value)}
+                            placeholder="doctor@clinic.com"
+                            className="w-full rounded-lg border border-slate-300 bg-white py-2 pr-8 pl-3 text-left font-mono text-xs text-slate-900 outline-none focus:border-blue-600"
+                          />
+                        </div>
                       </div>
-                    </button>
-                  </div>
+
+                      <div>
+                        <label
+                          htmlFor="clinic-doctor-specialty"
+                          className="mb-1 block text-[11px] font-semibold text-slate-700"
+                        >
+                          التخصص الطبي
+                        </label>
+                        <select
+                          id="clinic-doctor-specialty"
+                          value={doctorSpecialtyChoice}
+                          onChange={(e) => setDoctorSpecialtyChoice(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                        >
+                          {MEDICAL_SPECIALTIES.map((spec) => (
+                            <option key={spec} value={spec}>
+                              {spec}
+                            </option>
+                          ))}
+                          <option value={CUSTOM_SPECIALTY_VALUE}>تخصص آخر (كتابة يدوية)...</option>
+                        </select>
+                        {doctorSpecialtyChoice === CUSTOM_SPECIALTY_VALUE && (
+                          <input
+                            type="text"
+                            maxLength={100}
+                            value={doctorCustomSpecialty}
+                            onChange={(e) => setDoctorCustomSpecialty(e.target.value)}
+                            placeholder="اكتب التخصص..."
+                            className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                          />
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label
+                            htmlFor="clinic-doctor-chair"
+                            className="mb-1 block text-[11px] font-semibold text-slate-700"
+                          >
+                            العيادة / الكرسي (اختياري)
+                          </label>
+                          <select
+                            id="clinic-doctor-chair"
+                            value={doctorChair}
+                            onChange={(e) => setDoctorChair(e.target.value)}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                          >
+                            <option value="">غير محدد</option>
+                            {CHAIRS_LIST.map((chair) => (
+                              <option key={chair} value={chair}>
+                                {chair}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="clinic-doctor-phone"
+                            className="mb-1 block text-[11px] font-semibold text-slate-700"
+                          >
+                            الهاتف (اختياري)
+                          </label>
+                          <input
+                            id="clinic-doctor-phone"
+                            type="tel"
+                            dir="ltr"
+                            maxLength={30}
+                            value={doctorPhone}
+                            onChange={(e) => setDoctorPhone(e.target.value)}
+                            placeholder="010XXXXXXXX"
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDoctorFormOpen(false);
+                          setEditingDoctorId(null);
+                        }}
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                      >
+                        إلغاء
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={doctorSaving}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap shrink-0"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>
+                          {doctorSaving
+                            ? 'جاري الحفظ...'
+                            : editingDoctorId
+                              ? 'حفظ تعديل الطبيب'
+                              : 'إضافة الطبيب للعيادة'}
+                        </span>
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* Roster List */}
+                <div className="divide-y divide-slate-100">
+                  {/* Primary Owner Row (when owner is viewing) */}
+                  {!isInvitedMember && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-slate-50/40">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900">
+                          {currentUser.fullName}{' '}
+                          <span className="font-medium text-blue-700">· الحساب الرئيسي للعيادة</span>
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-slate-500">
+                          <span>{currentUser.specialty || 'تخصص عام'}</span>
+                          {currentUser.email && (
+                            <>
+                              {' · '}
+                              <span dir="ltr" className="font-mono text-slate-700">
+                                {currentUser.email}
+                              </span>
+                            </>
+                          )}
+                        </p>
+                      </div>
+                      <span className="text-[11px] font-semibold text-slate-500 whitespace-nowrap shrink-0">
+                        مدير العيادة
+                      </span>
+                    </div>
+                  )}
+
+                  {clinicDoctors.length === 0 ? (
+                    <div className="px-4 py-5 text-center text-xs text-slate-500">
+                      لم تتم إضافة أطباء آخرين بالبريد الإلكتروني بعد.
+                    </div>
+                  ) : (
+                    clinicDoctors.map((member) => (
+                      <div
+                        key={member.id}
+                        className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-bold text-slate-900 truncate">
+                            {member.name}
+                          </p>
+                          <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-600">
+                            <span dir="ltr" className="font-mono font-medium text-slate-800">
+                              {member.email}
+                            </span>
+                            <span>·</span>
+                            <span>{member.specialty}</span>
+                            {member.chairNumber && (
+                              <>
+                                <span>·</span>
+                                <span>{member.chairNumber}</span>
+                              </>
+                            )}
+                            {member.phone && (
+                              <>
+                                <span>·</span>
+                                <span dir="ltr" className="font-mono tabular-nums">
+                                  {member.phone}
+                                </span>
+                              </>
+                            )}
+                            <span>·</span>
+                            <span
+                              className={
+                                member.memberUid
+                                  ? 'font-semibold text-emerald-700'
+                                  : 'text-slate-500'
+                              }
+                            >
+                              {member.memberUid
+                                ? 'مرتبط بحساب الطبيب'
+                                : 'بانتظار دخول الطبيب بهذا البريد'}
+                            </span>
+                          </p>
+                        </div>
+
+                        {!isInvitedMember && (onSaveClinicDoctor || onDeleteClinicDoctor) && (
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {onSaveClinicDoctor && (
+                              <button
+                                type="button"
+                                onClick={() => openEditDoctorForm(member)}
+                                aria-label={`تعديل ${member.name}`}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+                              >
+                                <Pencil className="h-3 w-3" />
+                                <span>تعديل</span>
+                              </button>
+                            )}
+                            {onDeleteClinicDoctor && (
+                              <button
+                                type="button"
+                                disabled={doctorDeletingId === member.id}
+                                onClick={() => void handleRemoveDoctorEntry(member)}
+                                aria-label={`حذف ${member.name}`}
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 transition-colors hover:bg-rose-50 disabled:opacity-50 whitespace-nowrap"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                <span>
+                                  {doctorDeletingId === member.id ? 'جاري الحذف...' : 'إزالة'}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
                 </div>
+              </section>
+
+              {/* Clinic Core Details Form */}
+              <form onSubmit={handleSubmitProfile} className="space-y-4">
+                {!isInvitedMember && (
+                  <div>
+                    <span className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      نظام تشغيل العيادة
+                    </span>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => setClinicType('single')}
+                        aria-pressed={clinicType === 'single'}
+                        className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-right transition-colors ${
+                          clinicType === 'single'
+                            ? 'border-blue-600 bg-blue-50/70 text-blue-950 ring-1 ring-blue-600/20'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <Stethoscope className="h-4 w-4 shrink-0 text-blue-700" />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold">عيادة شخصية</p>
+                          <p className="text-[11px] text-slate-500">طبيب واحد</p>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setClinicType('polyclinic')}
+                        aria-pressed={clinicType === 'polyclinic'}
+                        className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-right transition-colors ${
+                          clinicType === 'polyclinic'
+                            ? 'border-blue-600 bg-blue-50/70 text-blue-950 ring-1 ring-blue-600/20'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <Building2 className="h-4 w-4 shrink-0 text-blue-700" />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold">مجموعة عيادات</p>
+                          <p className="text-[11px] text-slate-500">بولي كلينيك متعدد الأطباء والتخصصات</p>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <div>
                   <label
                     htmlFor="profile-specialty"
                     className="mb-1.5 block text-xs font-semibold text-slate-700"
                   >
-                    التخصص الطبي
+                    {isInvitedMember ? 'تخصصك الطبي' : 'التخصص الرئيسي للعيادة'}
                   </label>
                   <select
                     id="profile-specialty"
@@ -422,7 +877,7 @@ export function DoctorProfileAndUpgradeModal({
                     htmlFor="profile-fullname"
                     className="mb-1.5 block text-xs font-semibold text-slate-700"
                   >
-                    اسم الطبيب
+                    {isInvitedMember ? 'اسمك كطبيب في العيادة' : 'اسم الطبيب المسؤول / مدير العيادة'}
                   </label>
                   <input
                     id="profile-fullname"
@@ -434,31 +889,33 @@ export function DoctorProfileAndUpgradeModal({
                   />
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="profile-entity"
-                    className="mb-1.5 block text-xs font-semibold text-slate-700"
-                  >
-                    {clinicType === 'polyclinic'
-                      ? 'اسم مجموعة العيادات / المركز'
-                      : 'اسم العيادة'}
-                  </label>
-                  <input
-                    id="profile-entity"
-                    type="text"
-                    value={entityName}
-                    onChange={(e) => setEntityName(e.target.value)}
-                    maxLength={140}
-                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-600"
-                  />
-                </div>
+                {!isInvitedMember && (
+                  <div>
+                    <label
+                      htmlFor="profile-entity"
+                      className="mb-1.5 block text-xs font-semibold text-slate-700"
+                    >
+                      {clinicType === 'polyclinic'
+                        ? 'اسم مجموعة العيادات / المركز'
+                        : 'اسم العيادة'}
+                    </label>
+                    <input
+                      id="profile-entity"
+                      type="text"
+                      value={entityName}
+                      onChange={(e) => setEntityName(e.target.value)}
+                      maxLength={140}
+                      className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  </div>
+                )}
 
                 <div>
                   <label
                     htmlFor="profile-phone"
                     className="mb-1.5 block text-xs font-semibold text-slate-700"
                   >
-                    رقم الهاتف
+                    {isInvitedMember ? 'رقم هاتفك' : 'رقم هاتف العيادة'}
                   </label>
                   <div className="relative">
                     <Phone className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -479,105 +936,19 @@ export function DoctorProfileAndUpgradeModal({
                   <button
                     type="button"
                     onClick={onClose}
-                    className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
                   >
                     إغلاق
                   </button>
                   <button
                     type="submit"
-                    disabled={saving || deleting}
-                    className="rounded-xl bg-blue-700 px-5 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-60"
+                    disabled={saving}
+                    className="rounded-xl bg-blue-700 px-5 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap shrink-0"
                   >
-                    {saving ? 'جاري الحفظ...' : 'حفظ التغييرات'}
+                    {saving ? 'جاري الحفظ...' : 'حفظ بيانات العيادة'}
                   </button>
                 </div>
               </form>
-
-              {onDeleteAccount && (
-                <div className="border-t border-slate-200 pt-4">
-                  {!confirmDeleteOpen ? (
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200/80 bg-red-50/45 px-4 py-3">
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-red-900">حذف الحساب نهائياً</p>
-                        <p className="mt-0.5 text-[11px] text-red-700/90">
-                          مسح الحساب وجميع بيانات العيادة المرتبطة به من المنصة.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setConfirmDeleteOpen(true);
-                          setError('');
-                          setSavedMessage('');
-                        }}
-                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-2 text-xs font-semibold text-red-700 transition-colors hover:bg-red-50"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>مسح الحساب</span>
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-3 rounded-xl border border-red-300 bg-red-50/70 p-4">
-                      <div className="flex items-start gap-2.5">
-                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
-                        <div className="text-xs text-red-900">
-                          <p className="font-bold">تأكيد حذف الحساب نهائياً</p>
-                          <p className="mt-1 leading-relaxed text-red-800">
-                            سيؤدي هذا الإجراء إلى مسح حسابك وجميع الحجوزات والمصروفات والطلبات المرتبطة به نهائياً دون إمكانية استرجاعها.
-                          </p>
-                        </div>
-                      </div>
-
-                      {needsPasswordPrompt && (
-                        <div>
-                          <label
-                            htmlFor="modal-delete-password"
-                            className="mb-1 block text-[11px] font-semibold text-red-900"
-                          >
-                            أدخل كلمة المرور الحالية للتأكيد
-                          </label>
-                          <div className="relative">
-                            <Lock className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-red-400" />
-                            <input
-                              id="modal-delete-password"
-                              type="password"
-                              dir="ltr"
-                              value={deletePassword}
-                              onChange={(e) => setDeletePassword(e.target.value)}
-                              placeholder="••••••••"
-                              className="w-full rounded-lg border border-red-300 bg-white py-2 pr-9 pl-3 text-left text-xs text-slate-900 outline-none focus:border-red-600"
-                            />
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="flex items-center justify-end gap-2">
-                        <button
-                          type="button"
-                          disabled={deleting}
-                          onClick={() => {
-                            setConfirmDeleteOpen(false);
-                            setDeletePassword('');
-                            setError('');
-                          }}
-                          className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                        >
-                          تراجع
-                        </button>
-                        <button
-                          type="button"
-                          disabled={deleting}
-                          onClick={() => void handleConfirmDeleteAccount()}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-60"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          <span>{deleting ? 'جاري المسح...' : 'تأكيد مسح الحساب نهائياً'}</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
           ) : (
             <form onSubmit={handleSubmitUpgrade} className="space-y-4">
@@ -640,7 +1011,8 @@ export function DoctorProfileAndUpgradeModal({
                   value={entityName}
                   onChange={(e) => setEntityName(e.target.value)}
                   maxLength={140}
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-600"
+                  disabled={isInvitedMember}
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-600 disabled:bg-slate-100"
                 />
               </div>
 
@@ -648,21 +1020,23 @@ export function DoctorProfileAndUpgradeModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                 >
                   إلغاء
                 </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="rounded-xl bg-blue-700 px-5 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-60"
-                >
-                  {saving
-                    ? 'جاري التحديث...'
-                    : clinicType === 'polyclinic'
-                      ? 'تأكيد الترقية إلى بولي كلينيك'
-                      : 'حفظ نظام العيادة'}
-                </button>
+                {!isInvitedMember && (
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="rounded-xl bg-blue-700 px-5 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    {saving
+                      ? 'جاري التحديث...'
+                      : clinicType === 'polyclinic'
+                        ? 'تأكيد الترقية إلى بولي كلينيك'
+                        : 'حفظ نظام العيادة'}
+                  </button>
+                )}
               </div>
             </form>
           )}

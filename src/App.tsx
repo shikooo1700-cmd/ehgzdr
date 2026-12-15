@@ -51,7 +51,11 @@ import {
 import { LabsDirectory } from './components/LabsDirectory.tsx';
 import { MaintenanceDirectory } from './components/MaintenanceDirectory.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
-import { PatientOverview } from './components/PatientOverview.tsx';
+import {
+  PatientOverview,
+  type SavePatientProfilePayload,
+  type SavePatientSpecialtyFilePayload,
+} from './components/PatientOverview.tsx';
 import { PWAAutoInstallBanner, PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { RequestsTracker, type RequestsTab } from './components/RequestsTracker.tsx';
 import { ShareAppModal } from './components/ShareAppModal.tsx';
@@ -70,7 +74,6 @@ import {
 import { INITIAL_WORKSPACE_DATA } from './data/seedData.ts';
 import { auth, googleProvider } from './firebase.ts';
 import {
-  ACCOUNT_REAUTH_PASSWORD_REQUIRED,
   ADMIN_BOOTSTRAP_EMAIL,
   cleanupLegacySeededSuppliersForAdmin,
   createFirestoreBooking,
@@ -79,9 +82,10 @@ import {
   createFirestoreMaintenanceTicket,
   createFirestoreSupplyOrder,
   deleteFirestoreBooking,
+  deleteFirestoreClinicDoctor,
   deleteFirestoreClinicExpense,
+  deleteFirestorePatientSpecialtyFile,
   deleteFirestoreServiceReview,
-  deleteFirestoreUserAccount,
   ensureFirestoreCompanyDirectoryEntry,
   ensureUserProfiles,
   fetchClinicExpenses,
@@ -93,7 +97,10 @@ import {
   renameFirestoreSupplier,
   seedUserFirestoreIfEmpty,
   subscribeAdminPlatformBookings,
+  subscribeClinicDoctors,
   subscribeFirestoreRegistrations,
+  subscribePatientProfiles,
+  subscribePatientSpecialtyFiles,
   subscribeUserWorkspace,
   updateFirestoreBooking,
   updateFirestoreLabStatus,
@@ -101,6 +108,9 @@ import {
   updateFirestoreSupplyStatus,
   updateFirestoreUserApproval,
   updateFirestoreUserProfile,
+  upsertFirestoreClinicDoctor,
+  upsertFirestorePatientProfile,
+  upsertFirestorePatientSpecialtyFile,
   upsertFirestoreServiceReview,
   upsertFirestoreSupplierCompany,
   type FirestoreCursor,
@@ -110,6 +120,7 @@ import { initServerClockSync, useCurrentDateIso } from './utils/dateSync.ts';
 import type {
   AuthUser,
   BookingStatus,
+  ClinicDoctorMember,
   ClinicExpense,
   ClinicExpenseCategory,
   ClinicType,
@@ -120,6 +131,8 @@ import type {
   MaintenanceUrgency,
   NavSection,
   PatientBooking,
+  PatientGeneralProfile,
+  PatientSpecialtyFile,
   PlatformAggregateCounts,
   ServiceEntityType,
   ServiceReview,
@@ -286,6 +299,7 @@ export default function App() {
     patientNationalId?: string;
     patientAge?: number;
     doctorName: string;
+    specialty?: string;
   } | null>(null);
   const [doctorBookingPrefill, setDoctorBookingPrefill] = useState<{
     doctorName: string;
@@ -345,10 +359,21 @@ export default function App() {
   const olderUserBookingsRef = useRef<PatientBooking[]>([]);
   const [clinicExpenses, setClinicExpenses] = useState<ClinicExpense[]>([]);
   const [clinicExpensesLoading, setClinicExpensesLoading] = useState(false);
+  const [clinicDoctors, setClinicDoctors] = useState<ClinicDoctorMember[]>([]);
+  const [patientProfiles, setPatientProfiles] = useState<PatientGeneralProfile[]>([]);
+  const [patientSpecialtyFiles, setPatientSpecialtyFiles] = useState<PatientSpecialtyFile[]>([]);
   const [serviceReviews, setServiceReviews] = useState<ServiceReview[]>([]);
   const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  const effectiveClinicOwnerId = useMemo(() => {
+    if (!firebaseUser) return '';
+    if (authUser?.role === 'doctor' && authUser.invitedClinicOwnerId) {
+      return authUser.invitedClinicOwnerId;
+    }
+    return firebaseUser.uid;
+  }, [firebaseUser, authUser?.role, authUser?.invitedClinicOwnerId]);
 
   const allowedSections = useMemo(() => getAllowedSections(authUser), [authUser]);
   const isDoctorOrCompanySidebar = Boolean(
@@ -591,13 +616,13 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
-    if (!firebaseUser || authUser?.role !== 'doctor') {
+    if (!firebaseUser || authUser?.role !== 'doctor' || !effectiveClinicOwnerId) {
       setClinicExpenses([]);
       setClinicExpensesLoading(false);
       return;
     }
     setClinicExpensesLoading(true);
-    void fetchClinicExpenses(firebaseUser.uid)
+    void fetchClinicExpenses(effectiveClinicOwnerId)
       .then((items) => {
         if (!cancelled) setClinicExpenses(items);
       })
@@ -608,7 +633,32 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [firebaseUser, authUser?.role]);
+  }, [firebaseUser, authUser?.role, effectiveClinicOwnerId]);
+
+  useEffect(() => {
+    if (!firebaseUser || authUser?.role !== 'doctor' || !effectiveClinicOwnerId) {
+      setClinicDoctors([]);
+      return;
+    }
+    return subscribeClinicDoctors(effectiveClinicOwnerId, setClinicDoctors);
+  }, [firebaseUser, authUser?.role, effectiveClinicOwnerId]);
+
+  useEffect(() => {
+    if (!firebaseUser || authUser?.role !== 'doctor' || !effectiveClinicOwnerId) {
+      setPatientProfiles([]);
+      setPatientSpecialtyFiles([]);
+      return;
+    }
+    const unsubProfiles = subscribePatientProfiles(effectiveClinicOwnerId, setPatientProfiles);
+    const unsubSpecialtyFiles = subscribePatientSpecialtyFiles(
+      effectiveClinicOwnerId,
+      setPatientSpecialtyFiles
+    );
+    return () => {
+      unsubProfiles();
+      unsubSpecialtyFiles();
+    };
+  }, [firebaseUser, authUser?.role, effectiveClinicOwnerId]);
 
   useEffect(() => {
     let unsubWorkspace: (() => void) | undefined;
@@ -631,7 +681,10 @@ export default function App() {
           const approval = await ensureUserProfiles(user, pendingOptions);
           if (cancelled) return;
 
-          if (approval.approvalStatus !== 'approved') {
+          const isInvitedClinicDoctor = Boolean(
+            approval.role === 'doctor' && approval.invitedClinicOwnerId
+          );
+          if (approval.approvalStatus !== 'approved' && !isInvitedClinicDoctor) {
             await signOut(auth).catch(() => undefined);
             if (cancelled) return;
             setFirebaseUser(null);
@@ -658,6 +711,8 @@ export default function App() {
             specialty: approval.specialty,
             targetSpecialty: approval.targetSpecialty,
             companyType: approval.companyType,
+            invitedClinicOwnerId: approval.invitedClinicOwnerId,
+            invitedClinicName: approval.invitedClinicName,
             fullName:
               approval.fullName ||
               user.displayName ||
@@ -681,7 +736,13 @@ export default function App() {
               setLoading(false);
             }
           } else {
-            await seedUserFirestoreIfEmpty(user.uid, Boolean(approval.workspaceSeeded));
+            const workspaceOwnerUid =
+              resolvedRole === 'doctor' && approval.invitedClinicOwnerId
+                ? approval.invitedClinicOwnerId
+                : user.uid;
+            if (workspaceOwnerUid === user.uid) {
+              await seedUserFirestoreIfEmpty(user.uid, Boolean(approval.workspaceSeeded));
+            }
             if (resolvedRole !== 'doctor') {
               void ensureFirestoreCompanyDirectoryEntry(user.uid, {
                 role: resolvedRole,
@@ -697,7 +758,7 @@ export default function App() {
               setBookingsCursor(null);
               setHasMoreBookings(false);
               unsubWorkspace = subscribeUserWorkspace(
-                user.uid,
+                workspaceOwnerUid,
                 {
                   maintenanceCompanies: INITIAL_WORKSPACE_DATA.maintenanceCompanies,
                   labs: INITIAL_WORKSPACE_DATA.labs,
@@ -770,6 +831,8 @@ export default function App() {
         setBookingsCursor(null);
         setHasMoreBookings(false);
         setClinicExpenses([]);
+        setPatientProfiles([]);
+        setPatientSpecialtyFiles([]);
         setFirebaseUser(null);
         setAuthUser(null);
         if (!cancelled) {
@@ -956,8 +1019,9 @@ export default function App() {
     if (!firebaseUser || !bookingsCursor || loadingMoreBookings) return;
     setLoadingMoreBookings(true);
     try {
+      const targetUid = effectiveClinicOwnerId || firebaseUser.uid;
       const { bookings: nextBookings, meta } = await loadMoreUserBookings(
-        firebaseUser.uid,
+        targetUid,
         bookingsCursor
       );
       const existingOlderIds = new Set(olderUserBookingsRef.current.map((b) => b.id));
@@ -985,7 +1049,8 @@ export default function App() {
     date: string;
   }) {
     if (!firebaseUser) return;
-    const created = await createFirestoreClinicExpense(firebaseUser.uid, payload);
+    const targetUid = effectiveClinicOwnerId || firebaseUser.uid;
+    const created = await createFirestoreClinicExpense(targetUid, payload);
     setClinicExpenses((prev) => [created, ...prev].sort((a, b) => b.date.localeCompare(a.date)));
   }
 
@@ -1011,6 +1076,9 @@ export default function App() {
     setAuthNotice('');
     setRegistrations([]);
     setRegistrationsError('');
+    setClinicDoctors([]);
+    setPatientProfiles([]);
+    setPatientSpecialtyFiles([]);
     setSelectedPatientKey(null);
     setActiveSection('home');
     await loadWorkspace();
@@ -1022,6 +1090,7 @@ export default function App() {
     patientNationalId?: string;
     patientAge?: number;
     doctorName: string;
+    specialty?: string;
     chairNumber: string;
     date: string;
     timeSlot: string;
@@ -1036,7 +1105,8 @@ export default function App() {
     notes?: string;
   }): Promise<PatientBooking> {
     if (firebaseUser) {
-      return await createFirestoreBooking(firebaseUser.uid, payload);
+      const targetUid = effectiveClinicOwnerId || firebaseUser.uid;
+      return await createFirestoreBooking(targetUid, payload);
     }
     const res = await fetch('/api/bookings', {
       method: 'POST',
@@ -1159,6 +1229,27 @@ export default function App() {
       body: JSON.stringify({ xrayImages }),
     });
     if (!res.ok) throw new Error('تعذر حفظ صور الأشعة.');
+    const updated = (await res.json()) as PatientBooking;
+    setWorkspace((prev) =>
+      prev
+        ? { ...prev, bookings: prev.bookings.map((b) => (b.id === id ? updated : b)) }
+        : prev
+    );
+  }
+
+  async function handleUpdateBookingSpecialty(id: string, specialty: string) {
+    const cleanSpecialty = specialty.trim().slice(0, 100);
+    if (firebaseUser) {
+      await updateFirestoreBooking(id, { specialty: cleanSpecialty });
+      applyOlderBookingPatch(id, { specialty: cleanSpecialty || undefined });
+      return;
+    }
+    const res = await fetch(`/api/bookings/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify({ specialty: cleanSpecialty }),
+    });
+    if (!res.ok) throw new Error('تعذر تحديث تخصص الزيارة.');
     const updated = (await res.json()) as PatientBooking;
     setWorkspace((prev) =>
       prev
@@ -1313,7 +1404,8 @@ export default function App() {
     const customerName = authUser?.entityName || authUser?.fullName || undefined;
     const customerPhone = authUser?.phone || undefined;
     if (firebaseUser) {
-      await createFirestoreSupplyOrder(firebaseUser.uid, {
+      const targetUid = effectiveClinicOwnerId || firebaseUser.uid;
+      await createFirestoreSupplyOrder(targetUid, {
         ...payload,
         customerName,
         customerPhone,
@@ -1411,7 +1503,8 @@ export default function App() {
     description: string;
   }) {
     if (firebaseUser) {
-      await createFirestoreMaintenanceTicket(firebaseUser.uid, payload);
+      const targetUid = effectiveClinicOwnerId || firebaseUser.uid;
+      await createFirestoreMaintenanceTicket(targetUid, payload);
       return;
     }
     const res = await fetch('/api/maintenance-tickets', {
@@ -1464,7 +1557,8 @@ export default function App() {
     notes?: string;
   }) {
     if (firebaseUser) {
-      await createFirestoreLabOrder(firebaseUser.uid, payload);
+      const targetUid = effectiveClinicOwnerId || firebaseUser.uid;
+      await createFirestoreLabOrder(targetUid, payload);
       return;
     }
     const res = await fetch('/api/lab-orders', {
@@ -1629,34 +1723,84 @@ export default function App() {
     );
   }
 
-  async function handleDeleteOwnAccount(passwordForReauth?: string) {
-    if (!firebaseUser || !authUser) {
-      throw new Error('لا يوجد حساب مسجّل حالياً للحذف.');
+  async function handleSaveClinicDoctor(payload: {
+    id?: string;
+    name: string;
+    email: string;
+    specialty: string;
+    phone?: string;
+    chairNumber?: string;
+  }) {
+    if (!firebaseUser || !authUser || authUser.role !== 'doctor' || authUser.invitedClinicOwnerId) {
+      throw new Error('إدارة أطباء العيادة متاحة لمدير العيادة فقط.');
     }
-    try {
-      await deleteFirestoreUserAccount(firebaseUser, authUser.role, passwordForReauth);
-    } catch (err) {
-      if (err instanceof Error && err.message === ACCOUNT_REAUTH_PASSWORD_REQUIRED) {
-        throw err;
-      }
-      throw new Error(formatFirebaseAuthError(err, 'تعذر حذف الحساب. يُرجى المحاولة مرة أخرى.'));
-    }
+    await upsertFirestoreClinicDoctor(firebaseUser.uid, authUser.entityName, payload);
+  }
 
-    localStorage.removeItem(AUTH_TOKEN_KEY);
-    if (authUser.email) {
-      localStorage.removeItem(`${PENDING_PROFILE_KEY_PREFIX}${authUser.email.trim().toLowerCase()}`);
+  async function handleDeleteClinicDoctor(member: ClinicDoctorMember) {
+    if (!firebaseUser || !authUser || authUser.role !== 'doctor' || authUser.invitedClinicOwnerId) {
+      throw new Error('حذف أطباء العيادة متاح لمدير العيادة فقط.');
     }
-    setFirebaseUser(null);
-    setAuthUser(null);
-    setAuthNotice('');
-    setRegistrations([]);
-    setClinicExpenses([]);
-    setServiceReviews([]);
-    setSelectedPatientKey(null);
-    setProfileUpgradeModal({ open: false, mode: 'profile' });
-    setAuthPanelOpen(false);
-    setActiveSection('home');
-    await loadWorkspace();
+    await deleteFirestoreClinicDoctor(member);
+  }
+
+  async function handleSavePatientProfile(
+    payload: SavePatientProfilePayload
+  ): Promise<PatientGeneralProfile> {
+    if (firebaseUser && effectiveClinicOwnerId) {
+      return await upsertFirestorePatientProfile(effectiveClinicOwnerId, payload);
+    }
+    const nowIso = new Date().toISOString();
+    const localProfile: PatientGeneralProfile = {
+      id: `local_pat_${Date.now()}`,
+      ownerId: 'local',
+      ...payload,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    setPatientProfiles((prev) => {
+      const idx = prev.findIndex((p) => p.patientKey === payload.patientKey);
+      if (idx >= 0) {
+        const updated = { ...prev[idx], ...payload, updatedAt: nowIso };
+        return prev.map((item, i) => (i === idx ? updated : item));
+      }
+      return [localProfile, ...prev];
+    });
+    return localProfile;
+  }
+
+  async function handleSavePatientSpecialtyFile(
+    payload: SavePatientSpecialtyFilePayload
+  ): Promise<PatientSpecialtyFile> {
+    if (firebaseUser && effectiveClinicOwnerId) {
+      return await upsertFirestorePatientSpecialtyFile(effectiveClinicOwnerId, payload);
+    }
+    const nowIso = new Date().toISOString();
+    const id = payload.id || `local_psf_${Date.now()}`;
+    const localFile: PatientSpecialtyFile = {
+      id,
+      ownerId: 'local',
+      ...payload,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    setPatientSpecialtyFiles((prev) => {
+      const idx = prev.findIndex((f) => f.id === id);
+      if (idx >= 0) {
+        const updated = { ...prev[idx], ...payload, updatedAt: nowIso };
+        return prev.map((item, i) => (i === idx ? updated : item));
+      }
+      return [...prev, localFile];
+    });
+    return localFile;
+  }
+
+  async function handleDeletePatientSpecialtyFile(file: PatientSpecialtyFile): Promise<void> {
+    if (firebaseUser && effectiveClinicOwnerId) {
+      await deleteFirestorePatientSpecialtyFile(file.id);
+      return;
+    }
+    setPatientSpecialtyFiles((prev) => prev.filter((f) => f.id !== file.id));
   }
 
   const sidebarFooter = (
@@ -1921,8 +2065,8 @@ export default function App() {
                   <UserCheck className="h-4 w-4 shrink-0 text-blue-700" />
                   <span>
                     {authUser?.role === 'doctor'
-                      ? 'إعدادات الحساب ونوع العيادة'
-                      : 'إعدادات الحساب وحذفه'}
+                      ? 'ملف العيادة وإعدادات الحساب'
+                      : 'إعدادات الحساب'}
                   </span>
                 </button>
 
@@ -2230,8 +2374,8 @@ export default function App() {
                       <UserCheck className="h-4 w-4 shrink-0 text-blue-700" />
                       <span>
                         {authUser?.role === 'doctor'
-                          ? 'إعدادات الحساب ونوع العيادة'
-                          : 'إعدادات الحساب وحذفه'}
+                          ? 'ملف العيادة وإعدادات الحساب'
+                          : 'إعدادات الحساب'}
                       </span>
                     </button>
 
@@ -2504,6 +2648,11 @@ export default function App() {
                     <PatientOverview
                       bookings={workspace.bookings}
                       labOrders={workspace.labOrders}
+                      patientProfiles={patientProfiles}
+                      patientSpecialtyFiles={patientSpecialtyFiles}
+                      clinicDoctors={clinicDoctors}
+                      currentDoctorName={authUser?.fullName}
+                      currentDoctorSpecialty={authUser?.specialty}
                       searchQuery={globalSearch}
                       initialPatientKey={selectedPatientKey}
                       onBookFollowUp={(prefill) => {
@@ -2515,7 +2664,11 @@ export default function App() {
                       onUpdateBookingPayment={handleUpdateBookingPayment}
                       onUpdateBookingTreatmentSite={handleUpdateBookingTreatmentSite}
                       onUpdateBookingXrays={handleUpdateBookingXrays}
+                      onUpdateBookingSpecialty={handleUpdateBookingSpecialty}
                       onUpdatePatientNationalId={handleUpdatePatientNationalId}
+                      onSavePatientProfile={handleSavePatientProfile}
+                      onSavePatientSpecialtyFile={handleSavePatientSpecialtyFile}
+                      onDeletePatientSpecialtyFile={handleDeletePatientSpecialtyFile}
                       onOpenWhatsAppReminder={(booking, isConfirmation = true) =>
                         setWhatsAppTarget({ booking, isConfirmation })
                       }
@@ -2637,6 +2790,7 @@ export default function App() {
                 currentUser={authUser}
                 activeSection={activeSection}
                 alertCount={visibleClinicAlerts.length}
+                clinicDoctorsCount={clinicDoctors.length}
                 onNavigate={handleSelectSection}
                 onOpenProfile={() =>
                   setProfileUpgradeModal({ open: true, mode: 'profile' })
@@ -2686,6 +2840,7 @@ export default function App() {
             setDoctorBookingPrefill(null);
           }}
           existingBookings={workspace.bookings}
+          clinicDoctors={clinicDoctors}
           prefillPatient={bookingPrefill}
           prefillDoctor={doctorBookingPrefill}
           patientMode={!authUser || Boolean(doctorBookingPrefill)}
@@ -2696,6 +2851,7 @@ export default function App() {
                 : authUser.fullName
               : undefined
           }
+          defaultDoctorSpecialty={authUser?.role === 'doctor' ? authUser.specialty : undefined}
           onSubmit={handleCreateBooking}
           onTriggerWhatsAppReminder={(booking) =>
             setWhatsAppTarget({ booking, isConfirmation: true })
@@ -2726,10 +2882,11 @@ export default function App() {
         initialRole={authInitialRole}
         currentUser={authUser}
         authNotice={authNotice}
-        usesPasswordAuth={Boolean(
-          firebaseUser?.providerData?.some((p) => p.providerId === 'password')
-        )}
         isCloudSynced={Boolean(firebaseUser)}
+        clinicDoctorsCount={clinicDoctors.length}
+        onOpenClinicProfile={() =>
+          setProfileUpgradeModal({ open: true, mode: 'profile' })
+        }
         onClose={() => {
           setAuthPanelOpen(false);
           setAuthNotice('');
@@ -2738,7 +2895,6 @@ export default function App() {
         onEmailSignIn={handleEmailSignIn}
         onEmailRegister={handleEmailRegister}
         onUpdateProfile={firebaseUser ? handleSaveUserProfile : undefined}
-        onDeleteAccount={firebaseUser ? handleDeleteOwnAccount : undefined}
         onLogout={handleLogout}
         onNavigateWorkspace={(section, reqTab) => {
           if (!allowedSections.includes(section)) return;
@@ -2752,14 +2908,21 @@ export default function App() {
           isOpen={profileUpgradeModal.open}
           initialMode={profileUpgradeModal.mode}
           currentUser={authUser}
-          usesPasswordAuth={Boolean(
-            firebaseUser?.providerData?.some((p) => p.providerId === 'password')
-          )}
+          clinicDoctors={clinicDoctors}
           onClose={() =>
             setProfileUpgradeModal((prev) => ({ ...prev, open: false }))
           }
           onSaveProfile={handleSaveUserProfile}
-          onDeleteAccount={firebaseUser ? handleDeleteOwnAccount : undefined}
+          onSaveClinicDoctor={
+            firebaseUser && !authUser.invitedClinicOwnerId
+              ? handleSaveClinicDoctor
+              : undefined
+          }
+          onDeleteClinicDoctor={
+            firebaseUser && !authUser.invitedClinicOwnerId
+              ? handleDeleteClinicDoctor
+              : undefined
+          }
         />
       )}
       <PWAAutoInstallBanner />

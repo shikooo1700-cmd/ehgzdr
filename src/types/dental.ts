@@ -111,6 +111,7 @@ export interface PatientBooking {
   patientNationalId?: string;
   patientAge?: number;
   doctorName: string;
+  specialty?: string;
   chairNumber: string;
   date: string;
   timeSlot: string;
@@ -128,6 +129,64 @@ export interface PatientBooking {
   whatsappReminderSent?: boolean;
   whatsappReminderSentAt?: string;
   createdAt: string;
+}
+
+export type PatientGender = 'ذكر' | 'أنثى';
+
+export type BloodType =
+  | 'A+'
+  | 'A-'
+  | 'B+'
+  | 'B-'
+  | 'AB+'
+  | 'AB-'
+  | 'O+'
+  | 'O-'
+  | 'غير محدد';
+
+export type SpecialtyFileStatus = 'نشط' | 'متابعة' | 'مكتمل';
+
+export interface PatientGeneralProfile {
+  id: string;
+  ownerId: string;
+  patientKey: string;
+  patientName: string;
+  patientPhone: string;
+  patientNationalId?: string;
+  patientAge?: number;
+  gender?: PatientGender;
+  bloodType?: BloodType;
+  allergies?: string;
+  chronicDiseases?: string;
+  currentMedications?: string;
+  emergencyContact?: string;
+  generalNotes?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface PatientSpecialtyFile {
+  id: string;
+  ownerId: string;
+  patientKey: string;
+  patientName: string;
+  patientPhone: string;
+  specialty: string;
+  fileCode?: string;
+  attendingDoctor?: string;
+  chiefComplaint?: string;
+  diagnosis?: string;
+  treatmentPlan?: string;
+  prescriptions?: string;
+  specialtyMetrics?: string;
+  clinicalNotes?: string;
+  treatmentSite?: string;
+  treatmentTeeth?: number[];
+  treatmentColor?: string;
+  lastVisitDate?: string;
+  status: SpecialtyFileStatus;
+  createdAt: string;
+  updatedAt?: string;
 }
 
 export interface SupplyOrderItem {
@@ -226,10 +285,26 @@ export interface AuthUser {
   specialty?: string;
   targetSpecialty?: string;
   companyType?: 'maintenance' | 'lab';
+  invitedClinicOwnerId?: string;
+  invitedClinicName?: string;
   approvalStatus?: AccountApprovalStatus;
   reviewedAt?: string;
   rejectionReason?: string;
   createdAt: string;
+}
+
+export interface ClinicDoctorMember {
+  id: string;
+  clinicOwnerId: string;
+  clinicName: string;
+  name: string;
+  email: string;
+  specialty: string;
+  phone?: string;
+  chairNumber?: string;
+  memberUid?: string;
+  createdAt: string;
+  updatedAt?: string;
 }
 
 export interface DoctorProfile {

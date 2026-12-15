@@ -639,6 +639,10 @@ const app = express();
           : undefined,
       patientAge: body.patientAge,
       doctorName: body.doctorName,
+      specialty:
+        typeof body.specialty === 'string' && body.specialty.trim()
+          ? body.specialty.trim().slice(0, 100)
+          : undefined,
       chairNumber: body.chairNumber || 'عيادة 1',
       date: body.date,
       timeSlot: body.timeSlot,
@@ -725,6 +729,10 @@ const app = express();
     }
     if (typeof body.treatmentColor === 'string') {
       sanitizedBody.treatmentColor = body.treatmentColor.trim().slice(0, 20);
+    }
+    if (typeof body.specialty === 'string') {
+      const cleanSpec = body.specialty.trim().slice(0, 100);
+      sanitizedBody.specialty = cleanSpec || undefined;
     }
     db.bookings[idx] = {
       ...db.bookings[idx],
