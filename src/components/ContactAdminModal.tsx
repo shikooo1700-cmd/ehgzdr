@@ -19,8 +19,10 @@ const CONTACT_TOPICS = [
 
 const ROLE_LABELS: Record<UserRole, string> = {
   doctor: 'طبيب',
+  supplier: 'شركة خامات',
+  lab: 'معمل فني',
+  maintenance: 'شركة صيانة',
   company: 'شركة صيانة / معمل',
-  supplier: 'مورد خامات',
   admin: 'أدمن المنصة',
 };
 

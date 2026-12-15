@@ -201,7 +201,7 @@ export type NavSection =
   | 'development'
   | 'approvals';
 
-export type UserRole = 'doctor' | 'company' | 'supplier' | 'admin';
+export type UserRole = 'doctor' | 'supplier' | 'lab' | 'maintenance' | 'company' | 'admin';
 
 export type ClinicType = 'single' | 'polyclinic';
 

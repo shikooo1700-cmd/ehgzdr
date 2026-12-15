@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
-  Building2,
   CheckCircle2,
   Clock,
   FlaskConical,
+  Package,
   Phone,
   RefreshCw,
   Search,
   ShieldCheck,
   Stethoscope,
   Users,
+  Wrench,
   X,
   XCircle,
 } from 'lucide-react';
@@ -29,7 +30,7 @@ import type {
 
 export type AdminViewMode = 'approvals' | 'directory' | 'stats';
 type ApprovalFilter = 'all' | AccountApprovalStatus;
-type CategoryFilter = 'all' | 'doctors' | 'companies' | 'labs';
+type CategoryFilter = 'all' | 'doctors' | 'suppliers' | 'labs' | 'maintenance';
 
 interface AdminApprovalsProps {
   registrations: AuthUser[];
@@ -59,7 +60,7 @@ interface AdminApprovalsProps {
 
 interface UnifiedEntityItem {
   id: string;
-  category: 'doctors' | 'companies' | 'labs';
+  category: 'doctors' | 'suppliers' | 'labs' | 'maintenance';
   roleLabel: string;
   name: string;
   subtitle: string;
@@ -87,17 +88,24 @@ function getRoleLabel(user: AuthUser): string {
   }
   const base: Record<UserRole, string> = {
     doctor: 'طبيب',
+    supplier: 'شركة خامات',
+    lab: 'معمل فني',
+    maintenance: 'شركة صيانة',
     company: user.companyType === 'lab' ? 'معمل فني' : 'شركة صيانة',
-    supplier: 'شركة توريد خامات',
     admin: 'أدمن',
   };
   return base[user.role] || 'مستخدم';
 }
 
-function getUserCategory(user: AuthUser): 'doctors' | 'companies' | 'labs' {
+function getUserCategory(
+  user: AuthUser
+): 'doctors' | 'suppliers' | 'labs' | 'maintenance' {
   if (user.role === 'doctor') return 'doctors';
-  if (user.role === 'company' && user.companyType === 'lab') return 'labs';
-  return 'companies';
+  if (user.role === 'supplier') return 'suppliers';
+  if (user.role === 'lab' || (user.role === 'company' && user.companyType === 'lab')) {
+    return 'labs';
+  }
+  return 'maintenance';
 }
 
 function formatIsoDate(iso?: string): string {
@@ -202,7 +210,8 @@ export function AdminApprovals({
 
   const unifiedDirectory = useMemo<UnifiedEntityItem[]>(() => {
     const items: UnifiedEntityItem[] = [];
-    const seenCompanyNames = new Set<string>();
+    const seenSupplierNames = new Set<string>();
+    const seenMaintenanceNames = new Set<string>();
     const seenLabNames = new Set<string>();
 
     for (const user of registrations) {
@@ -230,6 +239,23 @@ export function AdminApprovals({
           registeredUser: user,
           createdAt: user.createdAt,
         });
+      } else if (cat === 'suppliers') {
+        seenSupplierNames.add(normEntity || normName);
+        items.push({
+          id: `usr-${user.id}`,
+          category: 'suppliers',
+          roleLabel: 'شركة خامات',
+          name: user.entityName || user.fullName,
+          subtitle: `المسؤول: ${user.fullName}`,
+          locationOrEntity: user.entityName,
+          phone: user.phone,
+          email: user.email || undefined,
+          metaText: `مسجّل بتاريخ ${formatIsoDate(user.createdAt)}`,
+          approvalStatus: status,
+          isRegisteredAccount: true,
+          registeredUser: user,
+          createdAt: user.createdAt,
+        });
       } else if (cat === 'labs') {
         seenLabNames.add(normEntity || normName);
         items.push({
@@ -248,11 +274,11 @@ export function AdminApprovals({
           createdAt: user.createdAt,
         });
       } else {
-        seenCompanyNames.add(normEntity || normName);
+        seenMaintenanceNames.add(normEntity || normName);
         items.push({
           id: `usr-${user.id}`,
-          category: 'companies',
-          roleLabel: user.role === 'supplier' ? 'شركة توريد خامات' : 'شركة صيانة أجهزة',
+          category: 'maintenance',
+          roleLabel: 'شركة صيانة',
           name: user.entityName || user.fullName,
           subtitle: `المسؤول: ${user.fullName}`,
           locationOrEntity: user.entityName,
@@ -267,32 +293,14 @@ export function AdminApprovals({
       }
     }
 
-    for (const comp of maintenanceCompanies) {
-      const normName = normalizeText(comp.name);
-      if (seenCompanyNames.has(normName)) continue;
-      seenCompanyNames.add(normName);
-      items.push({
-        id: `dir-mnt-${comp.id}`,
-        category: 'companies',
-        roleLabel: 'شركة صيانة أجهزة',
-        name: comp.name,
-        subtitle: comp.description,
-        locationOrEntity: comp.city,
-        phone: comp.phone,
-        metaText: `${comp.responseTime} · ضمان ${comp.warrantyMonths} أشهر`,
-        approvalStatus: 'approved',
-        isRegisteredAccount: false,
-      });
-    }
-
     for (const sup of suppliers) {
       const normName = normalizeText(sup.name);
-      if (seenCompanyNames.has(normName)) continue;
-      seenCompanyNames.add(normName);
+      if (seenSupplierNames.has(normName)) continue;
+      seenSupplierNames.add(normName);
       items.push({
         id: `dir-sup-${sup.id}`,
-        category: 'companies',
-        roleLabel: 'شركة توريد خامات',
+        category: 'suppliers',
+        roleLabel: 'شركة خامات',
         name: sup.name,
         subtitle: sup.description,
         locationOrEntity: `${sup.city} — ${sup.area}`,
@@ -321,23 +329,44 @@ export function AdminApprovals({
       });
     }
 
+    for (const comp of maintenanceCompanies) {
+      const normName = normalizeText(comp.name);
+      if (seenMaintenanceNames.has(normName)) continue;
+      seenMaintenanceNames.add(normName);
+      items.push({
+        id: `dir-mnt-${comp.id}`,
+        category: 'maintenance',
+        roleLabel: 'شركة صيانة',
+        name: comp.name,
+        subtitle: comp.description,
+        locationOrEntity: comp.city,
+        phone: comp.phone,
+        metaText: `${comp.responseTime} · ضمان ${comp.warrantyMonths} أشهر`,
+        approvalStatus: 'approved',
+        isRegisteredAccount: false,
+      });
+    }
+
     return items;
   }, [registrations, maintenanceCompanies, suppliers, labs]);
 
   const directoryCounts = useMemo(() => {
     let doctors = 0;
-    let companies = 0;
+    let suppliersCount = 0;
     let labsCount = 0;
+    let maintenanceCount = 0;
     for (const item of unifiedDirectory) {
       if (item.category === 'doctors') doctors += 1;
-      else if (item.category === 'companies') companies += 1;
+      else if (item.category === 'suppliers') suppliersCount += 1;
       else if (item.category === 'labs') labsCount += 1;
+      else if (item.category === 'maintenance') maintenanceCount += 1;
     }
     return {
       all: unifiedDirectory.length,
       doctors,
-      companies,
+      suppliers: suppliersCount,
       labs: labsCount,
+      maintenance: maintenanceCount,
     };
   }, [unifiedDirectory]);
 
@@ -387,18 +416,23 @@ export function AdminApprovals({
     { id: 'all', label: 'الكل', count: viewMode === 'directory' ? directoryCounts.all : undefined },
     {
       id: 'doctors',
-      label: 'الأطباء المسجلين',
+      label: 'الأطباء',
       count: viewMode === 'directory' ? directoryCounts.doctors : undefined,
     },
     {
-      id: 'companies',
-      label: 'الشركات والموردين',
-      count: viewMode === 'directory' ? directoryCounts.companies : undefined,
+      id: 'suppliers',
+      label: 'شركات الخامات',
+      count: viewMode === 'directory' ? directoryCounts.suppliers : undefined,
     },
     {
       id: 'labs',
-      label: 'المعامل',
+      label: 'المعامل الفنية',
       count: viewMode === 'directory' ? directoryCounts.labs : undefined,
+    },
+    {
+      id: 'maintenance',
+      label: 'شركات الصيانة',
+      count: viewMode === 'directory' ? directoryCounts.maintenance : undefined,
     },
   ];
 
@@ -818,8 +852,8 @@ export function AdminApprovals({
         </>
       ) : (
         <>
-          {/* 4-Metric Directory Summary Strip */}
-          <section className="clinical-surface grid grid-cols-2 divide-y divide-slate-200/80 overflow-hidden rounded-2xl sm:grid-cols-4 sm:divide-y-0 sm:divide-x sm:divide-x-reverse">
+          {/* 5-Metric Directory Summary Strip */}
+          <section className="clinical-surface grid grid-cols-2 divide-y divide-slate-200/80 overflow-hidden rounded-2xl sm:grid-cols-5 sm:divide-y-0 sm:divide-x sm:divide-x-reverse">
             <div className="p-4 sm:p-5">
               <p className="text-xs font-medium text-slate-500">الإجمالي المسجّل</p>
               <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-slate-900">
@@ -833,15 +867,21 @@ export function AdminApprovals({
               </p>
             </div>
             <div className="p-4 sm:p-5">
-              <p className="text-xs font-medium text-slate-600">الشركات والموردين</p>
-              <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-slate-900">
-                {directoryCounts.companies}
+              <p className="text-xs font-medium text-sky-700">شركات الخامات</p>
+              <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-sky-800">
+                {directoryCounts.suppliers}
               </p>
             </div>
             <div className="p-4 sm:p-5">
-              <p className="text-xs font-medium text-slate-600">المعامل الفنية</p>
-              <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-slate-900">
+              <p className="text-xs font-medium text-rose-700">المعامل الفنية</p>
+              <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-rose-700">
                 {directoryCounts.labs}
+              </p>
+            </div>
+            <div className="col-span-2 p-4 sm:col-span-1 sm:p-5">
+              <p className="text-xs font-medium text-amber-700">شركات الصيانة</p>
+              <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-amber-700">
+                {directoryCounts.maintenance}
               </p>
             </div>
           </section>
@@ -937,9 +977,11 @@ export function AdminApprovals({
                   const CategoryIcon =
                     item.category === 'doctors'
                       ? Stethoscope
-                      : item.category === 'labs'
-                        ? FlaskConical
-                        : Building2;
+                      : item.category === 'suppliers'
+                        ? Package
+                        : item.category === 'labs'
+                          ? FlaskConical
+                          : Wrench;
 
                   return (
                     <div key={item.id} className="py-4 space-y-3">

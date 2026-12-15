@@ -3,7 +3,9 @@ import {
   BarChart3,
   Bell,
   ClipboardList,
+  Clock,
   FlaskConical,
+  Headphones,
   Package,
   UserCheck,
   Wrench,
@@ -19,6 +21,7 @@ interface BottomCompanyDockProps {
   onOpenNewOrders: (tab: RequestsTab) => void;
   onOpenSupplierAnalytics: () => void;
   onOpenAccountSettings: () => void;
+  onOpenSupport?: () => void;
 }
 
 export function BottomCompanyDock({
@@ -29,8 +32,12 @@ export function BottomCompanyDock({
   onOpenNewOrders,
   onOpenSupplierAnalytics,
   onOpenAccountSettings,
+  onOpenSupport,
 }: BottomCompanyDockProps) {
   const isSupplier = currentUser.role === 'supplier';
+  const isLab =
+    currentUser.role === 'lab' ||
+    (currentUser.role === 'company' && currentUser.companyType === 'lab');
 
   const metrics = useMemo(() => {
     if (isSupplier) {
@@ -50,48 +57,51 @@ export function BottomCompanyDock({
         catalogCount: ownSupplier?.catalog.length ?? 0,
         totalOrdersCount: scopedOrders.length,
         newOrdersCount,
-        openMaintenanceCount: 0,
-        newLabOrdersCount: 0,
+        activeProgressCount: 0,
         defaultRequestsTab: 'supplies' as RequestsTab,
+      };
+    }
+
+    if (isLab) {
+      const newLabOrdersCount = workspace.labOrders.filter(
+        (l) => l.status === 'مرسل للمعمل'
+      ).length;
+      const activeLabOrdersCount = workspace.labOrders.filter(
+        (l) => l.status === 'قيد التصنيع' || l.status === 'جاهز للتسليم'
+      ).length;
+      return {
+        catalogCount: workspace.labs.length,
+        totalOrdersCount: workspace.labOrders.length,
+        newOrdersCount: newLabOrdersCount,
+        activeProgressCount: activeLabOrdersCount,
+        defaultRequestsTab: 'labs' as RequestsTab,
       };
     }
 
     const openMaintenanceCount = workspace.maintenanceTickets.filter(
       (t) => t.status === 'مفتوح'
     ).length;
-    const newLabOrdersCount = workspace.labOrders.filter(
-      (l) => l.status === 'مرسل للمعمل'
+    const activeMaintenanceCount = workspace.maintenanceTickets.filter(
+      (t) => t.status === 'تم تعيين مهندس' || t.status === 'جاري الإصلاح'
     ).length;
-    const newOrdersCount = openMaintenanceCount + newLabOrdersCount;
-    const totalOrdersCount =
-      workspace.maintenanceTickets.length + workspace.labOrders.length;
-
-    let defaultRequestsTab: RequestsTab =
-      currentUser.companyType === 'lab' ? 'labs' : 'maintenance';
-    if (currentUser.companyType === 'lab') {
-      defaultRequestsTab =
-        newLabOrdersCount === 0 && openMaintenanceCount > 0 ? 'maintenance' : 'labs';
-    } else {
-      defaultRequestsTab =
-        openMaintenanceCount === 0 && newLabOrdersCount > 0 ? 'labs' : 'maintenance';
-    }
 
     return {
-      catalogCount: 0,
-      totalOrdersCount,
-      newOrdersCount,
-      openMaintenanceCount,
-      newLabOrdersCount,
-      defaultRequestsTab,
+      catalogCount: workspace.maintenanceCompanies.length,
+      totalOrdersCount: workspace.maintenanceTickets.length,
+      newOrdersCount: openMaintenanceCount,
+      activeProgressCount: activeMaintenanceCount,
+      defaultRequestsTab: 'maintenance' as RequestsTab,
     };
   }, [
     isSupplier,
+    isLab,
     workspace.suppliers,
     workspace.supplyOrders,
     workspace.maintenanceTickets,
     workspace.labOrders,
+    workspace.labs.length,
+    workspace.maintenanceCompanies.length,
     currentUser.id,
-    currentUser.companyType,
   ]);
 
   const sideItemsRight = isSupplier
@@ -115,59 +125,103 @@ export function BottomCompanyDock({
           onClick: onOpenSupplierAnalytics,
         },
       ]
+    : isLab
+      ? [
+          {
+            id: 'lab-directory',
+            title: 'دليل المعامل',
+            subtitle: `${metrics.catalogCount} معمل مسجل`,
+            icon: FlaskConical,
+            active: activeSection === 'labs',
+            badgeCount: 0,
+            onClick: () => onNavigate('labs'),
+          },
+          {
+            id: 'lab-in-progress',
+            title: 'قيد التصنيع',
+            subtitle:
+              metrics.activeProgressCount > 0
+                ? `${metrics.activeProgressCount} حالة جارية`
+                : `${metrics.totalOrdersCount} إجمالي الحالات`,
+            icon: Clock,
+            active: activeSection === 'requests',
+            badgeCount: metrics.activeProgressCount,
+            onClick: () => onOpenNewOrders('labs'),
+          },
+        ]
+      : [
+          {
+            id: 'maintenance-directory',
+            title: 'دليل الصيانة',
+            subtitle: `${metrics.catalogCount} شركة صيانة`,
+            icon: Wrench,
+            active: activeSection === 'maintenance',
+            badgeCount: 0,
+            onClick: () => onNavigate('maintenance'),
+          },
+          {
+            id: 'maintenance-in-progress',
+            title: 'قيد الإصلاح',
+            subtitle:
+              metrics.activeProgressCount > 0
+                ? `${metrics.activeProgressCount} بلاغ جاري`
+                : `${metrics.totalOrdersCount} إجمالي البلاغات`,
+            icon: Clock,
+            active: activeSection === 'requests',
+            badgeCount: metrics.activeProgressCount,
+            onClick: () => onOpenNewOrders('maintenance'),
+          },
+        ];
+
+  const sideItemsLeft = isSupplier
+    ? [
+        {
+          id: 'orders-history',
+          title: 'سجل الطلبات',
+          subtitle: `${metrics.totalOrdersCount} طلب توريد`,
+          icon: ClipboardList,
+          active: activeSection === 'requests',
+          onClick: () => onOpenNewOrders('supplies'),
+        },
+        {
+          id: 'account-settings',
+          title: 'إعدادات الحساب',
+          subtitle: currentUser.entityName || currentUser.fullName,
+          icon: UserCheck,
+          active: false,
+          onClick: onOpenAccountSettings,
+        },
+      ]
     : [
         {
-          id: 'company-maintenance',
-          title: 'شركات الصيانة',
-          subtitle:
-            metrics.openMaintenanceCount > 0
-              ? `${workspace.maintenanceCompanies.length} شركة · ${metrics.openMaintenanceCount} جديد`
-              : `${workspace.maintenanceCompanies.length} شركة صيانة`,
-          icon: Wrench,
-          active: activeSection === 'maintenance',
-          badgeCount: metrics.openMaintenanceCount,
-          onClick: () => onNavigate('maintenance'),
+          id: 'support-admin',
+          title: 'تواصل مع الإدارة',
+          subtitle: 'الدعم الفني والمساعدة',
+          icon: Headphones,
+          active: false,
+          onClick: () => onOpenSupport?.(),
         },
         {
-          id: 'company-labs',
-          title: 'المعامل الفنية',
-          subtitle:
-            metrics.newLabOrdersCount > 0
-              ? `${workspace.labs.length} معمل · ${metrics.newLabOrdersCount} جديد`
-              : `${workspace.labs.length} معمل فني`,
-          icon: FlaskConical,
-          active: activeSection === 'labs',
-          badgeCount: metrics.newLabOrdersCount,
-          onClick: () => onNavigate('labs'),
+          id: 'account-settings',
+          title: 'إعدادات الحساب',
+          subtitle: currentUser.entityName || currentUser.fullName,
+          icon: UserCheck,
+          active: false,
+          onClick: onOpenAccountSettings,
         },
       ];
-
-  const sideItemsLeft = [
-    {
-      id: 'orders-history',
-      title: 'سجل الطلبات',
-      subtitle: isSupplier
-        ? `${metrics.totalOrdersCount} طلب توريد`
-        : `${metrics.totalOrdersCount} طلب وبلاغ`,
-      icon: ClipboardList,
-      active: activeSection === 'requests',
-      onClick: () => onOpenNewOrders(metrics.defaultRequestsTab),
-    },
-    {
-      id: 'account-settings',
-      title: 'إعدادات الحساب',
-      subtitle: currentUser.entityName || currentUser.fullName,
-      icon: UserCheck,
-      active: false,
-      onClick: onOpenAccountSettings,
-    },
-  ];
 
   const requestsActive = activeSection === 'requests';
 
   return (
     <nav
-      aria-label="شريط اختصارات الشركات والمعامل السريع"
+      aria-label={
+        isSupplier
+          ? 'شريط اختصارات شركة الخامات السريع'
+          : isLab
+            ? 'شريط اختصارات المعمل الفني السريع'
+            : 'شريط اختصارات شركة الصيانة السريع'
+      }
       className="sticky bottom-0 z-30 mt-6 border-t border-blue-600/80 bg-blue-700 text-white shadow-[0_-6px_24px_rgba(29,78,216,0.24)]"
     >
       <div className="mx-auto grid max-w-[1440px] grid-cols-5 items-center gap-1 px-2 py-1.5 sm:gap-2 sm:px-6 sm:py-2 lg:px-8">

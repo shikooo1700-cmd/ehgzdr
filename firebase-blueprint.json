@@ -26,7 +26,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["doctor", "company", "supplier", "admin"]
+          "enum": ["doctor", "supplier", "lab", "maintenance", "company", "admin"]
         },
         "clinicType": {
           "type": "string",
@@ -79,7 +79,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["doctor", "company", "supplier", "admin"]
+          "enum": ["doctor", "supplier", "lab", "maintenance", "company", "admin"]
         },
         "workspaceSeeded": {
           "type": "boolean"

@@ -76,9 +76,9 @@ service cloud.firestore {
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && (!('entityName' in data) || (data.entityName is string && data.entityName.size() <= 140))
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
-        && data.role in ['doctor', 'company', 'supplier', 'admin']
+        && data.role in ['doctor', 'supplier', 'lab', 'maintenance', 'company', 'admin']
         && (!('clinicType' in data) || (data.role == 'doctor' && data.clinicType in ['single', 'polyclinic']))
-        && (!('companyType' in data) || (data.role == 'company' && data.companyType in ['maintenance', 'lab']))
+        && (!('companyType' in data) || (data.role in ['company', 'lab', 'maintenance'] && data.companyType in ['maintenance', 'lab']))
         && data.approvalStatus in ['pending', 'approved', 'rejected']
         && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300))
         && data.createdAt is timestamp
@@ -92,7 +92,7 @@ service cloud.firestore {
         && (data.uid == request.auth.uid || isBootstrappedAdmin())
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
-        && data.role in ['doctor', 'company', 'supplier', 'admin']
+        && data.role in ['doctor', 'supplier', 'lab', 'maintenance', 'company', 'admin']
         && (!('workspaceSeeded' in data) || data.workspaceSeeded is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -345,7 +345,7 @@ service cloud.firestore {
         && request.auth.uid == userId
         && incoming().uid == userId
         && ((isBootstrappedAdmin() && incoming().approvalStatus == 'approved')
-          || (incoming().role in ['doctor', 'company', 'supplier'] && incoming().approvalStatus == 'pending'))
+          || (incoming().role in ['doctor', 'supplier', 'lab', 'maintenance', 'company'] && incoming().approvalStatus == 'pending'))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
@@ -362,7 +362,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow delete: if isVerifiedUser()
         && isValidId(userId)
-        && ((request.auth.uid == userId && existing().role in ['doctor', 'company', 'supplier']) || isAdmin());
+        && ((request.auth.uid == userId && existing().role in ['doctor', 'supplier', 'lab', 'maintenance', 'company']) || isAdmin());
 
       match /private/{docId} {
         allow get: if isVerifiedUser()

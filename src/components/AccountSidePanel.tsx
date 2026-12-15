@@ -87,29 +87,40 @@ const ROLE_OPTIONS: Array<{
     icon: Stethoscope,
   },
   {
-    id: 'company',
-    label: 'شركة صيانة / معمل',
-    nameLabel: 'اسم المسؤول الكامل',
-    namePlaceholder: 'مثال: م. خالد سعيد',
-    entityLabel: 'اسم الشركة أو المعمل',
-    entityPlaceholder: 'مثال: بايو تك للصيانة الطبية',
-    icon: Building2,
-  },
-  {
     id: 'supplier',
-    label: 'مورد خامات',
+    label: 'شركة خامات',
     nameLabel: 'اسم المسؤول الكامل',
     namePlaceholder: 'مثال: أ. كريم حسن',
-    entityLabel: 'اسم شركة التوريد',
+    entityLabel: 'اسم شركة الخامات',
     entityPlaceholder: 'مثال: النخبة للتجهيزات الطبية',
     icon: Package,
+  },
+  {
+    id: 'lab',
+    label: 'معمل فني',
+    nameLabel: 'اسم المسؤول الكامل',
+    namePlaceholder: 'مثال: م. شريف عادل',
+    entityLabel: 'اسم المعمل الفني',
+    entityPlaceholder: 'مثال: معمل ديجيتال لاب',
+    icon: FlaskConical,
+  },
+  {
+    id: 'maintenance',
+    label: 'شركة صيانة',
+    nameLabel: 'اسم المسؤول الكامل',
+    namePlaceholder: 'مثال: م. خالد سعيد',
+    entityLabel: 'اسم شركة الصيانة',
+    entityPlaceholder: 'مثال: بايو تك للصيانة الطبية',
+    icon: Wrench,
   },
 ];
 
 const ROLE_LABELS: Record<UserRole, string> = {
   doctor: 'طبيب',
+  supplier: 'شركة خامات',
+  lab: 'معمل فني',
+  maintenance: 'شركة صيانة',
   company: 'شركة صيانة / معمل',
-  supplier: 'مورد خامات',
   admin: 'أدمن المنصة',
 };
 
@@ -157,10 +168,9 @@ export function AccountSidePanel({
 }: AccountSidePanelProps) {
   const [authMode, setAuthMode] = useState<AuthPortalMode>('login');
   const [selectedRole, setSelectedRole] = useState<UserRole>(
-    initialRole === 'admin' ? 'doctor' : initialRole
+    initialRole === 'admin' || initialRole === 'company' ? 'doctor' : initialRole
   );
   const [regClinicType, setRegClinicType] = useState<ClinicType>('single');
-  const [regCompanyType, setRegCompanyType] = useState<'maintenance' | 'lab'>('maintenance');
   const [fullName, setFullName] = useState('');
   const [entityName, setEntityName] = useState('');
   const [phone, setPhone] = useState('');
@@ -175,7 +185,6 @@ export function AccountSidePanel({
   const [editEntityName, setEditEntityName] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editClinicType, setEditClinicType] = useState<ClinicType>('single');
-  const [editCompanyType, setEditCompanyType] = useState<'maintenance' | 'lab'>('maintenance');
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileSuccess, setProfileSuccess] = useState('');
   const [profileError, setProfileError] = useState('');
@@ -188,7 +197,9 @@ export function AccountSidePanel({
 
   useEffect(() => {
     if (isOpen) {
-      setSelectedRole(initialRole === 'admin' ? 'doctor' : initialRole);
+      setSelectedRole(
+        initialRole === 'admin' || initialRole === 'company' ? 'doctor' : initialRole
+      );
       setError('');
       setProfileError('');
       setProfileSuccess('');
@@ -201,7 +212,6 @@ export function AccountSidePanel({
         setEditEntityName(currentUser.entityName);
         setEditPhone(currentUser.phone || '');
         setEditClinicType(currentUser.clinicType || 'single');
-        setEditCompanyType(currentUser.companyType || 'maintenance');
         setEditProfileOpen(false);
       }
     }
@@ -257,7 +267,6 @@ export function AccountSidePanel({
         entityName: entityName.trim(),
         phone: phone.trim(),
         ...(selectedRole === 'doctor' ? { clinicType: regClinicType } : {}),
-        ...(selectedRole === 'company' ? { companyType: regCompanyType } : {}),
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر إتمام التسجيل عبر حساب Google.');
@@ -309,7 +318,6 @@ export function AccountSidePanel({
         email: email.trim(),
         password,
         ...(selectedRole === 'doctor' ? { clinicType: regClinicType } : {}),
-        ...(selectedRole === 'company' ? { companyType: regCompanyType } : {}),
       });
       setPassword('');
     } catch (err) {
@@ -339,7 +347,6 @@ export function AccountSidePanel({
         entityName: editEntityName.trim(),
         phone: editPhone.trim(),
         ...(currentUser.role === 'doctor' ? { clinicType: editClinicType } : {}),
-        ...(currentUser.role === 'company' ? { companyType: editCompanyType } : {}),
       });
       setProfileSuccess('تم حفظ تعديلات الحساب بنجاح.');
       setEditProfileOpen(false);
@@ -430,13 +437,6 @@ export function AccountSidePanel({
                       : 'عيادة شخصية (طبيب واحد)'}
                   </p>
                 )}
-                {currentUser.role === 'company' && (
-                  <p className="mt-1 inline-flex items-center gap-1.5 rounded-md border border-blue-200/70 bg-white/80 px-2 py-0.5 text-[11px] font-semibold text-blue-800">
-                    {currentUser.companyType === 'lab'
-                      ? 'معمل أسنان فني'
-                      : 'شركة صيانة أجهزة طبية'}
-                  </p>
-                )}
                 <p className="mt-1 font-mono text-xs text-slate-500">{currentUser.email}</p>
                 {isCloudSynced && (
                   <p className="mt-2 text-[11px] font-semibold text-sky-700">
@@ -452,7 +452,7 @@ export function AccountSidePanel({
                 </div>
               )}
 
-              {/* Edit Clinic Type / Account Profile for Doctors, Companies & Suppliers */}
+              {/* Edit Clinic Type / Account Profile for Doctors, Suppliers, Labs & Maintenance */}
               {currentUser.role !== 'admin' && onUpdateProfile && (
                 <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
                   <button
@@ -469,9 +469,11 @@ export function AccountSidePanel({
                       <span>
                         {currentUser.role === 'doctor'
                           ? 'تعديل نوع العيادة والبيانات'
-                          : currentUser.role === 'company'
-                            ? 'تعديل نوع النشاط وبيانات الشركة'
-                            : 'تعديل بيانات الشركة'}
+                          : currentUser.role === 'lab'
+                            ? 'تعديل بيانات المعمل'
+                            : currentUser.role === 'maintenance'
+                              ? 'تعديل بيانات شركة الصيانة'
+                              : 'تعديل بيانات شركة الخامات'}
                       </span>
                     </span>
                     <span className="text-blue-700">{editProfileOpen ? 'إغلاق' : 'تعديل'}</span>
@@ -522,40 +524,6 @@ export function AccountSidePanel({
                         </div>
                       )}
 
-                      {currentUser.role === 'company' && (
-                        <div>
-                          <p className="mb-1.5 text-[11px] font-semibold text-slate-700">
-                            نوع النشاط
-                          </p>
-                          <div className="grid grid-cols-2 gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setEditCompanyType('maintenance')}
-                              className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
-                                editCompanyType === 'maintenance'
-                                  ? 'border-blue-600 bg-blue-50 text-blue-900'
-                                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                              }`}
-                            >
-                              <Wrench className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                              <span>شركة صيانة</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditCompanyType('lab')}
-                              className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
-                                editCompanyType === 'lab'
-                                  ? 'border-blue-600 bg-blue-50 text-blue-900'
-                                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                              }`}
-                            >
-                              <FlaskConical className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                              <span>معمل فني</span>
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
                       <div>
                         <label className="mb-1 block text-[11px] font-semibold text-slate-700">
                           {currentUser.role === 'doctor' ? 'اسم الطبيب' : 'اسم المسؤول'}
@@ -575,9 +543,11 @@ export function AccountSidePanel({
                             ? editClinicType === 'polyclinic'
                               ? 'اسم مجموعة العيادات / المركز'
                               : 'اسم العيادة'
-                            : currentUser.role === 'company'
-                              ? 'اسم الشركة / المعمل'
-                              : 'اسم شركة التوريد'}
+                            : currentUser.role === 'lab'
+                              ? 'اسم المعمل الفني'
+                              : currentUser.role === 'maintenance'
+                                ? 'اسم شركة الصيانة'
+                                : 'اسم شركة الخامات'}
                         </label>
                         <input
                           type="text"
@@ -681,8 +651,20 @@ export function AccountSidePanel({
                       </button>
                     </>
                   )}
-                  {currentUser.role === 'company' && (
+                  {(currentUser.role === 'maintenance' ||
+                    (currentUser.role === 'company' && currentUser.companyType !== 'lab')) && (
                     <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onNavigateWorkspace('maintenance');
+                          onClose();
+                        }}
+                        className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
+                      >
+                        <span>دليل شركات الصيانة والباقات</span>
+                        <span className="text-blue-700">عرض</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -693,6 +675,22 @@ export function AccountSidePanel({
                       >
                         <span>بلاغات الصيانة الواردة</span>
                         <span className="text-blue-700">متابعة</span>
+                      </button>
+                    </>
+                  )}
+                  {(currentUser.role === 'lab' ||
+                    (currentUser.role === 'company' && currentUser.companyType === 'lab')) && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onNavigateWorkspace('labs');
+                          onClose();
+                        }}
+                        className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
+                      >
+                        <span>دليل المعامل الفنية والأسعار</span>
+                        <span className="text-blue-700">عرض</span>
                       </button>
                       <button
                         type="button"
@@ -712,6 +710,17 @@ export function AccountSidePanel({
                       <button
                         type="button"
                         onClick={() => {
+                          onNavigateWorkspace('suppliers');
+                          onClose();
+                        }}
+                        className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
+                      >
+                        <span>جدول الخامات والمنتجات</span>
+                        <span className="text-blue-700">عرض</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
                           onNavigateWorkspace('requests', 'supplies');
                           onClose();
                         }}
@@ -719,17 +728,6 @@ export function AccountSidePanel({
                       >
                         <span>طلبات التوريد الواردة</span>
                         <span className="text-blue-700">متابعة</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onNavigateWorkspace('suppliers');
-                          onClose();
-                        }}
-                        className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
-                      >
-                        <span>دليل الموردين والكتالوج</span>
-                        <span className="text-blue-700">عرض</span>
                       </button>
                     </>
                   )}
@@ -982,7 +980,7 @@ export function AccountSidePanel({
                   {/* Role Selector */}
                   <div>
                     <p className="mb-2 text-xs font-semibold text-slate-700">نوع الحساب</p>
-                    <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-slate-100 p-1">
+                    <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-slate-100 p-1">
                       {ROLE_OPTIONS.map((role) => {
                         const Icon = role.icon;
                         const active = selectedRole === role.id;
@@ -994,14 +992,14 @@ export function AccountSidePanel({
                               setSelectedRole(role.id);
                               setError('');
                             }}
-                            className={`flex flex-col items-center gap-1 rounded-md px-1.5 py-2 text-[11px] font-semibold transition-colors ${
+                            className={`flex items-center justify-center gap-1.5 rounded-md px-2 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                               active
                                 ? 'bg-white text-blue-800 shadow-xs'
                                 : 'text-slate-600 hover:text-slate-900'
                             }`}
                           >
-                            <Icon className="h-3.5 w-3.5" />
-                            <span className="max-w-full truncate">{role.label}</span>
+                            <Icon className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                            <span>{role.label}</span>
                           </button>
                         );
                       })}
@@ -1035,38 +1033,6 @@ export function AccountSidePanel({
                         >
                           <Building2 className="h-3.5 w-3.5 shrink-0 text-blue-700" />
                           <span>بولي كلينيك</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {selectedRole === 'company' && (
-                    <div>
-                      <p className="mb-1.5 text-xs font-semibold text-slate-700">نوع النشاط</p>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setRegCompanyType('maintenance')}
-                          className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
-                            regCompanyType === 'maintenance'
-                              ? 'border-blue-600 bg-blue-50 text-blue-900'
-                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                          }`}
-                        >
-                          <Wrench className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                          <span>شركة صيانة</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setRegCompanyType('lab')}
-                          className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
-                            regCompanyType === 'lab'
-                              ? 'border-blue-600 bg-blue-50 text-blue-900'
-                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                          }`}
-                        >
-                          <FlaskConical className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                          <span>معمل فني</span>
                         </button>
                       </div>
                     </div>

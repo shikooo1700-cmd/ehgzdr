@@ -16,63 +16,75 @@ interface RequestsTrackerProps {
   maintenanceTickets: MaintenanceTicket[];
   labOrders: LabOrder[];
   initialTab?: RequestsTab;
+  allowedTabs?: RequestsTab[];
   onUpdateSupplyStatus: (id: string, status: SupplyOrderStatus) => Promise<void>;
   onUpdateMaintenanceStatus: (id: string, status: MaintenanceStatus) => Promise<void>;
   onUpdateLabStatus: (id: string, status: LabOrderStatus) => Promise<void>;
 }
+
+const ALL_REQUEST_TABS: RequestsTab[] = ['supplies', 'maintenance', 'labs'];
 
 export function RequestsTracker({
   supplyOrders,
   maintenanceTickets,
   labOrders,
   initialTab = 'supplies',
+  allowedTabs = ALL_REQUEST_TABS,
   onUpdateSupplyStatus,
   onUpdateMaintenanceStatus,
   onUpdateLabStatus,
 }: RequestsTrackerProps) {
-  const [activeTab, setActiveTab] = useState<RequestsTab>(initialTab);
+  const visibleTabs = allowedTabs.length > 0 ? allowedTabs : ALL_REQUEST_TABS;
+  const resolvedInitialTab = visibleTabs.includes(initialTab) ? initialTab : visibleTabs[0];
+  const [activeTab, setActiveTab] = useState<RequestsTab>(resolvedInitialTab);
 
   useEffect(() => {
-    setActiveTab(initialTab);
-  }, [initialTab]);
+    setActiveTab(visibleTabs.includes(initialTab) ? initialTab : visibleTabs[0]);
+  }, [initialTab, allowedTabs]);
 
   return (
     <div className="space-y-5">
       {/* Clean Underline Tabs */}
       <div className="flex flex-wrap items-center gap-6 border-b border-slate-200/80 pb-3">
-        <button
-          type="button"
-          onClick={() => setActiveTab('supplies')}
-          className={`relative pb-3 -mb-3.5 text-sm font-semibold transition-colors whitespace-nowrap ${
-            activeTab === 'supplies'
-              ? 'border-b-2 border-blue-700 text-blue-900'
-              : 'text-slate-500 hover:text-slate-900'
-          }`}
-        >
-          طلبات الخامات ({supplyOrders.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('maintenance')}
-          className={`relative pb-3 -mb-3.5 text-sm font-semibold transition-colors whitespace-nowrap ${
-            activeTab === 'maintenance'
-              ? 'border-b-2 border-blue-700 text-blue-900'
-              : 'text-slate-500 hover:text-slate-900'
-          }`}
-        >
-          بلاغات الصيانة ({maintenanceTickets.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('labs')}
-          className={`relative pb-3 -mb-3.5 text-sm font-semibold transition-colors whitespace-nowrap ${
-            activeTab === 'labs'
-              ? 'border-b-2 border-blue-700 text-blue-900'
-              : 'text-slate-500 hover:text-slate-900'
-          }`}
-        >
-          حالات المعامل ({labOrders.length})
-        </button>
+        {visibleTabs.includes('supplies') && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('supplies')}
+            className={`relative pb-3 -mb-3.5 text-sm font-semibold transition-colors whitespace-nowrap ${
+              activeTab === 'supplies'
+                ? 'border-b-2 border-blue-700 text-blue-900'
+                : 'text-slate-500 hover:text-slate-900'
+            }`}
+          >
+            طلبات الخامات ({supplyOrders.length})
+          </button>
+        )}
+        {visibleTabs.includes('maintenance') && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('maintenance')}
+            className={`relative pb-3 -mb-3.5 text-sm font-semibold transition-colors whitespace-nowrap ${
+              activeTab === 'maintenance'
+                ? 'border-b-2 border-blue-700 text-blue-900'
+                : 'text-slate-500 hover:text-slate-900'
+            }`}
+          >
+            بلاغات الصيانة ({maintenanceTickets.length})
+          </button>
+        )}
+        {visibleTabs.includes('labs') && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('labs')}
+            className={`relative pb-3 -mb-3.5 text-sm font-semibold transition-colors whitespace-nowrap ${
+              activeTab === 'labs'
+                ? 'border-b-2 border-blue-700 text-blue-900'
+                : 'text-slate-500 hover:text-slate-900'
+            }`}
+          >
+            حالات المعامل ({labOrders.length})
+          </button>
+        )}
       </div>
 
       {/* Supply Orders Table */}

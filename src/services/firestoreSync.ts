@@ -164,22 +164,43 @@ function mapDocToBooking(d: QueryDocumentSnapshot<DocumentData>, includeOwner = 
   return base;
 }
 
+export function resolveNormalizedAccountRole(
+  rawRole: UserRole | undefined,
+  companyType?: 'maintenance' | 'lab'
+): UserRole {
+  if (rawRole === 'company') {
+    return companyType === 'lab' ? 'lab' : 'maintenance';
+  }
+  if (
+    rawRole === 'doctor' ||
+    rawRole === 'supplier' ||
+    rawRole === 'lab' ||
+    rawRole === 'maintenance' ||
+    rawRole === 'admin'
+  ) {
+    return rawRole;
+  }
+  return 'doctor';
+}
+
 function mapDocToAuthUser(d: QueryDocumentSnapshot<DocumentData>): AuthUser {
   const data = d.data();
-  const role = (data.role as UserRole) || 'doctor';
+  const rawRole = (data.role as UserRole) || 'doctor';
   const clinicType: ClinicType | undefined =
-    role === 'doctor' && (data.clinicType === 'single' || data.clinicType === 'polyclinic')
+    rawRole === 'doctor' && (data.clinicType === 'single' || data.clinicType === 'polyclinic')
       ? (data.clinicType as ClinicType)
       : undefined;
-  const companyType: 'maintenance' | 'lab' | undefined =
-    role === 'company' && (data.companyType === 'maintenance' || data.companyType === 'lab')
+  const legacyCompanyType: 'maintenance' | 'lab' | undefined =
+    (rawRole === 'company' || rawRole === 'lab' || rawRole === 'maintenance') &&
+    (data.companyType === 'maintenance' || data.companyType === 'lab')
       ? (data.companyType as 'maintenance' | 'lab')
       : undefined;
+  const role = resolveNormalizedAccountRole(rawRole, legacyCompanyType);
   return {
     id: String(data.uid || d.id),
     role,
     clinicType,
-    companyType,
+    companyType: legacyCompanyType,
     fullName: String(data.displayName || 'مستخدم'),
     entityName: String(data.entityName || 'عيادة مسجلة عبر Google'),
     email: '',
@@ -240,8 +261,16 @@ export async function ensureUserProfiles(
 ): Promise<FirestoreApprovalResult> {
   const opts: EnsureUserProfileOptions =
     typeof options === 'string' ? { role: options } : options;
+  const rawRequestedRole: UserRole =
+    opts.role && ['doctor', 'supplier', 'lab', 'maintenance', 'company'].includes(opts.role)
+      ? opts.role
+      : 'doctor';
   const requestedRole: UserRole =
-    opts.role && ['doctor', 'company', 'supplier'].includes(opts.role) ? opts.role : 'doctor';
+    rawRequestedRole === 'company'
+      ? opts.companyType === 'lab'
+        ? 'lab'
+        : 'maintenance'
+      : rawRequestedRole;
   const requestedClinicType: ClinicType | undefined =
     requestedRole === 'doctor'
       ? opts.clinicType === 'polyclinic'
@@ -251,7 +280,7 @@ export async function ensureUserProfiles(
           : undefined
       : undefined;
   const requestedCompanyType: 'maintenance' | 'lab' | undefined =
-    requestedRole === 'company'
+    rawRequestedRole === 'company'
       ? opts.companyType === 'lab'
         ? 'lab'
         : opts.companyType === 'maintenance'
@@ -275,9 +304,11 @@ export async function ensureUserProfiles(
       ? requestedClinicType === 'polyclinic'
         ? `مركز ${fallbackDisplayName}`
         : `عيادة ${fallbackDisplayName}`
-      : requestedRole === 'company'
-        ? `شركة ${fallbackDisplayName}`
-        : `توريدات ${fallbackDisplayName}`;
+      : requestedRole === 'supplier'
+        ? `توريدات ${fallbackDisplayName}`
+        : requestedRole === 'lab'
+          ? `معمل ${fallbackDisplayName}`
+          : `شركة صيانة ${fallbackDisplayName}`;
   const requestedEntity = clip(opts.entityName, 140, defaultEntityName);
   const requestedPhone = clip(opts.phone || user.phoneNumber || '', 30, '');
 
@@ -285,8 +316,7 @@ export async function ensureUserProfiles(
   let approvalStatus: AccountApprovalStatus = isBootstrapAdmin ? 'approved' : 'pending';
   let resolvedClinicType: ClinicType | undefined =
     resolvedRole === 'doctor' ? requestedClinicType || 'single' : undefined;
-  let resolvedCompanyType: 'maintenance' | 'lab' | undefined =
-    resolvedRole === 'company' ? requestedCompanyType || 'maintenance' : undefined;
+  let resolvedCompanyType: 'maintenance' | 'lab' | undefined;
   let resolvedDisplayName = fallbackDisplayName;
   let resolvedEntityName = isBootstrapAdmin ? 'إدارة منصة احجز' : requestedEntity;
   let resolvedPhone = requestedPhone;
@@ -307,9 +337,6 @@ export async function ensureUserProfiles(
       };
       if (resolvedRole === 'doctor' && resolvedClinicType) {
         payload.clinicType = resolvedClinicType;
-      }
-      if (resolvedRole === 'company' && resolvedCompanyType) {
-        payload.companyType = resolvedCompanyType;
       }
       if (resolvedPhone) {
         payload.phone = resolvedPhone;
@@ -414,7 +441,7 @@ export async function ensureUserProfiles(
 
   return {
     approvalStatus,
-    role: resolvedRole,
+    role: resolveNormalizedAccountRole(resolvedRole, resolvedCompanyType),
     fullName: resolvedDisplayName,
     clinicType: resolvedClinicType,
     companyType: resolvedCompanyType,

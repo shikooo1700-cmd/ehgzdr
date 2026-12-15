@@ -200,8 +200,10 @@ function formatFirebaseAuthError(err: unknown, fallback: string): string {
 
 const ROLE_LABELS: Record<UserRole, string> = {
   doctor: 'طبيب',
+  supplier: 'شركة خامات',
+  lab: 'معمل فني',
+  maintenance: 'شركة صيانة',
   company: 'شركة صيانة / معمل',
-  supplier: 'مورد خامات',
   admin: 'أدمن المنصة',
 };
 
@@ -216,16 +218,21 @@ const DOCTOR_SECTIONS: NavSection[] = [
   'requests',
   'development',
 ];
-const COMPANY_SECTIONS: NavSection[] = ['maintenance', 'labs', 'requests'];
 const SUPPLIER_SECTIONS: NavSection[] = ['suppliers', 'requests'];
+const LAB_SECTIONS: NavSection[] = ['labs', 'requests'];
+const MAINTENANCE_SECTIONS: NavSection[] = ['maintenance', 'requests'];
 const ADMIN_SECTIONS: NavSection[] = ['approvals'];
 
 function getAllowedSections(user: AuthUser | null): NavSection[] {
   if (!user) return VISITOR_SECTIONS;
   if (user.role === 'admin') return ADMIN_SECTIONS;
   if (user.role === 'doctor') return DOCTOR_SECTIONS;
-  if (user.role === 'company') return COMPANY_SECTIONS;
   if (user.role === 'supplier') return SUPPLIER_SECTIONS;
+  if (user.role === 'lab') return LAB_SECTIONS;
+  if (user.role === 'maintenance') return MAINTENANCE_SECTIONS;
+  if (user.role === 'company') {
+    return user.companyType === 'lab' ? LAB_SECTIONS : MAINTENANCE_SECTIONS;
+  }
   return VISITOR_SECTIONS;
 }
 
@@ -344,7 +351,11 @@ export default function App() {
   const allowedSections = useMemo(() => getAllowedSections(authUser), [authUser]);
   const isDoctorOrCompanySidebar = Boolean(
     authUser &&
-      (authUser.role === 'doctor' || authUser.role === 'company' || authUser.role === 'supplier')
+      (authUser.role === 'doctor' ||
+        authUser.role === 'supplier' ||
+        authUser.role === 'lab' ||
+        authUser.role === 'maintenance' ||
+        authUser.role === 'company')
   );
   const visibleNavItems = useMemo(
     () =>
@@ -380,6 +391,28 @@ export default function App() {
         o.status === 'جديد' &&
         (o.supplierOwnerId === authUser.id || (ownSup ? o.supplierId === ownSup.id : false))
     ).length;
+  }, [workspace, authUser]);
+
+  const labPendingOrdersCount = useMemo(() => {
+    if (
+      !workspace ||
+      (authUser?.role !== 'lab' &&
+        !(authUser?.role === 'company' && authUser.companyType === 'lab'))
+    ) {
+      return 0;
+    }
+    return workspace.labOrders.filter((l) => l.status === 'مرسل للمعمل').length;
+  }, [workspace, authUser]);
+
+  const maintenancePendingTicketsCount = useMemo(() => {
+    if (
+      !workspace ||
+      (authUser?.role !== 'maintenance' &&
+        !(authUser?.role === 'company' && authUser.companyType !== 'lab'))
+    ) {
+      return 0;
+    }
+    return workspace.maintenanceTickets.filter((t) => t.status === 'مفتوح').length;
   }, [workspace, authUser]);
 
   useEffect(() => {
@@ -675,13 +708,26 @@ export default function App() {
                 },
                 resolvedRole
               );
+              if (resolvedRole === 'supplier') {
+                setRequestsTab('supplies');
+              } else if (
+                resolvedRole === 'lab' ||
+                (resolvedRole === 'company' && approval.companyType === 'lab')
+              ) {
+                setRequestsTab('labs');
+              } else if (resolvedRole === 'maintenance' || resolvedRole === 'company') {
+                setRequestsTab('maintenance');
+              }
               setActiveSection((prev) =>
                 prev === 'home'
                   ? resolvedRole === 'doctor'
                     ? 'bookings'
                     : resolvedRole === 'supplier'
                       ? 'suppliers'
-                      : 'requests'
+                      : resolvedRole === 'lab' ||
+                          (resolvedRole === 'company' && approval.companyType === 'lab')
+                        ? 'labs'
+                        : 'maintenance'
                   : prev
               );
               setLoading(false);
@@ -1697,6 +1743,84 @@ export default function App() {
                   </>
                 )}
 
+                {(authUser?.role === 'lab' ||
+                  (authUser?.role === 'company' && authUser.companyType === 'lab')) && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectSection('labs')}
+                      className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-all duration-150 whitespace-nowrap ${
+                        activeSection === 'labs'
+                          ? 'bg-gradient-to-l from-blue-50 to-blue-50/40 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
+                          : 'font-medium text-slate-700 hover:bg-blue-50/70 hover:text-blue-900'
+                      }`}
+                    >
+                      <FlaskConical className="h-4 w-4 shrink-0 text-blue-700" />
+                      <span>دليل المعامل والأسعار</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRequestsTab('labs');
+                        handleSelectSection('requests');
+                      }}
+                      className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-all duration-150 whitespace-nowrap ${
+                        activeSection === 'requests'
+                          ? 'bg-gradient-to-l from-blue-50 to-blue-50/40 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
+                          : 'font-medium text-slate-700 hover:bg-blue-50/70 hover:text-blue-900'
+                      }`}
+                    >
+                      <ClipboardList className="h-4 w-4 shrink-0 text-blue-700" />
+                      <span>حالات المعامل الواردة</span>
+                      {labPendingOrdersCount > 0 && (
+                        <span className="mr-auto rounded-md bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-amber-800">
+                          {labPendingOrdersCount}
+                        </span>
+                      )}
+                    </button>
+                  </>
+                )}
+
+                {(authUser?.role === 'maintenance' ||
+                  (authUser?.role === 'company' && authUser.companyType !== 'lab')) && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectSection('maintenance')}
+                      className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-all duration-150 whitespace-nowrap ${
+                        activeSection === 'maintenance'
+                          ? 'bg-gradient-to-l from-blue-50 to-blue-50/40 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
+                          : 'font-medium text-slate-700 hover:bg-blue-50/70 hover:text-blue-900'
+                      }`}
+                    >
+                      <Wrench className="h-4 w-4 shrink-0 text-blue-700" />
+                      <span>دليل الصيانة والباقات</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRequestsTab('maintenance');
+                        handleSelectSection('requests');
+                      }}
+                      className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-all duration-150 whitespace-nowrap ${
+                        activeSection === 'requests'
+                          ? 'bg-gradient-to-l from-blue-50 to-blue-50/40 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
+                          : 'font-medium text-slate-700 hover:bg-blue-50/70 hover:text-blue-900'
+                      }`}
+                    >
+                      <ClipboardList className="h-4 w-4 shrink-0 text-blue-700" />
+                      <span>بلاغات الصيانة الواردة</span>
+                      {maintenancePendingTicketsCount > 0 && (
+                        <span className="mr-auto rounded-md bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-amber-800">
+                          {maintenancePendingTicketsCount}
+                        </span>
+                      )}
+                    </button>
+                  </>
+                )}
+
                 <PWAInstallButton variant="sidebar" />
 
                 <button
@@ -1918,6 +2042,84 @@ export default function App() {
                           {supplierPendingOrdersCount > 0 && (
                             <span className="mr-auto font-mono text-xs font-bold tabular-nums text-amber-700">
                               {supplierPendingOrdersCount}
+                            </span>
+                          )}
+                        </button>
+                      </>
+                    )}
+
+                    {(authUser?.role === 'lab' ||
+                      (authUser?.role === 'company' && authUser.companyType === 'lab')) && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectSection('labs')}
+                          className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors whitespace-nowrap ${
+                            activeSection === 'labs'
+                              ? 'bg-blue-50 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
+                              : 'font-medium text-slate-700 hover:bg-blue-50/70 hover:text-blue-900'
+                          }`}
+                        >
+                          <FlaskConical className="h-4 w-4 shrink-0 text-blue-700" />
+                          <span>دليل المعامل والأسعار</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRequestsTab('labs');
+                            handleSelectSection('requests');
+                          }}
+                          className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors whitespace-nowrap ${
+                            activeSection === 'requests'
+                              ? 'bg-blue-50 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
+                              : 'font-medium text-slate-700 hover:bg-blue-50/70 hover:text-blue-900'
+                          }`}
+                        >
+                          <ClipboardList className="h-4 w-4 shrink-0 text-blue-700" />
+                          <span>حالات المعامل الواردة</span>
+                          {labPendingOrdersCount > 0 && (
+                            <span className="mr-auto rounded-md bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-amber-800">
+                              {labPendingOrdersCount}
+                            </span>
+                          )}
+                        </button>
+                      </>
+                    )}
+
+                    {(authUser?.role === 'maintenance' ||
+                      (authUser?.role === 'company' && authUser.companyType !== 'lab')) && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectSection('maintenance')}
+                          className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors whitespace-nowrap ${
+                            activeSection === 'maintenance'
+                              ? 'bg-blue-50 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
+                              : 'font-medium text-slate-700 hover:bg-blue-50/70 hover:text-blue-900'
+                          }`}
+                        >
+                          <Wrench className="h-4 w-4 shrink-0 text-blue-700" />
+                          <span>دليل الصيانة والباقات</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRequestsTab('maintenance');
+                            handleSelectSection('requests');
+                          }}
+                          className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors whitespace-nowrap ${
+                            activeSection === 'requests'
+                              ? 'bg-blue-50 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
+                              : 'font-medium text-slate-700 hover:bg-blue-50/70 hover:text-blue-900'
+                          }`}
+                        >
+                          <ClipboardList className="h-4 w-4 shrink-0 text-blue-700" />
+                          <span>بلاغات الصيانة الواردة</span>
+                          {maintenancePendingTicketsCount > 0 && (
+                            <span className="mr-auto rounded-md bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-amber-800">
+                              {maintenancePendingTicketsCount}
                             </span>
                           )}
                         </button>
@@ -2305,6 +2507,17 @@ export default function App() {
                       maintenanceTickets={workspace.maintenanceTickets}
                       labOrders={workspace.labOrders}
                       initialTab={requestsTab}
+                      allowedTabs={
+                        authUser?.role === 'supplier'
+                          ? ['supplies']
+                          : authUser?.role === 'lab' ||
+                              (authUser?.role === 'company' && authUser.companyType === 'lab')
+                            ? ['labs']
+                            : authUser?.role === 'maintenance' ||
+                                (authUser?.role === 'company' && authUser.companyType !== 'lab')
+                              ? ['maintenance']
+                              : ['supplies', 'maintenance', 'labs']
+                      }
                       onUpdateSupplyStatus={handleUpdateSupplyStatus}
                       onUpdateMaintenanceStatus={handleUpdateMaintenanceStatus}
                       onUpdateLabStatus={handleUpdateLabStatus}
@@ -2338,7 +2551,10 @@ export default function App() {
             {workspace &&
               !loading &&
               !error &&
-              (authUser?.role === 'company' || authUser?.role === 'supplier') && (
+              (authUser?.role === 'supplier' ||
+                authUser?.role === 'lab' ||
+                authUser?.role === 'maintenance' ||
+                authUser?.role === 'company') && (
                 <BottomCompanyDock
                   workspace={workspace}
                   currentUser={authUser}
@@ -2357,6 +2573,7 @@ export default function App() {
                     }, 80);
                   }}
                   onOpenAccountSettings={() => openAuthSidePanel(authUser.role)}
+                  onOpenSupport={() => setContactAdminOpen(true)}
                 />
               )}
           </div>

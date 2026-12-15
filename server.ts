@@ -514,7 +514,20 @@ const app = express();
       return;
     }
 
-    if (user.role === 'company') {
+    if (user.role === 'lab' || (user.role === 'company' && user.companyType === 'lab')) {
+      res.json({
+        suppliers: db.suppliers,
+        maintenanceCompanies: db.maintenanceCompanies,
+        labs: db.labs,
+        bookings: sanitizeBookingsForPublic(db.bookings),
+        supplyOrders: [],
+        maintenanceTickets: [],
+        labOrders: db.labOrders,
+      } satisfies WorkspaceData);
+      return;
+    }
+
+    if (user.role === 'maintenance' || user.role === 'company') {
       res.json({
         suppliers: db.suppliers,
         maintenanceCompanies: db.maintenanceCompanies,
@@ -522,7 +535,7 @@ const app = express();
         bookings: sanitizeBookingsForPublic(db.bookings),
         supplyOrders: [],
         maintenanceTickets: db.maintenanceTickets,
-        labOrders: db.labOrders,
+        labOrders: [],
       } satisfies WorkspaceData);
       return;
     }
@@ -866,7 +879,10 @@ const app = express();
     }
     const existing = db.maintenanceTickets[idx];
     const isOwner = Boolean(existing.ownerId && existing.ownerId === authUser.id);
-    if (authUser.role !== 'company' && !isOwner) {
+    const isMaintenanceAccount =
+      authUser.role === 'maintenance' ||
+      (authUser.role === 'company' && authUser.companyType !== 'lab');
+    if (!isMaintenanceAccount && !isOwner) {
       res.status(403).json({ error: 'غير مصرح لك بتحديث هذا البلاغ.' });
       return;
     }
@@ -929,7 +945,10 @@ const app = express();
     }
     const existing = db.labOrders[idx];
     const isOwner = Boolean(existing.ownerId && existing.ownerId === authUser.id);
-    if (authUser.role !== 'company' && !isOwner) {
+    const isLabAccount =
+      authUser.role === 'lab' ||
+      (authUser.role === 'company' && authUser.companyType === 'lab');
+    if (!isLabAccount && !isOwner) {
       res.status(403).json({ error: 'غير مصرح لك بتحديث طلب المعمل هذا.' });
       return;
     }

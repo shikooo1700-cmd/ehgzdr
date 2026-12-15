@@ -153,10 +153,10 @@ export function AdminPlatformStats({
       } else if (u.role === 'supplier') {
         regSuppliers += 1;
         seenSupplierNames.add(normalizeName(u.entityName || u.fullName));
-      } else if (u.role === 'company' && u.companyType === 'lab') {
+      } else if (u.role === 'lab' || (u.role === 'company' && u.companyType === 'lab')) {
         regLabs += 1;
         seenLabNames.add(normalizeName(u.entityName || u.fullName));
-      } else if (u.role === 'company') {
+      } else if (u.role === 'maintenance' || u.role === 'company') {
         regMaintenance += 1;
         seenMaintenanceNames.add(normalizeName(u.entityName || u.fullName));
       }
