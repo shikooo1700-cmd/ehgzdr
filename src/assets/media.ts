@@ -18,11 +18,6 @@ import supplierGoldHorizonImg from './images/supplier_goldhorizon_consumables_17
 import xrayPanoramicImg from './images/xray_panoramic_scan_1794594991188.jpg';
 import xrayPeriapicalImg from './images/xray_periapical_endo_1794594991526.jpg';
 import xrayCbctImg from './images/xray_cbct_implant_1794594991476.jpg';
-import doctorAhmedImg from './images/doctor_ahmed_menshawy_1794692082778.jpg';
-import doctorSaraImg from './images/doctor_sara_abdelrahman_1794692083455.jpg';
-import doctorKareemImg from './images/doctor_kareem_shenawy_1794692084247.jpg';
-import doctorNourhanImg from './images/doctor_nourhan_fouad_1794692083926.jpg';
-import doctorOmarImg from './images/doctor_omar_haddad_1794692084619.jpg';
 
 export const MEDIA_ASSETS = {
   clinicHero: clinicHeroImg,
@@ -34,13 +29,7 @@ export const MEDIA_ASSETS = {
   labCadcam: labCadcamImg,
 } as const;
 
-export const DOCTOR_PORTRAITS: Record<string, string> = {
-  'doc-1': doctorAhmedImg,
-  'doc-2': doctorSaraImg,
-  'doc-3': doctorKareemImg,
-  'doc-4': doctorNourhanImg,
-  'doc-5': doctorOmarImg,
-};
+export const DOCTOR_PORTRAITS: Record<string, string> = {};
 
 export const SUPPLIER_IMAGES: Record<string, string> = {
   'sup-1': supplierEliteImg,

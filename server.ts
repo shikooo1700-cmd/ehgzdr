@@ -91,40 +91,6 @@ function getSeededDefaultUsers(): StoredUser[] {
       approvalStatus: 'approved',
       reviewedAt: now,
     }),
-    createStoredUser({
-      id: 'usr-doc-1',
-      role: 'doctor',
-      fullName: 'د. أحمد المنشاوي',
-      entityName: 'عيادة سَنَد التخصصية للأسنان',
-      email: 'doctor@sanad.dental',
-      phone: '01024589100',
-      password: '123456',
-      approvalStatus: 'approved',
-      reviewedAt: now,
-    }),
-    createStoredUser({
-      id: 'usr-comp-1',
-      role: 'company',
-      companyType: 'maintenance',
-      fullName: 'م. طارق المنصور',
-      entityName: 'بايو تك للصيانة الهندسية الطبية',
-      email: 'company@sanad.dental',
-      phone: '01011223344',
-      password: '123456',
-      approvalStatus: 'approved',
-      reviewedAt: now,
-    }),
-    createStoredUser({
-      id: 'usr-sup-1',
-      role: 'supplier',
-      fullName: 'أ. كريم فاروق',
-      entityName: 'النخبة للتجهيزات والخامات الطبية',
-      email: 'supplier@sanad.dental',
-      phone: '01024589100',
-      password: '123456',
-      approvalStatus: 'approved',
-      reviewedAt: now,
-    }),
   ];
 }
 
@@ -186,14 +152,29 @@ function ensureAuthStore(): AuthStore {
     const raw = fs.readFileSync(AUTH_FILE, 'utf-8');
     const parsed = JSON.parse(raw) as AuthStore;
     let dirty = false;
-    const seededIds = new Set(['usr-admin-1', 'usr-doc-1', 'usr-comp-1', 'usr-sup-1']);
+    const removedSeededUserIds = new Set(['usr-doc-1', 'usr-comp-1', 'usr-sup-1']);
+
+    const filteredUsers = parsed.users.filter((u) => !removedSeededUserIds.has(u.id));
+    if (filteredUsers.length !== parsed.users.length) {
+      parsed.users = filteredUsers;
+      dirty = true;
+    }
+
+    if (parsed.sessions && typeof parsed.sessions === 'object') {
+      for (const [token, uid] of Object.entries(parsed.sessions)) {
+        if (removedSeededUserIds.has(uid)) {
+          delete parsed.sessions[token];
+          dirty = true;
+        }
+      }
+    }
 
     parsed.users = parsed.users.map((u) => {
       if (!u.approvalStatus) {
         dirty = true;
         return {
           ...u,
-          approvalStatus: seededIds.has(u.id) ? 'approved' : 'approved',
+          approvalStatus: 'approved',
         };
       }
       return u;
@@ -327,7 +308,12 @@ function ensureDb(): WorkspaceData {
     parsed.maintenanceCompanies = Array.isArray(parsed.maintenanceCompanies)
       ? parsed.maintenanceCompanies
       : [];
-    parsed.labs = Array.isArray(parsed.labs) ? parsed.labs : INITIAL_WORKSPACE_DATA.labs;
+    const legacyDefaultLabIds = new Set(['lab-1', 'lab-2', 'lab-3']);
+    const rawLabs = Array.isArray(parsed.labs) ? parsed.labs : [];
+    parsed.labs = rawLabs.filter((l) => !legacyDefaultLabIds.has(l.id));
+    if (parsed.labs.length !== rawLabs.length) {
+      dirty = true;
+    }
     parsed.supplyOrders = Array.isArray(parsed.supplyOrders) ? parsed.supplyOrders : [];
     parsed.maintenanceTickets = Array.isArray(parsed.maintenanceTickets)
       ? parsed.maintenanceTickets
@@ -513,15 +499,9 @@ const app = express();
 
     if (user.role === 'doctor') {
       const doctorBookings = db.bookings.filter((b) => bookingBelongsToDoctor(b, user));
-      const doctorSupplyOrders = db.supplyOrders.filter((o) =>
-        o.ownerId ? o.ownerId === user.id : user.id === 'usr-doc-1'
-      );
-      const doctorTickets = db.maintenanceTickets.filter((t) =>
-        t.ownerId ? t.ownerId === user.id : user.id === 'usr-doc-1'
-      );
-      const doctorLabOrders = db.labOrders.filter((l) =>
-        l.ownerId ? l.ownerId === user.id : user.id === 'usr-doc-1'
-      );
+      const doctorSupplyOrders = db.supplyOrders.filter((o) => o.ownerId === user.id);
+      const doctorTickets = db.maintenanceTickets.filter((t) => t.ownerId === user.id);
+      const doctorLabOrders = db.labOrders.filter((l) => l.ownerId === user.id);
       res.json({
         suppliers: db.suppliers,
         maintenanceCompanies: db.maintenanceCompanies,
@@ -823,7 +803,7 @@ const app = express();
       return;
     }
     const existing = db.supplyOrders[idx];
-    const isOwner = existing.ownerId ? existing.ownerId === authUser.id : authUser.id === 'usr-doc-1';
+    const isOwner = Boolean(existing.ownerId && existing.ownerId === authUser.id);
     if (authUser.role !== 'supplier' && !isOwner) {
       res.status(403).json({ error: 'غير مصرح لك بتحديث هذا الطلب.' });
       return;
@@ -885,7 +865,7 @@ const app = express();
       return;
     }
     const existing = db.maintenanceTickets[idx];
-    const isOwner = existing.ownerId ? existing.ownerId === authUser.id : authUser.id === 'usr-doc-1';
+    const isOwner = Boolean(existing.ownerId && existing.ownerId === authUser.id);
     if (authUser.role !== 'company' && !isOwner) {
       res.status(403).json({ error: 'غير مصرح لك بتحديث هذا البلاغ.' });
       return;
@@ -948,7 +928,7 @@ const app = express();
       return;
     }
     const existing = db.labOrders[idx];
-    const isOwner = existing.ownerId ? existing.ownerId === authUser.id : authUser.id === 'usr-doc-1';
+    const isOwner = Boolean(existing.ownerId && existing.ownerId === authUser.id);
     if (authUser.role !== 'company' && !isOwner) {
       res.status(403).json({ error: 'غير مصرح لك بتحديث طلب المعمل هذا.' });
       return;

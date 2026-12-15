@@ -154,7 +154,7 @@ export function LabsDirectory({
       <div className="clinical-surface overflow-hidden rounded-2xl">
         {filteredLabs.length === 0 ? (
           <div className="p-8 text-center text-xs text-slate-500">
-            لا توجد معامل فنية مطابقة
+            {labs.length === 0 ? 'لا توجد معامل فنية مسجلة حالياً.' : 'لا توجد معامل فنية مطابقة'}
           </div>
         ) : (
           <div className="divide-y divide-slate-100">

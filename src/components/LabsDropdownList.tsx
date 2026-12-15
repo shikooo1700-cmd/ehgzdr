@@ -195,7 +195,7 @@ export function LabsDropdownList({
 
         {filteredLabs.length === 0 ? (
           <div className="p-8 text-center text-xs text-slate-500">
-            لا توجد معامل تركيبات مطابقة
+            {labs.length === 0 ? 'لا توجد معامل تركيبات مسجلة حالياً.' : 'لا توجد معامل تركيبات مطابقة'}
           </div>
         ) : (
           <div className="divide-y divide-slate-200/80">

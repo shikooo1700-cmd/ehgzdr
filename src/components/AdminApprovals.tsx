@@ -14,7 +14,6 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { DOCTORS_DIRECTORY } from '../data/seedData.ts';
 import { formatLocalIsoDate } from '../utils/dateSync.ts';
 import { AdminPlatformStats } from './AdminPlatformStats.tsx';
 import type {
@@ -203,14 +202,8 @@ export function AdminApprovals({
 
   const unifiedDirectory = useMemo<UnifiedEntityItem[]>(() => {
     const items: UnifiedEntityItem[] = [];
-    const seenDoctorNames = new Set<string>();
-    const seenDoctorPhones = new Set<string>();
     const seenCompanyNames = new Set<string>();
     const seenLabNames = new Set<string>();
-
-    const doctorProfilesByName = new Map(
-      DOCTORS_DIRECTORY.map((doc) => [normalizeText(doc.name), doc])
-    );
 
     for (const user of registrations) {
       const cat = getUserCategory(user);
@@ -219,27 +212,19 @@ export function AdminApprovals({
       const normEntity = normalizeText(user.entityName);
 
       if (cat === 'doctors') {
-        seenDoctorNames.add(normName);
-        if (user.phone.trim()) seenDoctorPhones.add(user.phone.trim());
-        const matchedProfile = doctorProfilesByName.get(normName);
         const clinicLabel = getClinicTypeLabel(user);
         const roleParts = ['طبيب'];
         if (clinicLabel) roleParts.push(clinicLabel);
-        if (matchedProfile) roleParts.push(matchedProfile.specialty);
         items.push({
           id: `usr-${user.id}`,
           category: 'doctors',
           roleLabel: roleParts.join(' · '),
           name: user.fullName,
-          subtitle: matchedProfile?.title || user.entityName,
-          locationOrEntity: matchedProfile
-            ? `${user.entityName} · ${matchedProfile.city} — ${matchedProfile.area}`
-            : user.entityName,
-          phone: user.phone || matchedProfile?.phone || '',
+          subtitle: user.entityName,
+          locationOrEntity: user.entityName,
+          phone: user.phone || '',
           email: user.email || undefined,
-          metaText: matchedProfile
-            ? `كشف ${matchedProfile.consultationFee} ج.م · خبرة ${matchedProfile.experienceYears} سنة`
-            : `مسجّل بتاريخ ${formatIsoDate(user.createdAt)}`,
+          metaText: `مسجّل بتاريخ ${formatIsoDate(user.createdAt)}`,
           approvalStatus: status,
           isRegisteredAccount: true,
           registeredUser: user,
@@ -280,26 +265,6 @@ export function AdminApprovals({
           createdAt: user.createdAt,
         });
       }
-    }
-
-    for (const doc of DOCTORS_DIRECTORY) {
-      const normName = normalizeText(doc.name);
-      if (seenDoctorNames.has(normName) || seenDoctorPhones.has(doc.phone.trim())) {
-        continue;
-      }
-      seenDoctorNames.add(normName);
-      items.push({
-        id: `dir-doc-${doc.id}`,
-        category: 'doctors',
-        roleLabel: `طبيب · ${doc.specialty}`,
-        name: doc.name,
-        subtitle: doc.title,
-        locationOrEntity: `${doc.city} — ${doc.area} · ${doc.chairNumber}`,
-        phone: doc.phone,
-        metaText: `كشف ${doc.consultationFee} ج.م · ${doc.workingDays}`,
-        approvalStatus: 'approved',
-        isRegisteredAccount: false,
-      });
     }
 
     for (const comp of maintenanceCompanies) {

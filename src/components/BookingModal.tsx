@@ -123,6 +123,7 @@ interface BookingModalProps {
   }) => Promise<PatientBooking>;
   onTriggerWhatsAppReminder?: (booking: PatientBooking) => void;
   defaultDate?: string;
+  defaultDoctorName?: string;
 }
 
 export function BookingModal({
@@ -135,9 +136,25 @@ export function BookingModal({
   onSubmit,
   onTriggerWhatsAppReminder,
   defaultDate,
+  defaultDoctorName,
 }: BookingModalProps) {
   const { todayIso, tomorrowIso } = useCurrentDateIso();
   const effectiveDefaultDate = defaultDate || todayIso;
+
+  const availableDoctors = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    const addDoc = (raw?: string) => {
+      const clean = raw?.trim();
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      list.push(clean);
+    };
+    addDoc(defaultDoctorName);
+    for (const d of DOCTORS_LIST) addDoc(d);
+    for (const b of existingBookings) addDoc(b.doctorName);
+    return list;
+  }, [defaultDoctorName, existingBookings]);
 
   const [bookingChannel, setBookingChannel] = useState<'website' | 'clinic'>('website');
   const [copiedPhone, setCopiedPhone] = useState(false);
@@ -145,7 +162,14 @@ export function BookingModal({
   const [patientPhone, setPatientPhone] = useState('');
   const [patientNationalId, setPatientNationalId] = useState('');
   const [patientAge, setPatientAge] = useState('');
-  const [doctorName, setDoctorName] = useState(DOCTORS_LIST[0]);
+  const [doctorName, setDoctorName] = useState(
+    () =>
+      prefillDoctor?.doctorName ||
+      prefillPatient?.doctorName ||
+      defaultDoctorName ||
+      DOCTORS_LIST[0] ||
+      ''
+  );
   const [chairNumber, setChairNumber] = useState(CHAIRS_LIST[0]);
   const [date, setDate] = useState(effectiveDefaultDate);
   const [timeSlot, setTimeSlot] = useState('16:00');
@@ -255,15 +279,16 @@ export function BookingModal({
         : undefined) ||
       DOCTORS_DIRECTORY.find((d) => d.fullLabel === doctorName || d.name === doctorName);
 
-    const [fallbackName, fallbackSpec] = doctorName.split('—').map((s) => s.trim());
+    const safeDoctorName = doctorName || '';
+    const [fallbackName, fallbackSpec] = safeDoctorName.split('—').map((s) => s.trim());
     return {
-      name: matched?.name || fallbackName || doctorName,
+      name: matched?.name || fallbackName || safeDoctorName,
       title: matched?.title || (fallbackSpec ? `طبيب ${fallbackSpec}` : 'عيادة تخصصية'),
       specialty: matched?.specialty || fallbackSpec || 'طب عام وتخصصي',
       city: matched?.city || 'القاهرة',
       area: matched?.area || 'العيادة الرئيسية',
       chairNumber: matched?.chairNumber || chairNumber || 'عيادة 1',
-      phone: matched?.phone || '01024589100',
+      phone: matched?.phone || '',
       workingDays: matched?.workingDays || 'السبت — الخميس',
       workingHours: matched?.workingHours || '10:00 ص — 08:00 م',
       consultationFee: matched?.consultationFee ?? (Number(treatmentCost) || 400),
@@ -333,7 +358,7 @@ export function BookingModal({
         typeof prefillPatient.patientAge === 'number' ? String(prefillPatient.patientAge) : ''
       );
       setLinkedPatientKey(prefillPatient.patientPhone.trim() || prefillPatient.patientName.trim());
-      if (DOCTORS_LIST.includes(prefillPatient.doctorName)) {
+      if (prefillPatient.doctorName?.trim()) {
         setDoctorName(prefillPatient.doctorName);
         initialDoctor = prefillPatient.doctorName;
       }
@@ -366,6 +391,11 @@ export function BookingModal({
       setPatientPhone('');
       setPatientAge('');
       setLinkedPatientKey(null);
+      const fallbackDoc = defaultDoctorName || availableDoctors[0] || '';
+      if (!doctorName && fallbackDoc) {
+        setDoctorName(fallbackDoc);
+        initialDoctor = fallbackDoc;
+      }
       setDate(effectiveDefaultDate);
       setPatientNationalId('');
       setVisitType('كشف جديد');
@@ -404,7 +434,7 @@ export function BookingModal({
     setPatientPhone(patient.patientPhone);
     setPatientNationalId(patient.patientNationalId ?? '');
     setPatientAge(typeof patient.patientAge === 'number' ? String(patient.patientAge) : '');
-    if (DOCTORS_LIST.includes(patient.lastDoctorName)) {
+    if (patient.lastDoctorName?.trim()) {
       setDoctorName(patient.lastDoctorName);
     }
     if (CHAIRS_LIST.includes(patient.lastChairNumber)) {
@@ -423,8 +453,8 @@ export function BookingModal({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
-    if (!patientName.trim() || !patientPhone.trim()) {
-      setError('يرجى إدخال اسم المريض ورقم الهاتف.');
+    if (!patientName.trim() || !patientPhone.trim() || !doctorName.trim()) {
+      setError('يرجى إدخال اسم المريض ورقم الهاتف والطبيب المعالج.');
       return;
     }
     if (hasConflict && (isPatientBooking || !allowConflictOverride)) {
@@ -926,30 +956,41 @@ export function BookingModal({
               <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                 الطبيب المعالج
               </label>
-              <select
-                value={doctorName}
-                onChange={(e) => {
-                  const nextDoc = e.target.value;
-                  setDoctorName(nextDoc);
-                  const found = DOCTORS_DIRECTORY.find((d) => d.fullLabel === nextDoc);
-                  if (found) {
-                    if (CHAIRS_LIST.includes(found.chairNumber)) {
-                      setChairNumber(found.chairNumber);
+              {availableDoctors.length > 0 ? (
+                <select
+                  value={doctorName}
+                  onChange={(e) => {
+                    const nextDoc = e.target.value;
+                    setDoctorName(nextDoc);
+                    const found = DOCTORS_DIRECTORY.find((d) => d.fullLabel === nextDoc);
+                    if (found) {
+                      if (CHAIRS_LIST.includes(found.chairNumber)) {
+                        setChairNumber(found.chairNumber);
+                      }
+                      setTreatmentCost(String(found.consultationFee));
                     }
-                    setTreatmentCost(String(found.consultationFee));
-                  }
-                }}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-all focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/15"
-              >
-                {(DOCTORS_LIST.includes(doctorName)
-                  ? DOCTORS_LIST
-                  : [doctorName, ...DOCTORS_LIST]
-                ).map((doc) => (
-                  <option key={doc} value={doc}>
-                    {doc.split('—')[0].trim()}
-                  </option>
-                ))}
-              </select>
+                  }}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-all focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/15"
+                >
+                  {(doctorName && !availableDoctors.includes(doctorName)
+                    ? [doctorName, ...availableDoctors]
+                    : availableDoctors
+                  ).map((doc) => (
+                    <option key={doc} value={doc}>
+                      {doc.split('—')[0].trim()}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  required
+                  value={doctorName}
+                  onChange={(e) => setDoctorName(e.target.value)}
+                  placeholder="أدخل اسم الطبيب المعالج..."
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-all focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/15"
+                />
+              )}
             </div>
 
             <div>
@@ -1077,7 +1118,7 @@ export function BookingModal({
                       {selectedConflicts.doctor.length > 0 && selectedConflicts.chair.length > 0
                         ? `تحذير: يوجد تعارض في الموعد لنفس الطبيب وعلى كرسي العيادة (${chairNumber})`
                         : selectedConflicts.doctor.length > 0
-                          ? `تحذير: يوجد حجز مسبق للطبيب (${doctorName.split('—')[0].trim()}) في نفس التوقيت`
+                          ? `تحذير: يوجد حجز مسبق للطبيب (${(doctorName || '').split('—')[0].trim()}) في نفس التوقيت`
                           : `تحذير: كرسي العيادة (${chairNumber}) محجوز مسبقاً في هذا التوقيت`}
                     </p>
 
@@ -1107,7 +1148,7 @@ export function BookingModal({
                                   {conflictBooking.patientName || 'مريض مسجل'}
                                 </span>{' '}
                                 <span className="text-slate-600">
-                                  · {conflictBooking.doctorName.split('—')[0].trim()} ·{' '}
+                                  · {(conflictBooking.doctorName || '').split('—')[0].trim()} ·{' '}
                                   {conflictBooking.chairNumber}
                                 </span>
                               </div>

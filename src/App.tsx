@@ -2349,6 +2349,7 @@ export default function App() {
           prefillPatient={bookingPrefill}
           prefillDoctor={doctorBookingPrefill}
           patientMode={!authUser || Boolean(doctorBookingPrefill)}
+          defaultDoctorName={authUser?.role === 'doctor' ? authUser.fullName : undefined}
           onSubmit={handleCreateBooking}
           onTriggerWhatsAppReminder={(booking) =>
             setWhatsAppTarget({ booking, isConfirmation: true })

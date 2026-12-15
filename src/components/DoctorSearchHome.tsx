@@ -135,7 +135,7 @@ export function DoctorSearchHome({
         languages: ['العربية', 'الإنجليزية'],
         qualifications: 'بكالوريوس الطب والجراحة',
         bio: 'رعاية طبية تشخيصية وعلاجية وفق أحدث المعايير المعتمدة.',
-        phone: '01024589100',
+        phone: '',
       });
     }
 
@@ -387,7 +387,7 @@ export function DoctorSearchHome({
                     type="text"
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
-                    placeholder="مثال: د. أحمد، علاج الجذور، المعادي..."
+                    placeholder="ابحث باسم الطبيب أو التخصص أو المنطقة..."
                     className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pr-10 pl-9 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-colors duration-150 focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/15"
                   />
                   {searchInput && (
@@ -588,19 +588,23 @@ export function DoctorSearchHome({
         <section className="clinical-surface rounded-2xl p-10 text-center">
           <Stethoscope className="mx-auto h-10 w-10 text-slate-300" />
           <h3 className="mt-3 font-display text-base font-bold text-slate-900">
-            لم يتم العثور على طبيب مطابق لبحثك
+            {allDoctors.length === 0
+              ? 'لا يوجد أطباء مسجلون حالياً'
+              : 'لم يتم العثور على طبيب مطابق لبحثك'}
           </h3>
           <p className="mt-1 text-xs text-slate-500">
-            {effectiveQuery
-              ? `لا توجد نتائج مطابقة لـ «${effectiveQuery}» ضمن الفلاتر المختارة.`
-              : selectedArea !== 'كل المناطق' && selectedCity !== 'كل المدن'
-                ? `لا يوجد أطباء متاحون حالياً في منطقة ${selectedArea} (${selectedCity}).`
-                : selectedCity !== 'كل المدن'
-                  ? `لا يوجد أطباء متاحون حالياً في ${selectedCity} ضمن القسم المختار.`
-                  : 'جرب تغيير القسم أو المدينة أو المنطقة لعرض الأطباء المتاحين.'}
+            {allDoctors.length === 0
+              ? 'لم يتم تسجيل أطباء في الدليل بعد. عند انضمام الأطباء وتفعيل حساباتهم سيظهرون هنا تلقائياً.'
+              : effectiveQuery
+                ? `لا توجد نتائج مطابقة لـ «${effectiveQuery}» ضمن الفلاتر المختارة.`
+                : selectedArea !== 'كل المناطق' && selectedCity !== 'كل المدن'
+                  ? `لا يوجد أطباء متاحون حالياً في منطقة ${selectedArea} (${selectedCity}).`
+                  : selectedCity !== 'كل المدن'
+                    ? `لا يوجد أطباء متاحون حالياً في ${selectedCity} ضمن القسم المختار.`
+                    : 'جرب تغيير القسم أو المدينة أو المنطقة لعرض الأطباء المتاحين.'}
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-            {selectedArea !== 'كل المناطق' && selectedCity !== 'كل المدن' && (
+            {allDoctors.length > 0 && selectedArea !== 'كل المناطق' && selectedCity !== 'كل المدن' && (
               <button
                 type="button"
                 onClick={() => setSelectedArea('كل المناطق')}
@@ -614,7 +618,7 @@ export function DoctorSearchHome({
               onClick={resetFilters}
               className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
             >
-              <span>مسح البحث</span>
+              <span>{allDoctors.length === 0 ? 'العودة' : 'مسح البحث'}</span>
             </button>
           </div>
         </section>
@@ -905,11 +909,15 @@ export function DoctorSearchHome({
                   <span className="font-mono tabular-nums">
                     الساعات: {activeDoctorProfile.workingHours}
                   </span>
-                  <span>·</span>
-                  <span className="inline-flex items-center gap-1 font-mono tabular-nums">
-                    <Phone className="h-3 w-3" />
-                    {activeDoctorProfile.phone}
-                  </span>
+                  {activeDoctorProfile.phone && (
+                    <>
+                      <span>·</span>
+                      <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                        <Phone className="h-3 w-3" />
+                        {activeDoctorProfile.phone}
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
 

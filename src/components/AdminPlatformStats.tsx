@@ -22,7 +22,6 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { DOCTORS_DIRECTORY } from '../data/seedData.ts';
 import { useCurrentDateIso } from '../utils/dateSync.ts';
 import type {
   AuthUser,
@@ -139,7 +138,6 @@ export function AdminPlatformStats({
     let pending = 0;
     let rejected = 0;
 
-    const seenDoctorNames = new Set<string>();
     const seenSupplierNames = new Set<string>();
     const seenMaintenanceNames = new Set<string>();
     const seenLabNames = new Set<string>();
@@ -152,7 +150,6 @@ export function AdminPlatformStats({
 
       if (u.role === 'doctor') {
         regDoctors += 1;
-        seenDoctorNames.add(normalizeName(u.fullName));
       } else if (u.role === 'supplier') {
         regSuppliers += 1;
         seenSupplierNames.add(normalizeName(u.entityName || u.fullName));
@@ -168,10 +165,7 @@ export function AdminPlatformStats({
     const adminCount = currentAdmin ? 1 : 0;
     const totalRegistered = registrations.length + adminCount;
 
-    let extraDirDoctors = 0;
-    for (const d of DOCTORS_DIRECTORY) {
-      if (!seenDoctorNames.has(normalizeName(d.name))) extraDirDoctors += 1;
-    }
+    const extraDirDoctors = 0;
     let extraDirSuppliers = 0;
     for (const s of suppliers) {
       if (!seenSupplierNames.has(normalizeName(s.name))) extraDirSuppliers += 1;
