@@ -27,6 +27,7 @@ import {
   resolveProductImageUrl,
   SUPPLIER_IMAGES,
 } from '../assets/media.ts';
+import { COMPANY_TARGET_SPECIALTIES } from '../data/seedData.ts';
 import type {
   AuthUser,
   DentalLab,
@@ -60,6 +61,12 @@ type ClinicCompanyCategory = 'supplies' | 'maintenance' | 'labs';
 type OwnerOrderFilter = 'all' | 'pending' | 'active' | 'delivered';
 type ProductPriceBand = 'all' | 'under_500' | '500_2000' | 'over_2000';
 type ProductSortOrder = 'default' | 'price_asc' | 'price_desc';
+
+const CUSTOM_TARGET_SPECIALTY_VALUE = '__custom__';
+
+function isKnownCompanyTargetSpecialty(value?: string): boolean {
+  return Boolean(value && (COMPANY_TARGET_SPECIALTIES as readonly string[]).includes(value));
+}
 
 interface ProductFilterState {
   query: string;
@@ -314,6 +321,7 @@ interface SuppliersDirectoryProps {
     specialties?: string[];
     catalog: SupplyProduct[];
   }) => Promise<SupplierCompany | void>;
+  onUpdateCompanyTargetSpecialty?: (targetSpecialty: string) => Promise<void>;
   onUpdateSupplyOrderStatus?: (id: string, status: SupplyOrderStatus) => Promise<void>;
 }
 
@@ -366,6 +374,7 @@ export function SuppliersDirectory({
   onCreateLabOrder,
   onRenameSupplier,
   onSaveSupplierCompany,
+  onUpdateCompanyTargetSpecialty,
   onUpdateSupplyOrderStatus,
 }: SuppliersDirectoryProps) {
   const effectiveUserId = currentUser?.id ?? currentUserId;
@@ -416,6 +425,10 @@ export function SuppliersDirectory({
   const [companySpeed, setCompanySpeed] = useState('خلال 24 ساعة');
   const [companyMinOrder, setCompanyMinOrder] = useState('500');
   const [companyDescription, setCompanyDescription] = useState('');
+  const [companyTargetSpecialtyChoice, setCompanyTargetSpecialtyChoice] = useState<string>(
+    COMPANY_TARGET_SPECIALTIES[0]
+  );
+  const [companyCustomTargetSpecialty, setCompanyCustomTargetSpecialty] = useState('');
   const [savingCompany, setSavingCompany] = useState(false);
 
   // Product editor state
@@ -437,8 +450,10 @@ export function SuppliersDirectory({
   const syncedOwnerRef = useRef<string | null>(null);
   useEffect(() => {
     if (!isSupplierOwner) return;
+    const preferredTarget =
+      currentUser?.targetSpecialty?.trim() || ownSupplier?.specialties?.[0]?.trim() || '';
     if (ownSupplier) {
-      const stamp = `${ownSupplier.id}:${ownSupplier.name}:${ownSupplier.city}:${ownSupplier.area}:${ownSupplier.phone}:${ownSupplier.deliverySpeed}:${ownSupplier.minOrder}:${ownSupplier.description}`;
+      const stamp = `${ownSupplier.id}:${ownSupplier.name}:${ownSupplier.city}:${ownSupplier.area}:${ownSupplier.phone}:${ownSupplier.deliverySpeed}:${ownSupplier.minOrder}:${ownSupplier.description}:${preferredTarget}`;
       if (syncedOwnerRef.current !== stamp) {
         syncedOwnerRef.current = stamp;
         setCompanyName(ownSupplier.name);
@@ -448,12 +463,32 @@ export function SuppliersDirectory({
         setCompanySpeed(ownSupplier.deliverySpeed);
         setCompanyMinOrder(String(ownSupplier.minOrder || 0));
         setCompanyDescription(ownSupplier.description);
+        if (!preferredTarget) {
+          setCompanyTargetSpecialtyChoice(COMPANY_TARGET_SPECIALTIES[0]);
+          setCompanyCustomTargetSpecialty('');
+        } else if (isKnownCompanyTargetSpecialty(preferredTarget)) {
+          setCompanyTargetSpecialtyChoice(preferredTarget);
+          setCompanyCustomTargetSpecialty('');
+        } else {
+          setCompanyTargetSpecialtyChoice(CUSTOM_TARGET_SPECIALTY_VALUE);
+          setCompanyCustomTargetSpecialty(preferredTarget);
+        }
       }
-    } else if (currentUser && !syncedOwnerRef.current) {
-      syncedOwnerRef.current = 'init-user';
+    } else if (currentUser && syncedOwnerRef.current !== `init-user:${preferredTarget}`) {
+      syncedOwnerRef.current = `init-user:${preferredTarget}`;
       setCompanyName(currentUser.entityName || currentUser.fullName || 'شركة توريد خامات');
       setCompanyPhone(currentUser.phone || '');
       setCompanyDescription('توريد خامات ومستلزمات طبية معتمدة للعيادات والمراكز.');
+      if (!preferredTarget) {
+        setCompanyTargetSpecialtyChoice(COMPANY_TARGET_SPECIALTIES[0]);
+        setCompanyCustomTargetSpecialty('');
+      } else if (isKnownCompanyTargetSpecialty(preferredTarget)) {
+        setCompanyTargetSpecialtyChoice(preferredTarget);
+        setCompanyCustomTargetSpecialty('');
+      } else {
+        setCompanyTargetSpecialtyChoice(CUSTOM_TARGET_SPECIALTY_VALUE);
+        setCompanyCustomTargetSpecialty(preferredTarget);
+      }
       setProfileExpanded(true);
     }
   }, [isSupplierOwner, ownSupplier, currentUser]);
@@ -533,7 +568,20 @@ export function SuppliersDirectory({
   const cartSupplier = suppliers.find((s) => s.id === cartSupplierId) || null;
   const cartTotal = cartItems.reduce((sum, item) => sum + item.price * item.qty, 0);
 
+  const resolvedCompanyTargetSpecialty =
+    companyTargetSpecialtyChoice === CUSTOM_TARGET_SPECIALTY_VALUE
+      ? companyCustomTargetSpecialty.trim()
+      : companyTargetSpecialtyChoice;
+
   function buildCompanyPayload(nextCatalog: SupplyProduct[]) {
+    const primaryTarget =
+      resolvedCompanyTargetSpecialty ||
+      currentUser?.targetSpecialty?.trim() ||
+      ownSupplier?.specialties?.[0] ||
+      'خامات طبية';
+    const extraSpecialties = (ownSupplier?.specialties || []).filter(
+      (s) => s.trim() && s.trim() !== primaryTarget
+    );
     return {
       id: ownSupplier?.id || (effectiveUserId ? `sup_${effectiveUserId}` : undefined),
       name:
@@ -550,10 +598,7 @@ export function SuppliersDirectory({
         companyDescription.trim() ||
         ownSupplier?.description ||
         'توريد خامات ومستلزمات طبية للعيادات.',
-      specialties:
-        ownSupplier?.specialties && ownSupplier.specialties.length > 0
-          ? ownSupplier.specialties
-          : ['خامات طبية', 'مستلزمات عيادات'],
+      specialties: [primaryTarget, ...extraSpecialties].slice(0, 10),
       catalog: nextCatalog,
     };
   }
@@ -561,12 +606,19 @@ export function SuppliersDirectory({
   async function handleSaveCompanyInfo(e: FormEvent) {
     e.preventDefault();
     if (!onSaveSupplierCompany) return;
+    if (!resolvedCompanyTargetSpecialty) {
+      setCatalogError('يرجى تحديد التخصص المستهدف للشركة أو كتابته.');
+      return;
+    }
     setCatalogError('');
     setCatalogNotice('');
     setSavingCompany(true);
     try {
       await onSaveSupplierCompany(buildCompanyPayload(ownerCatalog));
-      setCatalogNotice('تم حفظ بيانات الشركة في الدليل بنجاح.');
+      if (onUpdateCompanyTargetSpecialty) {
+        await onUpdateCompanyTargetSpecialty(resolvedCompanyTargetSpecialty);
+      }
+      setCatalogNotice('تم حفظ بيانات الشركة والتخصص المستهدف في الدليل بنجاح.');
       setProfileExpanded(false);
     } catch (err) {
       setCatalogError(
@@ -1319,7 +1371,40 @@ export function SuppliersDirectory({
                       className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none focus:border-blue-600"
                     />
                   </div>
-                  <div className="sm:col-span-2 lg:col-span-3">
+                  <div>
+                    <label
+                      htmlFor="supplier-profile-target-specialty"
+                      className="mb-1 block text-xs font-semibold text-slate-700"
+                    >
+                      التخصص المستهدف
+                    </label>
+                    <select
+                      id="supplier-profile-target-specialty"
+                      value={companyTargetSpecialtyChoice}
+                      onChange={(e) => setCompanyTargetSpecialtyChoice(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                    >
+                      {COMPANY_TARGET_SPECIALTIES.map((spec) => (
+                        <option key={spec} value={spec}>
+                          {spec}
+                        </option>
+                      ))}
+                      <option value={CUSTOM_TARGET_SPECIALTY_VALUE}>
+                        تخصص مستهدف آخر (كتابة يدوية)...
+                      </option>
+                    </select>
+                    {companyTargetSpecialtyChoice === CUSTOM_TARGET_SPECIALTY_VALUE && (
+                      <input
+                        type="text"
+                        value={companyCustomTargetSpecialty}
+                        onChange={(e) => setCompanyCustomTargetSpecialty(e.target.value)}
+                        maxLength={100}
+                        placeholder="اكتب التخصص المستهدف..."
+                        className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                      />
+                    )}
+                  </div>
+                  <div className="sm:col-span-2">
                     <label className="mb-1 block text-xs font-semibold text-slate-700">
                       نبذة عن الشركة
                     </label>
@@ -1820,6 +1905,7 @@ export function SuppliersDirectory({
                               </div>
                             </div>
                             <p className="mt-0.5 truncate text-xs text-slate-500">
+                              {supplier.specialties?.[0] ? `${supplier.specialties[0]} · ` : ''}
                               {supplier.city} · {supplier.deliverySpeed} · الحد الأدنى{' '}
                               <span className="font-mono tabular-nums">
                                 {supplier.minOrder.toLocaleString('en-US')}

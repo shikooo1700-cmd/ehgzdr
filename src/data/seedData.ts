@@ -25,6 +25,11 @@ export const MEDICAL_SPECIALTIES = [
   'تغذية وعلاج السمنة',
 ] as const;
 
+export const COMPANY_TARGET_SPECIALTIES = [
+  ...MEDICAL_SPECIALTIES,
+  'جميع التخصصات الطبية',
+] as const;
+
 export const DOCTORS_DIRECTORY: DoctorProfile[] = [];
 
 export const INITIAL_WORKSPACE_DATA: WorkspaceData = {

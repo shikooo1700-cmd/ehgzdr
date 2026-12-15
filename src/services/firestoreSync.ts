@@ -200,11 +200,19 @@ function mapDocToAuthUser(d: QueryDocumentSnapshot<DocumentData>): AuthUser {
     role === 'doctor' && typeof data.specialty === 'string' && data.specialty.trim()
       ? data.specialty.trim()
       : undefined;
+  const targetSpecialty =
+    role !== 'doctor' &&
+    role !== 'admin' &&
+    typeof data.targetSpecialty === 'string' &&
+    data.targetSpecialty.trim()
+      ? data.targetSpecialty.trim()
+      : undefined;
   return {
     id: String(data.uid || d.id),
     role,
     clinicType,
     specialty,
+    targetSpecialty,
     companyType: legacyCompanyType,
     fullName: String(data.displayName || 'مستخدم'),
     entityName: String(data.entityName || 'عيادة مسجلة عبر Google'),
@@ -245,6 +253,7 @@ export interface FirestoreApprovalResult {
   fullName?: string;
   clinicType?: ClinicType;
   specialty?: string;
+  targetSpecialty?: string;
   companyType?: 'maintenance' | 'lab';
   entityName?: string;
   phone?: string;
@@ -257,6 +266,7 @@ export interface EnsureUserProfileOptions {
   fullName?: string;
   clinicType?: ClinicType;
   specialty?: string;
+  targetSpecialty?: string;
   companyType?: 'maintenance' | 'lab';
   entityName?: string;
   phone?: string;
@@ -289,6 +299,12 @@ export async function ensureUserProfiles(
   const requestedSpecialty: string | undefined =
     requestedRole === 'doctor' && typeof opts.specialty === 'string' && opts.specialty.trim()
       ? clip(opts.specialty, 100)
+      : undefined;
+  const requestedTargetSpecialty: string | undefined =
+    requestedRole !== 'doctor' &&
+    typeof opts.targetSpecialty === 'string' &&
+    opts.targetSpecialty.trim()
+      ? clip(opts.targetSpecialty, 100)
       : undefined;
   const requestedCompanyType: 'maintenance' | 'lab' | undefined =
     rawRequestedRole === 'company'
@@ -329,6 +345,8 @@ export async function ensureUserProfiles(
     resolvedRole === 'doctor' ? requestedClinicType || 'single' : undefined;
   let resolvedSpecialty: string | undefined =
     resolvedRole === 'doctor' ? requestedSpecialty : undefined;
+  let resolvedTargetSpecialty: string | undefined =
+    resolvedRole !== 'doctor' && resolvedRole !== 'admin' ? requestedTargetSpecialty : undefined;
   let resolvedCompanyType: 'maintenance' | 'lab' | undefined;
   let resolvedDisplayName = fallbackDisplayName;
   let resolvedEntityName = isBootstrapAdmin ? 'إدارة منصة احجز' : requestedEntity;
@@ -354,6 +372,9 @@ export async function ensureUserProfiles(
       if (resolvedRole === 'doctor' && resolvedSpecialty) {
         payload.specialty = resolvedSpecialty;
       }
+      if (resolvedRole !== 'doctor' && resolvedRole !== 'admin' && resolvedTargetSpecialty) {
+        payload.targetSpecialty = resolvedTargetSpecialty;
+      }
       if (resolvedPhone) {
         payload.phone = resolvedPhone;
       }
@@ -370,6 +391,10 @@ export async function ensureUserProfiles(
         typeof data.specialty === 'string' && data.specialty.trim()
           ? clip(data.specialty, 100)
           : undefined;
+      const existingTargetSpecialty: string | undefined =
+        typeof data.targetSpecialty === 'string' && data.targetSpecialty.trim()
+          ? clip(data.targetSpecialty, 100)
+          : undefined;
       const existingCompanyType: 'maintenance' | 'lab' | undefined =
         data.companyType === 'maintenance' || data.companyType === 'lab'
           ? (data.companyType as 'maintenance' | 'lab')
@@ -380,6 +405,10 @@ export async function ensureUserProfiles(
         resolvedRole === 'doctor' ? existingClinicType || requestedClinicType : undefined;
       resolvedSpecialty =
         resolvedRole === 'doctor' ? existingSpecialty || requestedSpecialty : undefined;
+      resolvedTargetSpecialty =
+        resolvedRole !== 'doctor' && resolvedRole !== 'admin'
+          ? existingTargetSpecialty || requestedTargetSpecialty
+          : undefined;
       resolvedCompanyType =
         resolvedRole === 'company' ? existingCompanyType || requestedCompanyType : undefined;
       const existingName =
@@ -408,12 +437,18 @@ export async function ensureUserProfiles(
           resolvedRole === 'doctor' && !existingClinicType && Boolean(requestedClinicType);
         const needsSpecialtyUpdate =
           resolvedRole === 'doctor' && !existingSpecialty && Boolean(requestedSpecialty);
+        const needsTargetSpecialtyUpdate =
+          resolvedRole !== 'doctor' &&
+          resolvedRole !== 'admin' &&
+          !existingTargetSpecialty &&
+          Boolean(requestedTargetSpecialty);
         const needsCompanyTypeUpdate =
           resolvedRole === 'company' && !existingCompanyType && Boolean(requestedCompanyType);
         if (
           needsNameUpdate ||
           needsClinicTypeUpdate ||
           needsSpecialtyUpdate ||
+          needsTargetSpecialtyUpdate ||
           needsCompanyTypeUpdate
         ) {
           const updatePayload: Record<string, unknown> = {
@@ -425,6 +460,9 @@ export async function ensureUserProfiles(
           }
           if (needsSpecialtyUpdate && requestedSpecialty) {
             updatePayload.specialty = requestedSpecialty;
+          }
+          if (needsTargetSpecialtyUpdate && requestedTargetSpecialty) {
+            updatePayload.targetSpecialty = requestedTargetSpecialty;
           }
           if (needsCompanyTypeUpdate && requestedCompanyType) {
             updatePayload.companyType = requestedCompanyType;
@@ -477,6 +515,7 @@ export async function ensureUserProfiles(
     fullName: resolvedDisplayName,
     clinicType: resolvedClinicType,
     specialty: resolvedSpecialty,
+    targetSpecialty: resolvedTargetSpecialty,
     companyType: resolvedCompanyType,
     entityName: resolvedEntityName,
     phone: resolvedPhone,
@@ -664,6 +703,7 @@ export async function updateFirestoreUserProfile(
     phone?: string;
     clinicType?: ClinicType;
     specialty?: string;
+    targetSpecialty?: string;
     companyType?: 'maintenance' | 'lab';
   }
 ): Promise<{
@@ -672,6 +712,7 @@ export async function updateFirestoreUserProfile(
   phone?: string;
   clinicType?: ClinicType;
   specialty?: string;
+  targetSpecialty?: string;
   companyType?: 'maintenance' | 'lab';
 }> {
   const userDocRef = doc(db, 'users', uid);
@@ -685,6 +726,7 @@ export async function updateFirestoreUserProfile(
     phone?: string;
     clinicType?: ClinicType;
     specialty?: string;
+    targetSpecialty?: string;
     companyType?: 'maintenance' | 'lab';
   } = {};
 
@@ -718,6 +760,19 @@ export async function updateFirestoreUserProfile(
     const cleanSpecialty = clip(updates.specialty, 100);
     payload.specialty = cleanSpecialty;
     result.specialty = cleanSpecialty;
+  }
+  if (
+    (!updates.role ||
+      updates.role === 'supplier' ||
+      updates.role === 'lab' ||
+      updates.role === 'maintenance' ||
+      updates.role === 'company') &&
+    typeof updates.targetSpecialty === 'string' &&
+    updates.targetSpecialty.trim()
+  ) {
+    const cleanTargetSpecialty = clip(updates.targetSpecialty, 100);
+    payload.targetSpecialty = cleanTargetSpecialty;
+    result.targetSpecialty = cleanTargetSpecialty;
   }
   if (
     (!updates.role || updates.role === 'company') &&

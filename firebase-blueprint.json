@@ -38,6 +38,12 @@
           "maxLength": 100,
           "description": "Doctor medical specialty (e.g. أسنان, رمد, or custom specialty)"
         },
+        "targetSpecialty": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Target medical specialty served by a supplier, dental lab, or maintenance company"
+        },
         "companyType": {
           "type": "string",
           "enum": ["maintenance", "lab"]

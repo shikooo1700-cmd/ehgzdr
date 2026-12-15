@@ -19,7 +19,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { MEDICAL_SPECIALTIES } from '../data/seedData.ts';
+import { COMPANY_TARGET_SPECIALTIES, MEDICAL_SPECIALTIES } from '../data/seedData.ts';
 import { ACCOUNT_REAUTH_PASSWORD_REQUIRED } from '../services/firestoreSync.ts';
 import type { AuthUser, ClinicType, NavSection, UserRole } from '../types/dental.ts';
 import type { RequestsTab } from './RequestsTracker.tsx';
@@ -32,11 +32,16 @@ function isKnownMedicalSpecialty(value?: string): boolean {
   return Boolean(value && (MEDICAL_SPECIALTIES as readonly string[]).includes(value));
 }
 
+function isKnownCompanyTargetSpecialty(value?: string): boolean {
+  return Boolean(value && (COMPANY_TARGET_SPECIALTIES as readonly string[]).includes(value));
+}
+
 export interface GoogleSignInOptions {
   role: UserRole;
   fullName?: string;
   clinicType?: ClinicType;
   specialty?: string;
+  targetSpecialty?: string;
   companyType?: 'maintenance' | 'lab';
   entityName?: string;
   phone?: string;
@@ -47,6 +52,7 @@ export interface EmailRegisterOptions {
   fullName: string;
   clinicType?: ClinicType;
   specialty?: string;
+  targetSpecialty?: string;
   companyType?: 'maintenance' | 'lab';
   entityName: string;
   phone: string;
@@ -71,6 +77,7 @@ interface AccountSidePanelProps {
     phone: string;
     clinicType?: ClinicType;
     specialty?: string;
+    targetSpecialty?: string;
     companyType?: 'maintenance' | 'lab';
   }) => Promise<void>;
   onDeleteAccount?: (password?: string) => Promise<void>;
@@ -183,6 +190,10 @@ export function AccountSidePanel({
   const [regClinicType, setRegClinicType] = useState<ClinicType>('single');
   const [regSpecialtyChoice, setRegSpecialtyChoice] = useState<string>(MEDICAL_SPECIALTIES[0]);
   const [regCustomSpecialty, setRegCustomSpecialty] = useState('');
+  const [regTargetSpecialtyChoice, setRegTargetSpecialtyChoice] = useState<string>(
+    COMPANY_TARGET_SPECIALTIES[0]
+  );
+  const [regCustomTargetSpecialty, setRegCustomTargetSpecialty] = useState('');
   const [fullName, setFullName] = useState('');
   const [entityName, setEntityName] = useState('');
   const [phone, setPhone] = useState('');
@@ -199,6 +210,10 @@ export function AccountSidePanel({
   const [editClinicType, setEditClinicType] = useState<ClinicType>('single');
   const [editSpecialtyChoice, setEditSpecialtyChoice] = useState<string>(MEDICAL_SPECIALTIES[0]);
   const [editCustomSpecialty, setEditCustomSpecialty] = useState('');
+  const [editTargetSpecialtyChoice, setEditTargetSpecialtyChoice] = useState<string>(
+    COMPANY_TARGET_SPECIALTIES[0]
+  );
+  const [editCustomTargetSpecialty, setEditCustomTargetSpecialty] = useState('');
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileSuccess, setProfileSuccess] = useState('');
   const [profileError, setProfileError] = useState('');
@@ -236,6 +251,16 @@ export function AccountSidePanel({
           setEditSpecialtyChoice(CUSTOM_SPECIALTY_VALUE);
           setEditCustomSpecialty(currentUser.specialty);
         }
+        if (!currentUser.targetSpecialty) {
+          setEditTargetSpecialtyChoice(COMPANY_TARGET_SPECIALTIES[0]);
+          setEditCustomTargetSpecialty('');
+        } else if (isKnownCompanyTargetSpecialty(currentUser.targetSpecialty)) {
+          setEditTargetSpecialtyChoice(currentUser.targetSpecialty);
+          setEditCustomTargetSpecialty('');
+        } else {
+          setEditTargetSpecialtyChoice(CUSTOM_SPECIALTY_VALUE);
+          setEditCustomTargetSpecialty(currentUser.targetSpecialty);
+        }
         setEditProfileOpen(false);
       }
     }
@@ -249,10 +274,18 @@ export function AccountSidePanel({
     regSpecialtyChoice === CUSTOM_SPECIALTY_VALUE
       ? regCustomSpecialty.trim()
       : regSpecialtyChoice;
+  const resolvedRegTargetSpecialty =
+    regTargetSpecialtyChoice === CUSTOM_SPECIALTY_VALUE
+      ? regCustomTargetSpecialty.trim()
+      : regTargetSpecialtyChoice;
   const resolvedEditSpecialty =
     editSpecialtyChoice === CUSTOM_SPECIALTY_VALUE
       ? editCustomSpecialty.trim()
       : editSpecialtyChoice;
+  const resolvedEditTargetSpecialty =
+    editTargetSpecialtyChoice === CUSTOM_SPECIALTY_VALUE
+      ? editCustomTargetSpecialty.trim()
+      : editTargetSpecialtyChoice;
 
   function switchMode(nextMode: AuthPortalMode) {
     setAuthMode(nextMode);
@@ -268,6 +301,9 @@ export function AccountSidePanel({
     }
     if (selectedRole === 'doctor' && !resolvedRegSpecialty) {
       return 'يُرجى تحديد التخصص الطبي أو كتابته.';
+    }
+    if (selectedRole !== 'doctor' && !resolvedRegTargetSpecialty) {
+      return 'يُرجى تحديد التخصص المستهدف للشركة أو كتابته.';
     }
     if (!phone.trim() || phone.trim().length < 7) {
       return 'يُرجى إدخال رقم هاتف صحيح للتواصل.';
@@ -303,7 +339,7 @@ export function AccountSidePanel({
         phone: phone.trim(),
         ...(selectedRole === 'doctor'
           ? { clinicType: regClinicType, specialty: resolvedRegSpecialty }
-          : {}),
+          : { targetSpecialty: resolvedRegTargetSpecialty }),
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر إتمام التسجيل عبر حساب Google.');
@@ -356,7 +392,7 @@ export function AccountSidePanel({
         password,
         ...(selectedRole === 'doctor'
           ? { clinicType: regClinicType, specialty: resolvedRegSpecialty }
-          : {}),
+          : { targetSpecialty: resolvedRegTargetSpecialty }),
       });
       setPassword('');
     } catch (err) {
@@ -381,6 +417,14 @@ export function AccountSidePanel({
       setProfileError('يُرجى تحديد التخصص الطبي أو كتابته.');
       return;
     }
+    if (
+      currentUser.role !== 'doctor' &&
+      currentUser.role !== 'admin' &&
+      !resolvedEditTargetSpecialty
+    ) {
+      setProfileError('يُرجى تحديد التخصص المستهدف للشركة أو كتابته.');
+      return;
+    }
     setProfileError('');
     setProfileSuccess('');
     setProfileSaving(true);
@@ -391,7 +435,9 @@ export function AccountSidePanel({
         phone: editPhone.trim(),
         ...(currentUser.role === 'doctor'
           ? { clinicType: editClinicType, specialty: resolvedEditSpecialty }
-          : {}),
+          : currentUser.role !== 'admin'
+            ? { targetSpecialty: resolvedEditTargetSpecialty }
+            : {}),
       });
       setProfileSuccess('تم حفظ تعديلات الحساب بنجاح.');
       setEditProfileOpen(false);
@@ -475,7 +521,7 @@ export function AccountSidePanel({
                 <p className="mt-0.5 text-xs font-medium text-slate-700">
                   {currentUser.entityName}
                 </p>
-                {currentUser.role === 'doctor' && (
+                {currentUser.role === 'doctor' ? (
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                     <span className="inline-flex items-center gap-1 rounded-md border border-blue-200/70 bg-white/80 px-2 py-0.5 text-[11px] font-semibold text-blue-800">
                       {currentUser.clinicType === 'polyclinic'
@@ -488,6 +534,15 @@ export function AccountSidePanel({
                       </span>
                     )}
                   </div>
+                ) : (
+                  currentUser.role !== 'admin' &&
+                  currentUser.targetSpecialty && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 rounded-md border border-sky-200/80 bg-white/80 px-2 py-0.5 text-[11px] font-semibold text-sky-900">
+                        التخصص المستهدف: {currentUser.targetSpecialty}
+                      </span>
+                    </div>
+                  )
                 )}
                 <p className="mt-1 font-mono text-xs text-slate-500">{currentUser.email}</p>
                 {isCloudSynced && (
@@ -608,6 +663,40 @@ export function AccountSidePanel({
                             )}
                           </div>
                         </>
+                      )}
+
+                      {currentUser.role !== 'doctor' && (
+                        <div>
+                          <label
+                            htmlFor="side-edit-target-specialty"
+                            className="mb-1 block text-[11px] font-semibold text-slate-700"
+                          >
+                            التخصص المستهدف
+                          </label>
+                          <select
+                            id="side-edit-target-specialty"
+                            value={editTargetSpecialtyChoice}
+                            onChange={(e) => setEditTargetSpecialtyChoice(e.target.value)}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                          >
+                            {COMPANY_TARGET_SPECIALTIES.map((spec) => (
+                              <option key={spec} value={spec}>
+                                {spec}
+                              </option>
+                            ))}
+                            <option value={CUSTOM_SPECIALTY_VALUE}>تخصص مستهدف آخر (كتابة يدوية)...</option>
+                          </select>
+                          {editTargetSpecialtyChoice === CUSTOM_SPECIALTY_VALUE && (
+                            <input
+                              type="text"
+                              value={editCustomTargetSpecialty}
+                              onChange={(e) => setEditCustomTargetSpecialty(e.target.value)}
+                              maxLength={100}
+                              placeholder="اكتب التخصص المستهدف (مثال: أسنان، رمد، مراكز الأشعة...)"
+                              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                            />
+                          )}
+                        </div>
                       )}
 
                       <div>
@@ -1092,7 +1181,7 @@ export function AccountSidePanel({
                     </div>
                   </div>
 
-                  {selectedRole === 'doctor' && (
+                  {selectedRole === 'doctor' ? (
                     <div className="space-y-3">
                       <div>
                         <p className="mb-1.5 text-xs font-semibold text-slate-700">نوع العيادة</p>
@@ -1155,6 +1244,38 @@ export function AccountSidePanel({
                           />
                         )}
                       </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <label
+                        htmlFor="reg-company-target-specialty"
+                        className="mb-1 block text-xs font-medium text-slate-700"
+                      >
+                        التخصص المستهدف
+                      </label>
+                      <select
+                        id="reg-company-target-specialty"
+                        value={regTargetSpecialtyChoice}
+                        onChange={(e) => setRegTargetSpecialtyChoice(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                      >
+                        {COMPANY_TARGET_SPECIALTIES.map((spec) => (
+                          <option key={spec} value={spec}>
+                            {spec}
+                          </option>
+                        ))}
+                        <option value={CUSTOM_SPECIALTY_VALUE}>تخصص مستهدف آخر (كتابة يدوية)...</option>
+                      </select>
+                      {regTargetSpecialtyChoice === CUSTOM_SPECIALTY_VALUE && (
+                        <input
+                          type="text"
+                          value={regCustomTargetSpecialty}
+                          onChange={(e) => setRegCustomTargetSpecialty(e.target.value)}
+                          maxLength={100}
+                          placeholder="اكتب التخصص المستهدف..."
+                          className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                        />
+                      )}
                     </div>
                   )}
 

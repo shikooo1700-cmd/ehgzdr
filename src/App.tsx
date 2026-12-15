@@ -655,6 +655,7 @@ export default function App() {
             role: resolvedRole,
             clinicType: approval.clinicType,
             specialty: approval.specialty,
+            targetSpecialty: approval.targetSpecialty,
             companyType: approval.companyType,
             fullName:
               approval.fullName ||
@@ -821,6 +822,7 @@ export default function App() {
         phone: options.phone,
         clinicType: options.clinicType,
         specialty: options.specialty,
+        targetSpecialty: options.targetSpecialty,
         companyType: options.companyType,
       });
       const cred = await createUserWithEmailAndPassword(auth, options.email, options.password);
@@ -1525,6 +1527,7 @@ export default function App() {
     phone: string;
     clinicType?: ClinicType;
     specialty?: string;
+    targetSpecialty?: string;
     companyType?: 'maintenance' | 'lab';
   }) {
     if (!authUser) return;
@@ -1533,6 +1536,30 @@ export default function App() {
         role: authUser.role,
         ...updates,
       });
+      if (authUser.role === 'supplier' && updates.targetSpecialty && workspace) {
+        const ownSup = workspace.suppliers.find(
+          (s) => s.ownerId === authUser.id || s.id === `sup_${authUser.id}`
+        );
+        if (ownSup) {
+          const cleanPrimary = updates.targetSpecialty.trim().slice(0, 80);
+          const nextSpecialties = [
+            cleanPrimary,
+            ...ownSup.specialties.filter((s) => s.trim() && s.trim() !== cleanPrimary),
+          ].slice(0, 10);
+          await handleSaveSupplierCompany({
+            id: ownSup.id,
+            name: updates.entityName || ownSup.name,
+            city: ownSup.city,
+            area: ownSup.area,
+            phone: updates.phone || ownSup.phone,
+            deliverySpeed: ownSup.deliverySpeed,
+            minOrder: ownSup.minOrder,
+            description: ownSup.description,
+            specialties: nextSpecialties,
+            catalog: ownSup.catalog,
+          }).catch(() => undefined);
+        }
+      }
     }
     setAuthUser((prev) =>
       prev
@@ -1545,6 +1572,10 @@ export default function App() {
               prev.role === 'doctor' ? (updates.clinicType ?? prev.clinicType) : prev.clinicType,
             specialty:
               prev.role === 'doctor' ? (updates.specialty ?? prev.specialty) : prev.specialty,
+            targetSpecialty:
+              prev.role !== 'doctor' && prev.role !== 'admin'
+                ? (updates.targetSpecialty ?? prev.targetSpecialty)
+                : prev.targetSpecialty,
             companyType:
               prev.role === 'company' ? (updates.companyType ?? prev.companyType) : prev.companyType,
           }
@@ -2480,6 +2511,19 @@ export default function App() {
                       }
                       onSaveSupplierCompany={
                         authUser?.role === 'supplier' ? handleSaveSupplierCompany : undefined
+                      }
+                      onUpdateCompanyTargetSpecialty={
+                        authUser?.role === 'supplier' && firebaseUser
+                          ? async (targetSpecialty) => {
+                              await updateFirestoreUserProfile(firebaseUser.uid, {
+                                role: authUser.role,
+                                targetSpecialty,
+                              });
+                              setAuthUser((prev) =>
+                                prev ? { ...prev, targetSpecialty } : prev
+                              );
+                            }
+                          : undefined
                       }
                       onUpdateSupplyOrderStatus={handleUpdateSupplyStatus}
                     />

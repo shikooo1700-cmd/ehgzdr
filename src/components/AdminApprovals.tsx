@@ -97,7 +97,8 @@ function getRoleLabel(user: AuthUser): string {
     company: user.companyType === 'lab' ? 'معمل فني' : 'شركة صيانة',
     admin: 'أدمن',
   };
-  return base[user.role] || 'مستخدم';
+  const roleTitle = base[user.role] || 'مستخدم';
+  return user.targetSpecialty ? `${roleTitle} · مستهدف: ${user.targetSpecialty}` : roleTitle;
 }
 
 function getUserCategory(
@@ -205,6 +206,7 @@ export function AdminApprovals({
         u.fullName.toLowerCase().includes(q) ||
         u.entityName.toLowerCase().includes(q) ||
         (u.specialty || '').toLowerCase().includes(q) ||
+        (u.targetSpecialty || '').toLowerCase().includes(q) ||
         u.email.toLowerCase().includes(q) ||
         u.phone.toLowerCase().includes(q) ||
         getRoleLabel(u).toLowerCase().includes(q)
@@ -249,7 +251,9 @@ export function AdminApprovals({
         items.push({
           id: `usr-${user.id}`,
           category: 'suppliers',
-          roleLabel: 'شركة خامات',
+          roleLabel: user.targetSpecialty
+            ? `شركة خامات · مستهدف: ${user.targetSpecialty}`
+            : 'شركة خامات',
           name: user.entityName || user.fullName,
           subtitle: `المسؤول: ${user.fullName}`,
           locationOrEntity: user.entityName,
@@ -266,7 +270,9 @@ export function AdminApprovals({
         items.push({
           id: `usr-${user.id}`,
           category: 'labs',
-          roleLabel: 'معمل فني',
+          roleLabel: user.targetSpecialty
+            ? `معمل فني · مستهدف: ${user.targetSpecialty}`
+            : 'معمل فني',
           name: user.entityName || user.fullName,
           subtitle: `المسؤول: ${user.fullName}`,
           locationOrEntity: user.entityName,
@@ -283,7 +289,9 @@ export function AdminApprovals({
         items.push({
           id: `usr-${user.id}`,
           category: 'maintenance',
-          roleLabel: 'شركة صيانة',
+          roleLabel: user.targetSpecialty
+            ? `شركة صيانة · مستهدف: ${user.targetSpecialty}`
+            : 'شركة صيانة',
           name: user.entityName || user.fullName,
           subtitle: `المسؤول: ${user.fullName}`,
           locationOrEntity: user.entityName,
