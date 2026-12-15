@@ -82,6 +82,7 @@ import {
   deleteFirestoreClinicExpense,
   deleteFirestoreServiceReview,
   deleteFirestoreUserAccount,
+  ensureFirestoreCompanyDirectoryEntry,
   ensureUserProfiles,
   fetchClinicExpenses,
   fetchPlatformAggregateCounts,
@@ -681,6 +682,16 @@ export default function App() {
             }
           } else {
             await seedUserFirestoreIfEmpty(user.uid, Boolean(approval.workspaceSeeded));
+            if (resolvedRole !== 'doctor') {
+              void ensureFirestoreCompanyDirectoryEntry(user.uid, {
+                role: resolvedRole,
+                companyType: approval.companyType,
+                entityName: approval.entityName,
+                phone: approval.phone,
+                targetSpecialty: approval.targetSpecialty,
+                syncExisting: false,
+              }).catch(() => undefined);
+            }
             if (!cancelled) {
               olderUserBookingsRef.current = [];
               setBookingsCursor(null);
@@ -845,6 +856,23 @@ export default function App() {
   ) {
     if (firebaseUser && authUser?.role === 'admin') {
       await updateFirestoreUserApproval(userId, action, rejectionReason);
+      if (action === 'approve') {
+        const approvedTarget = registrations.find((u) => u.id === userId);
+        if (
+          approvedTarget &&
+          approvedTarget.role !== 'doctor' &&
+          approvedTarget.role !== 'admin'
+        ) {
+          void ensureFirestoreCompanyDirectoryEntry(userId, {
+            role: approvedTarget.role,
+            companyType: approvedTarget.companyType,
+            entityName: approvedTarget.entityName,
+            phone: approvedTarget.phone,
+            targetSpecialty: approvedTarget.targetSpecialty,
+            syncExisting: true,
+          }).catch(() => undefined);
+        }
+      }
       const nextStatus = action === 'approve' ? 'approved' : 'rejected';
       if (olderAdminUsersRef.current.length > 0) {
         olderAdminUsersRef.current = olderAdminUsersRef.current.map((u) =>
@@ -1558,7 +1586,25 @@ export default function App() {
             specialties: nextSpecialties,
             catalog: ownSup.catalog,
           }).catch(() => undefined);
+        } else {
+          await ensureFirestoreCompanyDirectoryEntry(firebaseUser.uid, {
+            role: authUser.role,
+            companyType: authUser.companyType,
+            entityName: updates.entityName,
+            phone: updates.phone,
+            targetSpecialty: updates.targetSpecialty ?? authUser.targetSpecialty,
+            syncExisting: true,
+          }).catch(() => undefined);
         }
+      } else if (authUser.role !== 'doctor' && authUser.role !== 'admin') {
+        await ensureFirestoreCompanyDirectoryEntry(firebaseUser.uid, {
+          role: authUser.role,
+          companyType: authUser.companyType,
+          entityName: updates.entityName,
+          phone: updates.phone,
+          targetSpecialty: updates.targetSpecialty ?? authUser.targetSpecialty,
+          syncExisting: true,
+        }).catch(() => undefined);
       }
     }
     setAuthUser((prev) =>

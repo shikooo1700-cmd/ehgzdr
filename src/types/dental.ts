@@ -34,6 +34,7 @@ export interface SupplierCompany {
   city: string;
   area: string;
   specialties: string[];
+  targetSpecialty?: string;
   deliverySpeed: string;
   rating: number;
   reviewCount: number;
@@ -53,15 +54,19 @@ export interface MaintenancePackage {
 
 export interface MaintenanceCompany {
   id: string;
+  ownerId?: string;
   name: string;
   city: string;
   responseTime: string;
   warrantyMonths: number;
   rating: number;
   reviewCount: number;
+  verified?: boolean;
   emergency24h: boolean;
   phone: string;
   description: string;
+  specialties?: string[];
+  targetSpecialty?: string;
   supportedEquipment: string[];
   servicePackages: MaintenancePackage[];
 }
@@ -76,15 +81,18 @@ export interface LabServicePrice {
 
 export interface DentalLab {
   id: string;
+  ownerId?: string;
   name: string;
   city: string;
   turnaroundDays: number;
   digitalScanSupport: boolean;
   rating: number;
   reviewCount: number;
+  verified?: boolean;
   phone: string;
   description: string;
   specialties: string[];
+  targetSpecialty?: string;
   pricing: LabServicePrice[];
 }
 

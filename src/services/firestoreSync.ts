@@ -864,6 +864,8 @@ export async function deleteFirestoreUserAccount(
   const ownedCollections = [
     'bookings',
     'suppliers',
+    'labs',
+    'maintenanceCompanies',
     'supplyOrders',
     'maintenanceTickets',
     'labOrders',
@@ -1013,8 +1015,12 @@ function mapDocToSupplierCompany(d: QueryDocumentSnapshot<DocumentData>): Suppli
   const data = d.data();
   const rawCatalog = Array.isArray(data.catalog) ? (data.catalog as SupplyProduct[]) : [];
   const rawSpecialties = Array.isArray(data.specialties)
-    ? data.specialties.filter((s): s is string => typeof s === 'string').slice(0, 10)
+    ? data.specialties.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())).slice(0, 10)
     : [];
+  const targetSpecialty =
+    typeof data.targetSpecialty === 'string' && data.targetSpecialty.trim()
+      ? data.targetSpecialty.trim()
+      : rawSpecialties[0];
   return {
     id: String(data.id || d.id),
     ownerId: typeof data.ownerId === 'string' ? data.ownerId : undefined,
@@ -1022,6 +1028,7 @@ function mapDocToSupplierCompany(d: QueryDocumentSnapshot<DocumentData>): Suppli
     city: String(data.city || 'القاهرة'),
     area: String(data.area || 'القاهرة'),
     specialties: rawSpecialties.length > 0 ? rawSpecialties : ['خامات ومستلزمات طبية'],
+    targetSpecialty,
     deliverySpeed: String(data.deliverySpeed || 'خلال 24 ساعة'),
     rating: typeof data.rating === 'number' ? data.rating : 5,
     reviewCount: typeof data.reviewCount === 'number' ? data.reviewCount : 0,
@@ -1030,6 +1037,123 @@ function mapDocToSupplierCompany(d: QueryDocumentSnapshot<DocumentData>): Suppli
     phone: String(data.phone || ''),
     description: String(data.description || ''),
     catalog: sanitizeSupplyCatalog(rawCatalog),
+  };
+}
+
+function mapDocToDentalLab(d: QueryDocumentSnapshot<DocumentData>): DentalLab {
+  const data = d.data();
+  const rawSpecialties = Array.isArray(data.specialties)
+    ? data.specialties.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())).slice(0, 10)
+    : [];
+  const targetSpecialty =
+    typeof data.targetSpecialty === 'string' && data.targetSpecialty.trim()
+      ? data.targetSpecialty.trim()
+      : rawSpecialties[0];
+  const rawPricing = Array.isArray(data.pricing) ? data.pricing : [];
+  const pricing = rawPricing.slice(0, 50).map((item, idx) => {
+    const p = (item || {}) as Record<string, unknown>;
+    return {
+      id: sanitizeId(typeof p.id === 'string' && p.id ? p.id : `srv-${idx + 1}`),
+      serviceName: clip(typeof p.serviceName === 'string' ? p.serviceName : '', 120, 'خدمة معملية'),
+      material: clip(typeof p.material === 'string' ? p.material : '', 100, 'خامات معتمدة'),
+      pricePerUnit: Math.max(0, Math.min(1000000, Number(p.pricePerUnit) || 0)),
+      warrantyYears: Math.max(0, Math.min(25, Number(p.warrantyYears) || 1)),
+    };
+  });
+  return {
+    id: String(data.id || d.id),
+    ownerId: typeof data.ownerId === 'string' ? data.ownerId : undefined,
+    name: String(data.name || 'معمل طبي وفني'),
+    city: String(data.city || 'القاهرة'),
+    turnaroundDays: Math.max(1, Math.min(90, Number(data.turnaroundDays) || 4)),
+    digitalScanSupport: Boolean(data.digitalScanSupport),
+    rating: typeof data.rating === 'number' ? data.rating : 5,
+    reviewCount: typeof data.reviewCount === 'number' ? data.reviewCount : 0,
+    verified: Boolean(data.verified),
+    phone: String(data.phone || ''),
+    description: String(data.description || ''),
+    specialties:
+      rawSpecialties.length > 0
+        ? rawSpecialties
+        : targetSpecialty
+          ? [targetSpecialty]
+          : ['معمل تحاليل وتركيبات'],
+    targetSpecialty,
+    pricing:
+      pricing.length > 0
+        ? pricing
+        : [
+            {
+              id: 'srv-standard',
+              serviceName: 'خدمة وفحص معملي قياسي',
+              material: 'خامات معتمدة',
+              pricePerUnit: 500,
+              warrantyYears: 2,
+            },
+          ],
+  };
+}
+
+function mapDocToMaintenanceCompany(
+  d: QueryDocumentSnapshot<DocumentData>
+): MaintenanceCompany {
+  const data = d.data();
+  const rawSpecialties = Array.isArray(data.specialties)
+    ? data.specialties.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())).slice(0, 10)
+    : [];
+  const targetSpecialty =
+    typeof data.targetSpecialty === 'string' && data.targetSpecialty.trim()
+      ? data.targetSpecialty.trim()
+      : rawSpecialties[0];
+  const rawEquip = Array.isArray(data.supportedEquipment)
+    ? data.supportedEquipment.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())).slice(0, 20)
+    : [];
+  const rawPackages = Array.isArray(data.servicePackages) ? data.servicePackages : [];
+  const servicePackages = rawPackages.slice(0, 30).map((item, idx) => {
+    const pkg = (item || {}) as Record<string, unknown>;
+    return {
+      id: sanitizeId(typeof pkg.id === 'string' && pkg.id ? pkg.id : `pkg-${idx + 1}`),
+      title: clip(typeof pkg.title === 'string' ? pkg.title : '', 120, 'باقة صيانة وفحص'),
+      price: Math.max(0, Math.min(1000000, Number(pkg.price) || 0)),
+      includes: clip(
+        typeof pkg.includes === 'string' ? pkg.includes : '',
+        240,
+        'فحص ومعايرة للأجهزة الطبية'
+      ),
+    };
+  });
+  return {
+    id: String(data.id || d.id),
+    ownerId: typeof data.ownerId === 'string' ? data.ownerId : undefined,
+    name: String(data.name || 'شركة صيانة وخدمات طبية'),
+    city: String(data.city || 'القاهرة'),
+    responseTime: String(data.responseTime || 'خلال 24 ساعة'),
+    warrantyMonths: Math.max(0, Math.min(120, Number(data.warrantyMonths) || 6)),
+    rating: typeof data.rating === 'number' ? data.rating : 5,
+    reviewCount: typeof data.reviewCount === 'number' ? data.reviewCount : 0,
+    verified: Boolean(data.verified),
+    emergency24h: Boolean(data.emergency24h),
+    phone: String(data.phone || ''),
+    description: String(data.description || ''),
+    specialties:
+      rawSpecialties.length > 0
+        ? rawSpecialties
+        : targetSpecialty
+          ? [targetSpecialty]
+          : undefined,
+    targetSpecialty,
+    supportedEquipment: rawEquip.length > 0 ? rawEquip : ['أجهزة ومعدات العيادة'],
+    servicePackages:
+      servicePackages.length > 0
+        ? servicePackages
+        : [
+            {
+              id: 'pkg-standard',
+              title: 'فحص وصيانة دورية شاملة',
+              price: 450,
+              includes: 'كشف الأعطال والمعايرة الدورية للأجهزة',
+            },
+          ],
   };
 }
 
@@ -1062,20 +1186,15 @@ function mapDocToSupplyOrder(d: QueryDocumentSnapshot<DocumentData>): SupplyOrde
   };
 }
 
-function mergeSuppliersList(
-  verifiedSuppliers: SupplierCompany[],
-  ownSuppliers: SupplierCompany[]
-): SupplierCompany[] {
-  const byId = new Map<string, SupplierCompany>();
-  for (const sup of INITIAL_WORKSPACE_DATA.suppliers) {
-    byId.set(sup.id, sup);
-  }
-  for (const sup of verifiedSuppliers) {
-    byId.set(sup.id, sup);
-  }
-  for (const sup of ownSuppliers) {
-    byId.set(sup.id, sup);
-  }
+function mergeById<T extends { id: string }>(
+  initialItems: T[],
+  verifiedItems: T[],
+  ownItems: T[]
+): T[] {
+  const byId = new Map<string, T>();
+  for (const item of initialItems) byId.set(item.id, item);
+  for (const item of verifiedItems) byId.set(item.id, item);
+  for (const item of ownItems) byId.set(item.id, item);
   return Array.from(byId.values());
 }
 
@@ -1096,8 +1215,8 @@ export function subscribeUserWorkspace(
 
   const makeBase = (prev: WorkspaceData | null): WorkspaceData => ({
     suppliers: prev?.suppliers || INITIAL_WORKSPACE_DATA.suppliers,
-    maintenanceCompanies: staticDirectories.maintenanceCompanies,
-    labs: staticDirectories.labs,
+    maintenanceCompanies: prev?.maintenanceCompanies || staticDirectories.maintenanceCompanies,
+    labs: prev?.labs || staticDirectories.labs,
     bookings: prev?.bookings || [],
     supplyOrders: prev?.supplyOrders || [],
     maintenanceTickets: prev?.maintenanceTickets || [],
@@ -1106,6 +1225,10 @@ export function subscribeUserWorkspace(
 
   let verifiedSuppliers: SupplierCompany[] = [];
   let ownSuppliers: SupplierCompany[] = [];
+  let verifiedLabs: DentalLab[] = [];
+  let ownLabs: DentalLab[] = [];
+  let verifiedMaintenance: MaintenanceCompany[] = [];
+  let ownMaintenance: MaintenanceCompany[] = [];
 
   const unsubVerifiedSuppliers = onSnapshot(
     query(collection(db, 'suppliers'), where('verified', '==', true), limit(50)),
@@ -1113,7 +1236,7 @@ export function subscribeUserWorkspace(
       verifiedSuppliers = snap.docs
         .filter((d) => !isLegacySeededSupplierDocId(d.id))
         .map(mapDocToSupplierCompany);
-      const merged = mergeSuppliersList(verifiedSuppliers, ownSuppliers);
+      const merged = mergeById(INITIAL_WORKSPACE_DATA.suppliers, verifiedSuppliers, ownSuppliers);
       onUpdate((prev) => ({ ...makeBase(prev), suppliers: merged }));
     },
     (err) => handleFirestoreError(err, OperationType.LIST, 'suppliers')
@@ -1127,10 +1250,64 @@ export function subscribeUserWorkspace(
         ownSuppliers = snap.docs
           .filter((d) => !isLegacySeededSupplierDocId(d.id))
           .map(mapDocToSupplierCompany);
-        const merged = mergeSuppliersList(verifiedSuppliers, ownSuppliers);
+        const merged = mergeById(INITIAL_WORKSPACE_DATA.suppliers, verifiedSuppliers, ownSuppliers);
         onUpdate((prev) => ({ ...makeBase(prev), suppliers: merged }));
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'suppliers')
+    );
+  }
+
+  const unsubVerifiedLabs = onSnapshot(
+    query(collection(db, 'labs'), where('verified', '==', true), limit(50)),
+    (snap) => {
+      verifiedLabs = snap.docs.map(mapDocToDentalLab);
+      const merged = mergeById(staticDirectories.labs, verifiedLabs, ownLabs);
+      onUpdate((prev) => ({ ...makeBase(prev), labs: merged }));
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'labs')
+  );
+
+  let unsubOwnLabs: Unsubscribe | undefined;
+  if (role === 'lab') {
+    unsubOwnLabs = onSnapshot(
+      query(collection(db, 'labs'), where('ownerId', '==', uid), limit(5)),
+      (snap) => {
+        ownLabs = snap.docs.map(mapDocToDentalLab);
+        const merged = mergeById(staticDirectories.labs, verifiedLabs, ownLabs);
+        onUpdate((prev) => ({ ...makeBase(prev), labs: merged }));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'labs')
+    );
+  }
+
+  const unsubVerifiedMaintenance = onSnapshot(
+    query(collection(db, 'maintenanceCompanies'), where('verified', '==', true), limit(50)),
+    (snap) => {
+      verifiedMaintenance = snap.docs.map(mapDocToMaintenanceCompany);
+      const merged = mergeById(
+        staticDirectories.maintenanceCompanies,
+        verifiedMaintenance,
+        ownMaintenance
+      );
+      onUpdate((prev) => ({ ...makeBase(prev), maintenanceCompanies: merged }));
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'maintenanceCompanies')
+  );
+
+  let unsubOwnMaintenance: Unsubscribe | undefined;
+  if (role === 'maintenance' || role === 'company') {
+    unsubOwnMaintenance = onSnapshot(
+      query(collection(db, 'maintenanceCompanies'), where('ownerId', '==', uid), limit(5)),
+      (snap) => {
+        ownMaintenance = snap.docs.map(mapDocToMaintenanceCompany);
+        const merged = mergeById(
+          staticDirectories.maintenanceCompanies,
+          verifiedMaintenance,
+          ownMaintenance
+        );
+        onUpdate((prev) => ({ ...makeBase(prev), maintenanceCompanies: merged }));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'maintenanceCompanies')
     );
   }
 
@@ -1297,6 +1474,10 @@ export function subscribeUserWorkspace(
   return () => {
     unsubVerifiedSuppliers();
     if (unsubOwnSuppliers) unsubOwnSuppliers();
+    unsubVerifiedLabs();
+    if (unsubOwnLabs) unsubOwnLabs();
+    unsubVerifiedMaintenance();
+    if (unsubOwnMaintenance) unsubOwnMaintenance();
     unsubBookings();
     unsubSupplyOrders();
     if (unsubIncomingSupplyOrders) unsubIncomingSupplyOrders();
@@ -1536,8 +1717,9 @@ export async function upsertFirestoreSupplierCompany(
   const cleanDesc = clip(payload.description, 600, 'توريد خامات ومستلزمات طبية للعيادات');
   const cleanSpecialties =
     Array.isArray(payload.specialties) && payload.specialties.length > 0
-      ? payload.specialties.slice(0, 10).map((s) => clip(s, 80, 'خامات طبية'))
+      ? payload.specialties.slice(0, 10).map((s) => clip(s, 100, 'خامات طبية'))
       : ['خامات طبية', 'مستلزمات عيادات'];
+  const cleanTargetSpecialty = clip(cleanSpecialties[0], 100, 'جميع التخصصات الطبية');
   const cleanCatalog = sanitizeSupplyCatalog(payload.catalog);
 
   let existingSnap;
@@ -1558,6 +1740,7 @@ export async function upsertFirestoreSupplierCompany(
         minOrder: cleanMinOrder,
         description: cleanDesc,
         specialties: cleanSpecialties,
+        targetSpecialty: cleanTargetSpecialty,
         catalog: cleanCatalog,
         updatedAt: serverTimestamp(),
       });
@@ -1569,6 +1752,7 @@ export async function upsertFirestoreSupplierCompany(
         city: cleanCity,
         area: cleanArea,
         specialties: cleanSpecialties,
+        targetSpecialty: cleanTargetSpecialty,
         deliverySpeed: cleanSpeed,
         rating: typeof existingData.rating === 'number' ? existingData.rating : 5,
         reviewCount: typeof existingData.reviewCount === 'number' ? existingData.reviewCount : 0,
@@ -1587,6 +1771,7 @@ export async function upsertFirestoreSupplierCompany(
       city: cleanCity,
       area: cleanArea,
       specialties: cleanSpecialties,
+      targetSpecialty: cleanTargetSpecialty,
       deliverySpeed: cleanSpeed,
       rating: 5,
       reviewCount: 0,
@@ -1613,6 +1798,7 @@ export async function upsertFirestoreSupplierCompany(
     city: cleanCity,
     area: cleanArea,
     specialties: cleanSpecialties,
+    targetSpecialty: cleanTargetSpecialty,
     deliverySpeed: cleanSpeed,
     rating: 5,
     reviewCount: 0,
@@ -1622,6 +1808,207 @@ export async function upsertFirestoreSupplierCompany(
     description: cleanDesc,
     catalog: cleanCatalog,
   };
+}
+
+export async function ensureFirestoreCompanyDirectoryEntry(
+  uid: string,
+  options: {
+    role: UserRole;
+    companyType?: 'maintenance' | 'lab';
+    entityName?: string;
+    phone?: string;
+    targetSpecialty?: string;
+    syncExisting?: boolean;
+  }
+): Promise<void> {
+  const normalizedRole = resolveNormalizedAccountRole(options.role, options.companyType);
+  if (
+    normalizedRole !== 'supplier' &&
+    normalizedRole !== 'lab' &&
+    normalizedRole !== 'maintenance'
+  ) {
+    return;
+  }
+
+  const cleanTarget = clip(options.targetSpecialty, 100, 'جميع التخصصات الطبية');
+  const cleanPhone = clip(options.phone, 30, '');
+
+  if (normalizedRole === 'supplier') {
+    const docId = sanitizeId(`sup_${uid}`);
+    const path = `suppliers/${docId}`;
+    const docRef = doc(db, 'suppliers', docId);
+    const cleanName = clip(options.entityName, 140, 'شركة توريد خامات');
+    let existingSnap;
+    try {
+      existingSnap = await getDoc(docRef);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, path);
+    }
+    try {
+      if (!existingSnap.exists()) {
+        await setDoc(docRef, {
+          id: docId,
+          ownerId: uid,
+          name: cleanName,
+          city: 'القاهرة',
+          area: 'مدينة نصر',
+          specialties: [cleanTarget],
+          targetSpecialty: cleanTarget,
+          deliverySpeed: 'خلال 24 ساعة',
+          rating: 5,
+          reviewCount: 0,
+          verified: true,
+          minOrder: 500,
+          phone: cleanPhone,
+          description: 'توريد خامات ومستلزمات طبية للعيادات والمراكز.',
+          catalog: [],
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (options.syncExisting) {
+        const data = existingSnap.data();
+        const prevSpecs = Array.isArray(data.specialties)
+          ? data.specialties.filter((s): s is string => typeof s === 'string' && s.trim() !== cleanTarget)
+          : [];
+        await updateDoc(docRef, {
+          name: cleanName,
+          ...(cleanPhone ? { phone: cleanPhone } : {}),
+          specialties: [cleanTarget, ...prevSpecs].slice(0, 10),
+          targetSpecialty: cleanTarget,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        existingSnap.exists() ? OperationType.UPDATE : OperationType.CREATE,
+        path
+      );
+    }
+    return;
+  }
+
+  if (normalizedRole === 'lab') {
+    const docId = sanitizeId(`lab_${uid}`);
+    const path = `labs/${docId}`;
+    const docRef = doc(db, 'labs', docId);
+    const cleanName = clip(options.entityName, 140, 'معمل فني وتركيبات');
+    let existingSnap;
+    try {
+      existingSnap = await getDoc(docRef);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, path);
+    }
+    try {
+      if (!existingSnap.exists()) {
+        await setDoc(docRef, {
+          id: docId,
+          ownerId: uid,
+          name: cleanName,
+          city: 'القاهرة',
+          turnaroundDays: 4,
+          digitalScanSupport: true,
+          rating: 5,
+          reviewCount: 0,
+          verified: true,
+          phone: cleanPhone,
+          description: 'معمل تجهيزات وفحوصات وتركيبات طبية معتمد للعيادات.',
+          specialties: [cleanTarget],
+          targetSpecialty: cleanTarget,
+          pricing: [
+            {
+              id: 'srv-standard',
+              serviceName: 'خدمة وفحص معملي قياسي',
+              material: 'خامات معتمدة',
+              pricePerUnit: 500,
+              warrantyYears: 2,
+            },
+          ],
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (options.syncExisting) {
+        const data = existingSnap.data();
+        const prevSpecs = Array.isArray(data.specialties)
+          ? data.specialties.filter((s): s is string => typeof s === 'string' && s.trim() !== cleanTarget)
+          : [];
+        await updateDoc(docRef, {
+          name: cleanName,
+          ...(cleanPhone ? { phone: cleanPhone } : {}),
+          specialties: [cleanTarget, ...prevSpecs].slice(0, 10),
+          targetSpecialty: cleanTarget,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        existingSnap.exists() ? OperationType.UPDATE : OperationType.CREATE,
+        path
+      );
+    }
+    return;
+  }
+
+  const docId = sanitizeId(`mnt_${uid}`);
+  const path = `maintenanceCompanies/${docId}`;
+  const docRef = doc(db, 'maintenanceCompanies', docId);
+  const cleanName = clip(options.entityName, 140, 'شركة صيانة وخدمات طبية');
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(docRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+  try {
+    if (!existingSnap.exists()) {
+      await setDoc(docRef, {
+        id: docId,
+        ownerId: uid,
+        name: cleanName,
+        city: 'القاهرة',
+        responseTime: 'خلال 24 ساعة',
+        warrantyMonths: 6,
+        rating: 5,
+        reviewCount: 0,
+        verified: true,
+        emergency24h: true,
+        phone: cleanPhone,
+        description: 'صيانة ومعايرة الأجهزة والمعدات الطبية للعيادات.',
+        specialties: [cleanTarget],
+        targetSpecialty: cleanTarget,
+        supportedEquipment: ['أجهزة ومعدات العيادة'],
+        servicePackages: [
+          {
+            id: 'pkg-standard',
+            title: 'فحص وصيانة دورية شاملة',
+            price: 450,
+            includes: 'كشف الأعطال والمعايرة الدورية للأجهزة',
+          },
+        ],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else if (options.syncExisting) {
+      const data = existingSnap.data();
+      const prevSpecs = Array.isArray(data.specialties)
+        ? data.specialties.filter((s): s is string => typeof s === 'string' && s.trim() !== cleanTarget)
+        : [];
+      await updateDoc(docRef, {
+        name: cleanName,
+        ...(cleanPhone ? { phone: cleanPhone } : {}),
+        specialties: [cleanTarget, ...prevSpecs].slice(0, 10),
+        targetSpecialty: cleanTarget,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      existingSnap.exists() ? OperationType.UPDATE : OperationType.CREATE,
+      path
+    );
+  }
 }
 
 export async function renameFirestoreSupplier(

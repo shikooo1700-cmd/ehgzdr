@@ -276,6 +276,10 @@
         "specialties": {
           "type": "array"
         },
+        "targetSpecialty": {
+          "type": "string",
+          "maxLength": 100
+        },
         "deliverySpeed": {
           "type": "string",
           "minLength": 1,
@@ -786,6 +790,189 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "DentalLab": {
+      "title": "DentalLab",
+      "description": "Medical or dental laboratory directory entry and service pricing",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "turnaroundDays": {
+          "type": "number"
+        },
+        "digitalScanSupport": {
+          "type": "boolean"
+        },
+        "rating": {
+          "type": "number"
+        },
+        "reviewCount": {
+          "type": "number"
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "specialties": {
+          "type": "array"
+        },
+        "targetSpecialty": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "pricing": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "city",
+        "turnaroundDays",
+        "digitalScanSupport",
+        "rating",
+        "reviewCount",
+        "verified",
+        "phone",
+        "description",
+        "specialties",
+        "pricing",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MaintenanceCompany": {
+      "title": "MaintenanceCompany",
+      "description": "Medical equipment maintenance and service company directory entry",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "responseTime": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "warrantyMonths": {
+          "type": "number"
+        },
+        "rating": {
+          "type": "number"
+        },
+        "reviewCount": {
+          "type": "number"
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "emergency24h": {
+          "type": "boolean"
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "specialties": {
+          "type": "array"
+        },
+        "targetSpecialty": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "supportedEquipment": {
+          "type": "array"
+        },
+        "servicePackages": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "city",
+        "responseTime",
+        "warrantyMonths",
+        "rating",
+        "reviewCount",
+        "verified",
+        "emergency24h",
+        "phone",
+        "description",
+        "supportedEquipment",
+        "servicePackages",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -807,7 +994,15 @@
     },
     "/suppliers/{supplierId}": {
       "schema": { "$ref": "#/entities/SupplierCompany" },
-      "description": "Clinic supplier companies directory overrides scoped by ownerId"
+      "description": "Clinic supplier companies directory entries scoped by ownerId"
+    },
+    "/labs/{labId}": {
+      "schema": { "$ref": "#/entities/DentalLab" },
+      "description": "Medical and dental laboratories directory entries scoped by ownerId"
+    },
+    "/maintenanceCompanies/{companyId}": {
+      "schema": { "$ref": "#/entities/MaintenanceCompany" },
+      "description": "Medical equipment maintenance and service company directory entries scoped by ownerId"
     },
     "/supplyOrders/{orderId}": {
       "schema": { "$ref": "#/entities/SupplyOrder" },

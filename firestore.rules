@@ -67,6 +67,40 @@ service cloud.firestore {
       );
     }
 
+    function isApprovedLabOrAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.approvalStatus == 'approved'
+        && (
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['lab', 'admin']
+          || (
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'company'
+            && 'companyType' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.companyType == 'lab'
+          )
+        )
+      );
+    }
+
+    function isApprovedMaintenanceOrAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.approvalStatus == 'approved'
+        && (
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['maintenance', 'admin']
+          || (
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'company'
+            && (
+              !('companyType' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+              || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.companyType != 'lab'
+            )
+          )
+        )
+      );
+    }
+
     // Validation Blueprints (Static only: no existing(), diff(), get(), or exists())
     function isValidUserDoc(data) {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'approvalStatus', 'createdAt', 'updatedAt'])
@@ -177,7 +211,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerId', 'name', 'city', 'area', 'specialties',
+          'id', 'ownerId', 'name', 'city', 'area', 'specialties', 'targetSpecialty',
           'deliverySpeed', 'rating', 'reviewCount', 'verified',
           'minOrder', 'phone', 'description', 'catalog',
           'createdAt', 'updatedAt'
@@ -189,16 +223,84 @@ service cloud.firestore {
         && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
         && data.area is string && data.area.size() >= 1 && data.area.size() <= 80
         && data.specialties is list && data.specialties.size() <= 10
-        && (data.specialties.size() == 0 || (data.specialties[0] is string && data.specialties[0].size() <= 80))
+        && (data.specialties.size() == 0 || (data.specialties[0] is string && data.specialties[0].size() <= 100))
+        && (!('targetSpecialty' in data) || (data.targetSpecialty is string && data.targetSpecialty.size() <= 100))
         && data.deliverySpeed is string && data.deliverySpeed.size() >= 1 && data.deliverySpeed.size() <= 100
         && data.rating is number && data.rating >= 0 && data.rating <= 5
         && data.reviewCount is number && data.reviewCount >= 0
         && data.verified is bool
         && data.minOrder is number && data.minOrder >= 0 && data.minOrder <= 10000000
-        && data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 30
+        && data.phone is string && data.phone.size() <= 30
         && data.description is string && data.description.size() <= 600
         && data.catalog is list && data.catalog.size() <= 50
         && (data.catalog.size() == 0 || data.catalog[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLab(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'city', 'turnaroundDays', 'digitalScanSupport',
+          'rating', 'reviewCount', 'verified', 'phone', 'description',
+          'specialties', 'pricing', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'city', 'turnaroundDays', 'digitalScanSupport',
+          'rating', 'reviewCount', 'verified', 'phone', 'description',
+          'specialties', 'targetSpecialty', 'pricing', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && (data.ownerId == request.auth.uid || isBootstrappedAdmin())
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && data.turnaroundDays is number && data.turnaroundDays >= 1 && data.turnaroundDays <= 90
+        && data.digitalScanSupport is bool
+        && data.rating is number && data.rating >= 0 && data.rating <= 5
+        && data.reviewCount is number && data.reviewCount >= 0
+        && data.verified is bool
+        && data.phone is string && data.phone.size() <= 30
+        && data.description is string && data.description.size() <= 600
+        && data.specialties is list && data.specialties.size() <= 10
+        && (data.specialties.size() == 0 || (data.specialties[0] is string && data.specialties[0].size() <= 100))
+        && (!('targetSpecialty' in data) || (data.targetSpecialty is string && data.targetSpecialty.size() <= 100))
+        && data.pricing is list && data.pricing.size() <= 50
+        && (data.pricing.size() == 0 || data.pricing[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMaintenanceCompany(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'city', 'responseTime', 'warrantyMonths',
+          'rating', 'reviewCount', 'verified', 'emergency24h', 'phone',
+          'description', 'supportedEquipment', 'servicePackages', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'city', 'responseTime', 'warrantyMonths',
+          'rating', 'reviewCount', 'verified', 'emergency24h', 'phone',
+          'description', 'specialties', 'targetSpecialty',
+          'supportedEquipment', 'servicePackages', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && (data.ownerId == request.auth.uid || isBootstrappedAdmin())
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && data.responseTime is string && data.responseTime.size() >= 1 && data.responseTime.size() <= 100
+        && data.warrantyMonths is number && data.warrantyMonths >= 0 && data.warrantyMonths <= 120
+        && data.rating is number && data.rating >= 0 && data.rating <= 5
+        && data.reviewCount is number && data.reviewCount >= 0
+        && data.verified is bool
+        && data.emergency24h is bool
+        && data.phone is string && data.phone.size() <= 30
+        && data.description is string && data.description.size() <= 600
+        && (!('specialties' in data) || (data.specialties is list && data.specialties.size() <= 10 && (data.specialties.size() == 0 || (data.specialties[0] is string && data.specialties[0].size() <= 100))))
+        && (!('targetSpecialty' in data) || (data.targetSpecialty is string && data.targetSpecialty.size() <= 100))
+        && data.supportedEquipment is list && data.supportedEquipment.size() <= 20
+        && (data.supportedEquipment.size() == 0 || (data.supportedEquipment[0] is string && data.supportedEquipment[0].size() <= 100))
+        && data.servicePackages is list && data.servicePackages.size() <= 30
+        && (data.servicePackages.size() == 0 || data.servicePackages[0] is map)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -494,7 +596,7 @@ service cloud.firestore {
         && isValidId(supplierId)
         && isValidSupplier(incoming())
         && incoming().id == supplierId
-        && incoming().ownerId == request.auth.uid
+        && (incoming().ownerId == request.auth.uid || isBootstrappedAdmin())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isApprovedSupplierOrAdmin()
@@ -503,7 +605,7 @@ service cloud.firestore {
         && (isAdmin() || (
           isOwner(existing().ownerId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'city', 'area', 'specialties', 'deliverySpeed',
+            'name', 'city', 'area', 'specialties', 'targetSpecialty', 'deliverySpeed',
             'minOrder', 'phone', 'description', 'catalog', 'updatedAt'
           ])
         ))
@@ -512,6 +614,63 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
       allow delete: if isApprovedSupplierOrAdmin() && isValidId(supplierId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Labs Directory Collection (Owned by Approved Labs, Readable by Verified Platform Users)
+    match /labs/{labId} {
+      allow get: if isVerifiedUser() && isValidId(labId) && (isOwner(existing().ownerId) || existing().verified == true || isAdmin());
+      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || existing().verified == true || isBootstrappedAdmin());
+      allow create: if isApprovedLabOrAdmin()
+        && isValidId(labId)
+        && isValidLab(incoming())
+        && incoming().id == labId
+        && (incoming().ownerId == request.auth.uid || isBootstrappedAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isApprovedLabOrAdmin()
+        && isValidId(labId)
+        && isValidLab(incoming())
+        && (isAdmin() || (
+          isOwner(existing().ownerId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'city', 'turnaroundDays', 'digitalScanSupport',
+            'phone', 'description', 'specialties', 'targetSpecialty', 'pricing', 'updatedAt'
+          ])
+        ))
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isApprovedLabOrAdmin() && isValidId(labId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Maintenance & Service Companies Directory Collection (Owned by Approved Maintenance Companies, Readable by Verified Platform Users)
+    match /maintenanceCompanies/{companyId} {
+      allow get: if isVerifiedUser() && isValidId(companyId) && (isOwner(existing().ownerId) || existing().verified == true || isAdmin());
+      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || existing().verified == true || isBootstrappedAdmin());
+      allow create: if isApprovedMaintenanceOrAdmin()
+        && isValidId(companyId)
+        && isValidMaintenanceCompany(incoming())
+        && incoming().id == companyId
+        && (incoming().ownerId == request.auth.uid || isBootstrappedAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isApprovedMaintenanceOrAdmin()
+        && isValidId(companyId)
+        && isValidMaintenanceCompany(incoming())
+        && (isAdmin() || (
+          isOwner(existing().ownerId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'city', 'responseTime', 'warrantyMonths', 'emergency24h',
+            'phone', 'description', 'specialties', 'targetSpecialty',
+            'supportedEquipment', 'servicePackages', 'updatedAt'
+          ])
+        ))
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isApprovedMaintenanceOrAdmin() && isValidId(companyId) && (isOwner(existing().ownerId) || isAdmin());
     }
 
     // Supply Orders Collection (Buyer + Target Supplier Collaboration)

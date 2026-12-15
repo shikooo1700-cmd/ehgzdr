@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Check, ChevronDown, FlaskConical, Star, X } from 'lucide-react';
 import { MEDIA_ASSETS } from '../assets/media.ts';
 import { shiftIsoDate, useCurrentDateIso } from '../utils/dateSync.ts';
@@ -15,6 +15,7 @@ interface LabsDropdownListProps {
   reviews: ServiceReview[];
   currentUserId?: string;
   canReview: boolean;
+  focusEntityId?: string | null;
   onOpenReviews: (target: ReviewModalTarget) => void;
   onCreateLabOrder: (payload: {
     labId: string;
@@ -39,6 +40,7 @@ export function LabsDropdownList({
   reviews,
   currentUserId,
   canReview,
+  focusEntityId,
   onOpenReviews,
   onCreateLabOrder,
 }: LabsDropdownListProps) {
@@ -46,8 +48,15 @@ export function LabsDropdownList({
   const [selectedCity, setSelectedCity] = useState<string>('all');
   const [selectedDropdownId, setSelectedDropdownId] = useState<string>('all');
   const [expandedIds, setExpandedIds] = useState<string[]>(() =>
-    labs[0]?.id ? [labs[0].id] : []
+    focusEntityId ? [focusEntityId] : labs[0]?.id ? [labs[0].id] : []
   );
+
+  useEffect(() => {
+    if (!focusEntityId) return;
+    setSelectedCity('all');
+    setSelectedDropdownId('all');
+    setExpandedIds((prev) => (prev.includes(focusEntityId) ? prev : [...prev, focusEntityId]));
+  }, [focusEntityId]);
 
   const { todayIso } = useCurrentDateIso();
   const [selectedLab, setSelectedLab] = useState<DentalLab | null>(null);
@@ -263,9 +272,10 @@ export function LabsDropdownList({
                         </div>
                       </div>
                       <p className="mt-0.5 truncate text-xs text-slate-500">
+                        {lab.targetSpecialty ? `التخصص: ${lab.targetSpecialty} · ` : ''}
                         {lab.city} · التسليم خلال{' '}
-                        <span className="font-mono tabular-nums">{lab.turnaroundDays}</span> أيام ·{' '}
-                        {lab.specialties.join(' / ')}
+                        <span className="font-mono tabular-nums">{lab.turnaroundDays}</span> أيام
+                        {lab.specialties.length > 0 ? ` · ${lab.specialties.join(' / ')}` : ''}
                       </p>
                     </div>
 

@@ -27,7 +27,7 @@ import {
   resolveProductImageUrl,
   SUPPLIER_IMAGES,
 } from '../assets/media.ts';
-import { COMPANY_TARGET_SPECIALTIES } from '../data/seedData.ts';
+import { COMPANY_TARGET_SPECIALTIES, MEDICAL_SPECIALTIES } from '../data/seedData.ts';
 import type {
   AuthUser,
   DentalLab,
@@ -57,7 +57,7 @@ import {
 import { StatusText } from './StatusText.tsx';
 import { SupplierSalesAnalytics } from './SupplierSalesAnalytics.tsx';
 
-type ClinicCompanyCategory = 'supplies' | 'maintenance' | 'labs';
+type ClinicCompanyCategory = 'all' | 'supplies' | 'labs' | 'maintenance';
 type OwnerOrderFilter = 'all' | 'pending' | 'active' | 'delivered';
 type ProductPriceBand = 'all' | 'under_500' | '500_2000' | 'over_2000';
 type ProductSortOrder = 'default' | 'price_asc' | 'price_desc';
@@ -66,6 +66,63 @@ const CUSTOM_TARGET_SPECIALTY_VALUE = '__custom__';
 
 function isKnownCompanyTargetSpecialty(value?: string): boolean {
   return Boolean(value && (COMPANY_TARGET_SPECIALTIES as readonly string[]).includes(value));
+}
+
+function normalizeSpecialtyText(value: string): string {
+  return value
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .toLowerCase();
+}
+
+function doesCompanyServeSpecialty(
+  companySpecialties: string[] | undefined,
+  targetSpecialty: string | undefined,
+  selectedSpecialty: string
+): boolean {
+  if (!selectedSpecialty || selectedSpecialty === 'all') return true;
+  const normSelected = normalizeSpecialtyText(selectedSpecialty);
+  if (!normSelected) return true;
+
+  const candidates = [targetSpecialty, ...(companySpecialties || [])]
+    .map((item) => (item ? item.trim() : ''))
+    .filter(Boolean);
+
+  if (candidates.length === 0) return false;
+
+  return candidates.some((entry) => {
+    const normEntry = normalizeSpecialtyText(entry);
+    if (
+      normEntry === 'جميع التخصصات الطبيه' ||
+      normEntry === 'جميع التخصصات' ||
+      normEntry === 'كل التخصصات' ||
+      normEntry === 'كل التخصصات الطبيه'
+    ) {
+      return true;
+    }
+    if (normEntry === normSelected) return true;
+    if (
+      normSelected.length >= 4 &&
+      normEntry.length >= 4 &&
+      (normEntry.includes(normSelected) || normSelected.includes(normEntry))
+    ) {
+      return true;
+    }
+    return false;
+  });
+}
+
+function resolveCompanySpecialtyLabel(
+  targetSpecialty: string | undefined,
+  companySpecialties: string[] | undefined
+): string {
+  const direct = targetSpecialty?.trim();
+  if (direct) return direct;
+  const first = companySpecialties?.find((s) => s.trim())?.trim();
+  return first || 'جميع التخصصات الطبية';
 }
 
 interface ProductFilterState {
@@ -380,7 +437,14 @@ export function SuppliersDirectory({
   const effectiveUserId = currentUser?.id ?? currentUserId;
   const isSupplierOwner = currentUser?.role === 'supplier';
 
-  const [activeCategory, setActiveCategory] = useState<ClinicCompanyCategory>('supplies');
+  const [activeCategory, setActiveCategory] = useState<ClinicCompanyCategory>(() =>
+    isSupplierOwner ? 'supplies' : 'all'
+  );
+  const [selectedSpecialty, setSelectedSpecialty] = useState<string>(
+    () => currentUser?.specialty?.trim() || 'all'
+  );
+  const lastUserSpecialtyRef = useRef<string>(currentUser?.specialty?.trim() || '');
+  const [focusedCompanyId, setFocusedCompanyId] = useState<string | null>(null);
   const [failedSupplierImgs, setFailedSupplierImgs] = useState<Record<string, boolean>>({});
   const [failedProductImgs, setFailedProductImgs] = useState<Record<string, boolean>>({});
   const [selectedCity, setSelectedCity] = useState<string>('all');
@@ -388,6 +452,20 @@ export function SuppliersDirectory({
   const [expandedSupplierIds, setExpandedSupplierIds] = useState<string[]>(() =>
     suppliers[0]?.id ? [suppliers[0].id] : []
   );
+
+  useEffect(() => {
+    if (isSupplierOwner) {
+      setActiveCategory('supplies');
+    }
+  }, [isSupplierOwner]);
+
+  useEffect(() => {
+    const nextUserSpec = currentUser?.specialty?.trim() || '';
+    if (nextUserSpec !== lastUserSpecialtyRef.current) {
+      lastUserSpecialtyRef.current = nextUserSpec;
+      setSelectedSpecialty(nextUserSpec || 'all');
+    }
+  }, [currentUser?.specialty]);
   const [reviewTarget, setReviewTarget] = useState<ReviewModalTarget | null>(null);
 
   const [editingSupplierId, setEditingSupplierId] = useState<string | null>(null);
@@ -540,16 +618,90 @@ export function SuppliersDirectory({
 
   const effectiveSearch = searchQuery.trim().toLowerCase();
 
+  const specialtyOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    const addOpt = (raw?: string) => {
+      const clean = raw?.trim();
+      if (!clean) return;
+      const norm = normalizeSpecialtyText(clean);
+      if (
+        !norm ||
+        norm === 'جميع التخصصات الطبيه' ||
+        norm === 'جميع التخصصات' ||
+        norm === 'كل التخصصات'
+      ) {
+        return;
+      }
+      if (!map.has(norm)) map.set(norm, clean);
+    };
+
+    for (const spec of MEDICAL_SPECIALTIES) addOpt(spec);
+    addOpt(currentUser?.specialty);
+    for (const s of suppliers) {
+      addOpt(s.targetSpecialty);
+      addOpt(s.specialties?.[0]);
+    }
+    for (const l of labs) {
+      addOpt(l.targetSpecialty);
+      addOpt(l.specialties?.[0]);
+    }
+    for (const m of maintenanceCompanies) {
+      addOpt(m.targetSpecialty);
+      addOpt(m.specialties?.[0]);
+    }
+    return Array.from(map.values());
+  }, [currentUser?.specialty, suppliers, labs, maintenanceCompanies]);
+
+  const matchingSuppliers = useMemo(
+    () =>
+      isSupplierOwner
+        ? suppliers
+        : suppliers.filter((s) =>
+            doesCompanyServeSpecialty(s.specialties, s.targetSpecialty, selectedSpecialty)
+          ),
+    [suppliers, isSupplierOwner, selectedSpecialty]
+  );
+
+  const matchingLabs = useMemo(
+    () =>
+      labs.filter((l) =>
+        doesCompanyServeSpecialty(l.specialties, l.targetSpecialty, selectedSpecialty)
+      ),
+    [labs, selectedSpecialty]
+  );
+
+  const matchingMaintenance = useMemo(
+    () =>
+      maintenanceCompanies.filter((m) =>
+        doesCompanyServeSpecialty(m.specialties, m.targetSpecialty, selectedSpecialty)
+      ),
+    [maintenanceCompanies, selectedSpecialty]
+  );
+
   const cities = useMemo(() => {
     const set = new Set<string>();
-    for (const s of suppliers) {
+    for (const s of matchingSuppliers) {
       if (s.city.trim()) set.add(s.city.trim());
     }
     return Array.from(set);
-  }, [suppliers]);
+  }, [matchingSuppliers]);
+
+  const allDirectoryCities = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of matchingSuppliers) {
+      if (s.city.trim()) set.add(s.city.trim());
+    }
+    for (const l of matchingLabs) {
+      if (l.city.trim()) set.add(l.city.trim());
+    }
+    for (const m of matchingMaintenance) {
+      if (m.city.trim()) set.add(m.city.trim());
+    }
+    return Array.from(set);
+  }, [matchingSuppliers, matchingLabs, matchingMaintenance]);
 
   const filteredSuppliers = useMemo(() => {
-    return suppliers.filter((s) => {
+    return matchingSuppliers.filter((s) => {
       if (selectedCity !== 'all' && s.city.trim() !== selectedCity) {
         return false;
       }
@@ -558,12 +710,129 @@ export function SuppliersDirectory({
       }
       if (effectiveSearch) {
         const productNames = s.catalog.map((p) => `${p.name} ${p.brand} ${p.category}`).join(' ');
-        const hay = `${s.name} ${s.city} ${s.specialties.join(' ')} ${productNames}`.toLowerCase();
+        const hay = `${s.name} ${s.city} ${s.targetSpecialty || ''} ${s.specialties.join(' ')} ${productNames}`.toLowerCase();
         if (!hay.includes(effectiveSearch)) return false;
       }
       return true;
     });
-  }, [suppliers, selectedCity, selectedDropdownId, effectiveSearch]);
+  }, [matchingSuppliers, selectedCity, selectedDropdownId, effectiveSearch]);
+
+  const unifiedCompaniesList = useMemo(() => {
+    type UnifiedEntry = {
+      id: string;
+      kind: 'supplies' | 'labs' | 'maintenance';
+      typeLabel: string;
+      actionLabel: string;
+      name: string;
+      city: string;
+      phone: string;
+      targetLabel: string;
+      detailText: string;
+      countLabel: string;
+      averageRating: number;
+      reviewCount: number;
+      coverImg?: string;
+    };
+
+    const entries: UnifiedEntry[] = [];
+
+    for (const s of matchingSuppliers) {
+      const summary = computeEntityRatingSummary(
+        s.rating,
+        s.reviewCount,
+        reviews,
+        'supplier',
+        s.id,
+        effectiveUserId
+      );
+      entries.push({
+        id: s.id,
+        kind: 'supplies',
+        typeLabel: 'شركة خامات',
+        actionLabel: 'عرض الأصناف والطلب',
+        name: s.name,
+        city: s.city,
+        phone: s.phone,
+        targetLabel: resolveCompanySpecialtyLabel(s.targetSpecialty, s.specialties),
+        detailText: `${s.deliverySpeed} · الحد الأدنى ${s.minOrder.toLocaleString('en-US')} ج.م`,
+        countLabel: `${s.catalog.length} أصناف`,
+        averageRating: summary.averageRating,
+        reviewCount: summary.totalReviews,
+        coverImg: SUPPLIER_IMAGES[s.id] || MEDIA_ASSETS.suppliesCatalog,
+      });
+    }
+
+    for (const l of matchingLabs) {
+      const summary = computeEntityRatingSummary(
+        l.rating,
+        l.reviewCount,
+        reviews,
+        'lab',
+        l.id,
+        effectiveUserId
+      );
+      entries.push({
+        id: l.id,
+        kind: 'labs',
+        typeLabel: 'معمل',
+        actionLabel: 'عرض الأسعار وإرسال حالة',
+        name: l.name,
+        city: l.city,
+        phone: l.phone,
+        targetLabel: resolveCompanySpecialtyLabel(l.targetSpecialty, l.specialties),
+        detailText: `التسليم خلال ${l.turnaroundDays} أيام${l.digitalScanSupport ? ' · يدعم المسح الرقمي' : ''}`,
+        countLabel: `${l.pricing.length} تركيبات`,
+        averageRating: summary.averageRating,
+        reviewCount: summary.reviewCount,
+        coverImg: MEDIA_ASSETS.labCadcam,
+      });
+    }
+
+    for (const m of matchingMaintenance) {
+      const summary = computeEntityRatingSummary(
+        m.rating,
+        m.reviewCount,
+        reviews,
+        'maintenance',
+        m.id,
+        effectiveUserId
+      );
+      entries.push({
+        id: m.id,
+        kind: 'maintenance',
+        typeLabel: 'صيانة وخدمات أخرى',
+        actionLabel: 'عرض الباقات وطلب صيانة',
+        name: m.name,
+        city: m.city,
+        phone: m.phone,
+        targetLabel: resolveCompanySpecialtyLabel(m.targetSpecialty, m.specialties),
+        detailText: `استجابة ${m.responseTime}${m.emergency24h ? ' · طوارئ ٢٤ ساعة' : ''}`,
+        countLabel: `${m.servicePackages.length} باقات`,
+        averageRating: summary.averageRating,
+        reviewCount: summary.reviewCount,
+        coverImg: MEDIA_ASSETS.equipmentTech,
+      });
+    }
+
+    return entries.filter((entry) => {
+      if (selectedCity !== 'all' && entry.city.trim() !== selectedCity) {
+        return false;
+      }
+      if (effectiveSearch) {
+        const hay = `${entry.name} ${entry.typeLabel} ${entry.city} ${entry.targetLabel} ${entry.detailText}`.toLowerCase();
+        if (!hay.includes(effectiveSearch)) return false;
+      }
+      return true;
+    });
+  }, [
+    matchingSuppliers,
+    matchingLabs,
+    matchingMaintenance,
+    reviews,
+    effectiveUserId,
+    selectedCity,
+    effectiveSearch,
+  ]);
 
   const cartSupplier = suppliers.find((s) => s.id === cartSupplierId) || null;
   const cartTotal = cartItems.reduce((sum, item) => sum + item.price * item.qty, 0);
@@ -897,10 +1166,20 @@ export function SuppliersDirectory({
   }
 
   const hasCart = cartItems.length > 0 && Boolean(cartSupplier);
-  const showCategoryTabs =
-    Boolean(onCreateMaintenanceTicket && maintenanceCompanies.length > 0) ||
-    Boolean(onCreateLabOrder && labs.length > 0);
+  const showCategoryFilterBar = !isSupplierOwner;
+  const totalMatchingCompaniesCount =
+    matchingSuppliers.length + matchingLabs.length + matchingMaintenance.length;
   const previewSrc = resolveProductImageUrl(prodImageUrl);
+
+  function openCompanyFromUnifiedList(itemId: string, kind: 'supplies' | 'labs' | 'maintenance') {
+    setFocusedCompanyId(itemId);
+    setSelectedCity('all');
+    if (kind === 'supplies') {
+      setSelectedDropdownId('all');
+      setExpandedSupplierIds((prev) => (prev.includes(itemId) ? prev : [...prev, itemId]));
+    }
+    setActiveCategory(kind);
+  }
 
   return (
     <div className="space-y-5">
@@ -914,92 +1193,331 @@ export function SuppliersDirectory({
         />
       )}
 
-      {showCategoryTabs && (
-        <div
-          role="tablist"
-          aria-label="تصنيف شركات التوريد والخدمات"
-          className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-200/80 bg-slate-100/80 p-1.5"
+      {showCategoryFilterBar && (
+        <section
+          aria-label="تصفية الجهات حسب نوع الشركة والتخصص"
+          className="clinical-surface space-y-3 rounded-2xl p-3.5 sm:p-4"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeCategory === 'supplies'}
-            onClick={() => setActiveCategory('supplies')}
-            className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-bold transition-colors whitespace-nowrap ${
-              activeCategory === 'supplies'
-                ? 'bg-white text-blue-800 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Package className="h-4 w-4 shrink-0" />
-            <span>توريد خامات</span>
-            <span className="hidden font-mono text-[11px] tabular-nums text-slate-400 sm:inline">
-              ({suppliers.length})
-            </span>
-          </button>
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="min-w-0">
+              <h2 className="font-display text-sm font-bold text-slate-900">
+                دليل الشركات والمعامل التي تخدم التخصص
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                التخصص المعروض:{' '}
+                <span className="font-semibold text-blue-800">
+                  {selectedSpecialty === 'all' ? 'جميع التخصصات' : selectedSpecialty}
+                </span>
+                <span className="mx-1.5 text-slate-300">·</span>
+                <span className="font-mono tabular-nums text-slate-600">
+                  {totalMatchingCompaniesCount} جهة متاحة
+                </span>
+              </p>
+            </div>
 
-          {onCreateMaintenanceTicket && (
+            <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
+              <div className="relative">
+                <select
+                  aria-label="قائمة نوع الشركة"
+                  value={activeCategory}
+                  onChange={(e) => {
+                    setActiveCategory(e.target.value as ClinicCompanyCategory);
+                    setSelectedDropdownId('all');
+                  }}
+                  className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-blue-500/60 focus:border-blue-600 focus:bg-white sm:w-52"
+                >
+                  <option value="all">
+                    كل أنواع الشركات ({totalMatchingCompaniesCount})
+                  </option>
+                  <option value="supplies">شركات خامات ({matchingSuppliers.length})</option>
+                  <option value="labs">معامل ({matchingLabs.length})</option>
+                  <option value="maintenance">
+                    شركات صيانة وخدمات أخرى ({matchingMaintenance.length})
+                  </option>
+                </select>
+                <ChevronDown className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+              </div>
+
+              <div className="relative">
+                <select
+                  aria-label="تصفية الشركات حسب التخصص الطبي"
+                  value={selectedSpecialty}
+                  onChange={(e) => {
+                    setSelectedSpecialty(e.target.value);
+                    setSelectedDropdownId('all');
+                  }}
+                  className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-blue-500/60 focus:border-blue-600 focus:bg-white sm:w-52"
+                >
+                  <option value="all">كل التخصصات</option>
+                  {specialtyOptions.map((spec) => (
+                    <option key={spec} value={spec}>
+                      {spec}
+                      {currentUser?.specialty?.trim() === spec ? ' (تخصصي)' : ''}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+              </div>
+            </div>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="تصنيف شركات التوريد والخدمات"
+            className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200/80 bg-slate-100/80 p-1 sm:grid-cols-4"
+          >
             <button
               type="button"
               role="tab"
-              aria-selected={activeCategory === 'maintenance'}
-              onClick={() => setActiveCategory('maintenance')}
-              className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-bold transition-colors whitespace-nowrap ${
-                activeCategory === 'maintenance'
+              aria-selected={activeCategory === 'all'}
+              onClick={() => setActiveCategory('all')}
+              className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                activeCategory === 'all'
                   ? 'bg-white text-blue-800 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Wrench className="h-4 w-4 shrink-0" />
-              <span>صيانة</span>
-              <span className="hidden font-mono text-[11px] tabular-nums text-slate-400 sm:inline">
-                ({maintenanceCompanies.length})
+              <Building2 className="h-4 w-4 shrink-0" />
+              <span>كل الأنواع</span>
+              <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                ({totalMatchingCompaniesCount})
               </span>
             </button>
-          )}
 
-          {onCreateLabOrder && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeCategory === 'supplies'}
+              onClick={() => setActiveCategory('supplies')}
+              className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                activeCategory === 'supplies'
+                  ? 'bg-white text-blue-800 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Package className="h-4 w-4 shrink-0" />
+              <span>شركات خامات</span>
+              <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                ({matchingSuppliers.length})
+              </span>
+            </button>
+
             <button
               type="button"
               role="tab"
               aria-selected={activeCategory === 'labs'}
               onClick={() => setActiveCategory('labs')}
-              className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-bold transition-colors whitespace-nowrap ${
+              className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
                 activeCategory === 'labs'
                   ? 'bg-white text-blue-800 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <FlaskConical className="h-4 w-4 shrink-0" />
-              <span>معامل تركيبات</span>
-              <span className="hidden font-mono text-[11px] tabular-nums text-slate-400 sm:inline">
-                ({labs.length})
+              <span>معامل</span>
+              <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                ({matchingLabs.length})
               </span>
             </button>
-          )}
-        </div>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeCategory === 'maintenance'}
+              onClick={() => setActiveCategory('maintenance')}
+              className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                activeCategory === 'maintenance'
+                  ? 'bg-white text-blue-800 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Wrench className="h-4 w-4 shrink-0" />
+              <span>صيانة وخدمات أخرى</span>
+              <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                ({matchingMaintenance.length})
+              </span>
+            </button>
+          </div>
+        </section>
       )}
 
-      {activeCategory === 'maintenance' && onCreateMaintenanceTicket ? (
-        <MaintenanceDropdownList
-          companies={maintenanceCompanies}
-          searchQuery={searchQuery}
-          reviews={reviews}
-          currentUserId={effectiveUserId}
-          canReview={canReview}
-          onOpenReviews={(target) => setReviewTarget(target)}
-          onCreateTicket={onCreateMaintenanceTicket}
-        />
-      ) : activeCategory === 'labs' && onCreateLabOrder ? (
-        <LabsDropdownList
-          labs={labs}
-          searchQuery={searchQuery}
-          reviews={reviews}
-          currentUserId={effectiveUserId}
-          canReview={canReview}
-          onOpenReviews={(target) => setReviewTarget(target)}
-          onCreateLabOrder={onCreateLabOrder}
-        />
+      {activeCategory === 'all' && !isSupplierOwner ? (
+        <section
+          aria-label="قائمة الشركات والجهات المطابقة للتخصص"
+          className="clinical-surface overflow-hidden rounded-2xl"
+        >
+          <div className="flex flex-col gap-3 border-b border-slate-200/80 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+            <div className="flex items-center gap-2">
+              <h3 className="font-display text-sm font-bold text-slate-900">
+                {selectedSpecialty === 'all'
+                  ? 'جميع الشركات والمعامل المعتمدة'
+                  : `الجهات التي تخدم تخصص ${selectedSpecialty}`}
+              </h3>
+              <span className="font-mono text-xs font-medium tabular-nums text-slate-500">
+                ({unifiedCompaniesList.length})
+              </span>
+            </div>
+
+            <div className="relative">
+              <select
+                aria-label="تصفية الجهات حسب المدينة"
+                value={selectedCity}
+                onChange={(e) => setSelectedCity(e.target.value)}
+                className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-blue-500/60 focus:border-blue-600 focus:bg-white sm:w-44"
+              >
+                <option value="all">كل المدن</option>
+                {allDirectoryCities.map((city) => (
+                  <option key={city} value={city}>
+                    {city}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+            </div>
+          </div>
+
+          {unifiedCompaniesList.length === 0 ? (
+            <div className="flex flex-col items-center gap-3 p-8 text-center text-xs text-slate-500">
+              <p>
+                {suppliers.length + labs.length + maintenanceCompanies.length === 0
+                  ? 'لا توجد شركات أو معامل مسجلة ومفعلة حالياً.'
+                  : selectedSpecialty !== 'all'
+                    ? `لا توجد شركات خامات أو معامل أو صيانة مسجلة حالياً لتخصص "${selectedSpecialty}".`
+                    : 'لا توجد نتائج مطابقة للبحث أو المدينة المحددة.'}
+              </p>
+              {selectedSpecialty !== 'all' &&
+                suppliers.length + labs.length + maintenanceCompanies.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSpecialty('all')}
+                    className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-blue-500 hover:text-blue-800 whitespace-nowrap"
+                  >
+                    عرض شركات جميع التخصصات
+                  </button>
+                )}
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-200/80">
+              {unifiedCompaniesList.map((entry, idx) => (
+                <div
+                  key={`${entry.kind}-${entry.id}`}
+                  className="flex flex-col gap-3 bg-white px-4 py-3.5 transition-colors hover:bg-slate-50/70 sm:flex-row sm:items-center sm:justify-between sm:px-5"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span className="w-5 shrink-0 font-mono text-xs font-semibold tabular-nums text-slate-400">
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+
+                    <div className="flex h-11 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+                      {entry.kind === 'supplies' ? (
+                        <Package className="h-4 w-4 text-blue-700" />
+                      ) : entry.kind === 'labs' ? (
+                        <FlaskConical className="h-4 w-4 text-blue-700" />
+                      ) : (
+                        <Wrench className="h-4 w-4 text-blue-700" />
+                      )}
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <h4 className="truncate text-sm font-bold text-slate-900">{entry.name}</h4>
+                        <span className="text-xs font-semibold text-blue-700 whitespace-nowrap">
+                          {entry.typeLabel}
+                        </span>
+                        <span className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold tabular-nums text-amber-700">
+                          <Star className="h-3 w-3 fill-amber-400 text-amber-500" />
+                          {entry.averageRating.toFixed(1)}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 truncate text-xs text-slate-500">
+                        التخصص: {entry.targetLabel} · {entry.city} ·{' '}
+                        <span className="font-mono tabular-nums">{entry.phone}</span> ·{' '}
+                        {entry.detailText} ·{' '}
+                        <span className="font-mono tabular-nums">{entry.countLabel}</span>
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openCompanyFromUnifiedList(entry.id, entry.kind)}
+                      className="rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap"
+                    >
+                      {entry.actionLabel}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : activeCategory === 'maintenance' ? (
+        <div className="space-y-3">
+          {matchingMaintenance.length === 0 &&
+            maintenanceCompanies.length > 0 &&
+            selectedSpecialty !== 'all' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">
+                <span>
+                  لا توجد شركات صيانة أو خدمات أخرى مطابقة لتخصص &quot;{selectedSpecialty}&quot;.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSpecialty('all')}
+                  className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-blue-500 hover:text-blue-800 whitespace-nowrap"
+                >
+                  عرض جميع التخصصات
+                </button>
+              </div>
+            )}
+          {onCreateMaintenanceTicket ? (
+            <MaintenanceDropdownList
+              companies={matchingMaintenance}
+              searchQuery={searchQuery}
+              reviews={reviews}
+              currentUserId={effectiveUserId}
+              canReview={canReview}
+              focusEntityId={focusedCompanyId}
+              onOpenReviews={(target) => setReviewTarget(target)}
+              onCreateTicket={onCreateMaintenanceTicket}
+            />
+          ) : (
+            <div className="clinical-surface rounded-2xl p-8 text-center text-xs text-slate-500">
+              عرض شركات الصيانة متاح لحسابات العيادات والأطباء.
+            </div>
+          )}
+        </div>
+      ) : activeCategory === 'labs' ? (
+        <div className="space-y-3">
+          {matchingLabs.length === 0 && labs.length > 0 && selectedSpecialty !== 'all' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">
+              <span>لا توجد معامل مطابقة لتخصص &quot;{selectedSpecialty}&quot;.</span>
+              <button
+                type="button"
+                onClick={() => setSelectedSpecialty('all')}
+                className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-blue-500 hover:text-blue-800 whitespace-nowrap"
+              >
+                عرض جميع التخصصات
+              </button>
+            </div>
+          )}
+          {onCreateLabOrder ? (
+            <LabsDropdownList
+              labs={matchingLabs}
+              searchQuery={searchQuery}
+              reviews={reviews}
+              currentUserId={effectiveUserId}
+              canReview={canReview}
+              focusEntityId={focusedCompanyId}
+              onOpenReviews={(target) => setReviewTarget(target)}
+              onCreateLabOrder={onCreateLabOrder}
+            />
+          ) : (
+            <div className="clinical-surface rounded-2xl p-8 text-center text-xs text-slate-500">
+              عرض المعامل متاح لحسابات العيادات والأطباء.
+            </div>
+          )}
+        </div>
       ) : (
         <>
           {/* Supplier Owner: Incoming Order Alerts & Confirmation Panel */}
@@ -1794,8 +2312,8 @@ export function SuppliersDirectory({
                       onChange={(e) => handleDropdownSelect(e.target.value)}
                       className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-blue-500/60 focus:border-blue-600 focus:bg-white sm:w-56"
                     >
-                      <option value="all">كل شركات التوريد ({suppliers.length})</option>
-                      {suppliers.map((s) => (
+                      <option value="all">كل شركات التوريد ({matchingSuppliers.length})</option>
+                      {matchingSuppliers.map((s) => (
                         <option key={s.id} value={s.id}>
                           {s.name} — {s.city}
                         </option>
@@ -1827,8 +2345,25 @@ export function SuppliersDirectory({
               </div>
 
               {filteredSuppliers.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-500">
-                  {suppliers.length === 0 ? 'لا توجد شركات توريد مسجلة حالياً.' : 'لا توجد شركات مطابقة'}
+                <div className="flex flex-col items-center gap-3 p-8 text-center text-xs text-slate-500">
+                  <p>
+                    {suppliers.length === 0
+                      ? 'لا توجد شركات توريد مسجلة حالياً.'
+                      : matchingSuppliers.length === 0 && selectedSpecialty !== 'all'
+                        ? `لا توجد شركات خامات مسجلة حالياً لتخصص "${selectedSpecialty}".`
+                        : 'لا توجد شركات مطابقة'}
+                  </p>
+                  {matchingSuppliers.length === 0 &&
+                    suppliers.length > 0 &&
+                    selectedSpecialty !== 'all' && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSpecialty('all')}
+                        className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-blue-500 hover:text-blue-800 whitespace-nowrap"
+                      >
+                        عرض شركات جميع التخصصات
+                      </button>
+                    )}
                 </div>
               ) : (
                 <div className="divide-y divide-slate-200/80">

@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Check, ChevronDown, ShieldCheck, Star, Wrench, X } from 'lucide-react';
 import { MEDIA_ASSETS } from '../assets/media.ts';
 import { useCurrentDateIso } from '../utils/dateSync.ts';
@@ -20,6 +20,7 @@ interface MaintenanceDropdownListProps {
   reviews: ServiceReview[];
   currentUserId?: string;
   canReview: boolean;
+  focusEntityId?: string | null;
   onOpenReviews: (target: ReviewModalTarget) => void;
   onCreateTicket: (payload: {
     companyId: string;
@@ -38,6 +39,7 @@ export function MaintenanceDropdownList({
   reviews,
   currentUserId,
   canReview,
+  focusEntityId,
   onOpenReviews,
   onCreateTicket,
 }: MaintenanceDropdownListProps) {
@@ -45,8 +47,15 @@ export function MaintenanceDropdownList({
   const [selectedCity, setSelectedCity] = useState<string>('all');
   const [selectedDropdownId, setSelectedDropdownId] = useState<string>('all');
   const [expandedIds, setExpandedIds] = useState<string[]>(() =>
-    companies[0]?.id ? [companies[0].id] : []
+    focusEntityId ? [focusEntityId] : companies[0]?.id ? [companies[0].id] : []
   );
+
+  useEffect(() => {
+    if (!focusEntityId) return;
+    setSelectedCity('all');
+    setSelectedDropdownId('all');
+    setExpandedIds((prev) => (prev.includes(focusEntityId) ? prev : [...prev, focusEntityId]));
+  }, [focusEntityId]);
 
   const { todayIso } = useCurrentDateIso();
   const [selectedCompany, setSelectedCompany] = useState<MaintenanceCompany | null>(null);
@@ -252,8 +261,11 @@ export function MaintenanceDropdownList({
                         </div>
                       </div>
                       <p className="mt-0.5 truncate text-xs text-slate-500">
-                        {company.city} · استجابة {company.responseTime} ·{' '}
-                        {company.supportedEquipment.join(' / ')}
+                        {company.targetSpecialty ? `التخصص: ${company.targetSpecialty} · ` : ''}
+                        {company.city} · استجابة {company.responseTime}
+                        {company.supportedEquipment.length > 0
+                          ? ` · ${company.supportedEquipment.join(' / ')}`
+                          : ''}
                       </p>
                     </div>
 

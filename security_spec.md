@@ -21,6 +21,8 @@
 18. Verified non-admin users (`doctor`, `supplier`, `lab`, `maintenance`, `company`) may delete ONLY their own `/users/{userId}` document and owned subcollection docs (`private`, `notificationSettings`).
 19. Only approved suppliers (`role == 'supplier'`) or admins may create, update, or delete `/suppliers/{supplierId}` directory entries; updates by the supplier owner are limited to storefront profile and `catalog` (max 50 products) without altering `verified`, `rating`, or `reviewCount`.
 20. Supply orders (`/supplyOrders/{orderId}`) may only be listed/read/updated by the ordering clinic (`ownerId == request.auth.uid`), the target supplier company owner (`supplierOwnerId == request.auth.uid`), or an admin; terminal states (`تم التسليم`, `ملغي`) lock further non-admin updates.
+21. Only approved labs (`role == 'lab'` or legacy `companyType == 'lab'`) or admins may create, update, or delete `/labs/{labId}` directory entries; updates by the lab owner are limited to directory details, `specialties`, `targetSpecialty`, and `pricing` without altering `verified`, `rating`, or `reviewCount`.
+22. Only approved maintenance/service companies (`role == 'maintenance'` or legacy `companyType == 'maintenance'`) or admins may create, update, or delete `/maintenanceCompanies/{companyId}` directory entries; updates by the company owner are limited to directory details, `specialties`, `targetSpecialty`, `supportedEquipment`, and `servicePackages` without altering `verified`, `rating`, or `reviewCount`.
 
 ## 2. "Dirty Dozen" Adversarial Payloads (Expected: PERMISSION_DENIED)
 1. **Unauthenticated Read**: `get` on `/bookings/bk-101` with `auth = null`.
@@ -47,4 +49,6 @@
 22. **Cross-Supplier Order Confirmation**: `update` on `/supplyOrders/{orderId}` by another supplier whose `uid != supplierOwnerId`, or updating `totalAmount`/`items` after creation.
 23. **Invalid or Non-Doctor Specialty**: `create` or `update` on `/users/{userId}` with `specialty` > 100 chars, empty `specialty`, or `specialty` paired with `role != 'doctor'`.
 24. **Invalid or Doctor targetSpecialty**: `create` or `update` on `/users/{userId}` with `targetSpecialty` > 100 chars, empty `targetSpecialty`, or `targetSpecialty` paired with `role == 'doctor'` or `role == 'admin'`.
+25. **Non-Lab / Unverified Lab Directory Tampering**: `create` or `update` on `/labs/{labId}` by a `doctor` or `supplier`, or modifying `verified`/`rating` as lab owner.
+26. **Non-Maintenance / Unverified Maintenance Directory Tampering**: `create` or `update` on `/maintenanceCompanies/{companyId}` by a `doctor` or `lab`, or modifying `verified`/`rating` as company owner.
 
