@@ -304,7 +304,23 @@ function ensureDb(): WorkspaceData {
       'غرفة ٢ — وحدة الجراحة': 'عيادة 2',
       'غرفة ٣ — وحدة التقويم': 'عيادة 3',
     };
-    parsed.suppliers = Array.isArray(parsed.suppliers) ? parsed.suppliers : [];
+    const legacyDefaultSupplierIds = new Set([
+      'sup-1',
+      'sup-2',
+      'sup-3',
+      'sup-4',
+      'sup-5',
+      'sup-6',
+      'sup-7',
+      'sup-8',
+      'sup-9',
+      'sup-10',
+    ]);
+    const rawSuppliers = Array.isArray(parsed.suppliers) ? parsed.suppliers : [];
+    parsed.suppliers = rawSuppliers.filter((s) => !legacyDefaultSupplierIds.has(s.id));
+    if (parsed.suppliers.length !== rawSuppliers.length) {
+      dirty = true;
+    }
     parsed.maintenanceCompanies = Array.isArray(parsed.maintenanceCompanies)
       ? parsed.maintenanceCompanies
       : [];

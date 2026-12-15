@@ -119,32 +119,7 @@ interface UsedMarketItem {
   price: string;
 }
 
-const INITIAL_USED_MARKET_ITEMS: UsedMarketItem[] = [
-  {
-    id: 'used-unit',
-    title: 'وحدة أسنان Sirona C8+ بحالة المصنع',
-    condition: 'ممتازة · استخدام سنتين',
-    city: 'القاهرة',
-    seller: 'عيادة النخبة للأسنان',
-    price: '١٦٥,٠٠٠ ج.م',
-  },
-  {
-    id: 'used-autoclave',
-    title: 'أوتوكلاف Class B سعة ٢٣ لتر',
-    condition: 'جيدة جداً · صيانة دورية كاملة',
-    city: 'الإسكندرية',
-    seller: 'مركز سمايل كير',
-    price: '٣٨,٠٠٠ ج.م',
-  },
-  {
-    id: 'used-xray',
-    title: 'جهاز أشعة رقمي محمول + سينسور RVG',
-    condition: 'كالجديد · شامل الضمان',
-    city: 'الجيزة',
-    seller: 'د. محمد العطار',
-    price: '٥٢,٠٠٠ ج.م',
-  },
-];
+const INITIAL_USED_MARKET_ITEMS: UsedMarketItem[] = [];
 
 export function ClinicDevelopmentHub({
   currentUser,
@@ -656,34 +631,40 @@ export function ClinicDevelopmentHub({
           )}
 
           <div className="divide-y divide-slate-100">
-            {usedItems.map((item) => {
-              const requested = Boolean(registeredItems[item.id]);
-              return (
-                <div
-                  key={item.id}
-                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"
-                >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <h4 className="text-sm font-bold text-slate-900">{item.title}</h4>
-                    <p className="text-xs text-slate-500">
-                      {item.condition} · {item.city} · {item.seller} ·{' '}
-                      <span className="font-mono font-semibold text-slate-700">{item.price}</span>
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => toggleRegistration(item.id)}
-                    className={`rounded-xl px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                      requested
-                        ? 'border border-sky-300 bg-sky-50 text-sky-800'
-                        : 'bg-blue-700 text-white hover:bg-blue-800'
-                    }`}
+            {usedItems.length === 0 ? (
+              <div className="px-5 py-8 text-center text-xs text-slate-500">
+                لا توجد أجهزة مستعملة معروضة حالياً. يمكنك إضافة عرض من زر «عرض جهاز للبيع».
+              </div>
+            ) : (
+              usedItems.map((item) => {
+                const requested = Boolean(registeredItems[item.id]);
+                return (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"
                   >
-                    {requested ? 'تم طلب المعاينة' : 'طلب معاينة / شراء'}
-                  </button>
-                </div>
-              );
-            })}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <h4 className="text-sm font-bold text-slate-900">{item.title}</h4>
+                      <p className="text-xs text-slate-500">
+                        {item.condition} · {item.city} · {item.seller} ·{' '}
+                        <span className="font-mono font-semibold text-slate-700">{item.price}</span>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => toggleRegistration(item.id)}
+                      className={`rounded-xl px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        requested
+                          ? 'border border-sky-300 bg-sky-50 text-sky-800'
+                          : 'bg-blue-700 text-white hover:bg-blue-800'
+                      }`}
+                    >
+                      {requested ? 'تم طلب المعاينة' : 'طلب معاينة / شراء'}
+                    </button>
+                  </div>
+                );
+              })
+            )}
           </div>
         </section>
       )}

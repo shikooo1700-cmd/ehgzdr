@@ -72,6 +72,7 @@ import { auth, googleProvider } from './firebase.ts';
 import {
   ACCOUNT_REAUTH_PASSWORD_REQUIRED,
   ADMIN_BOOTSTRAP_EMAIL,
+  cleanupLegacySeededSuppliersForAdmin,
   createFirestoreBooking,
   createFirestoreClinicExpense,
   createFirestoreLabOrder,
@@ -493,6 +494,7 @@ export default function App() {
       olderAdminUsersRef.current = [];
       olderAdminBookingsRef.current = [];
 
+      void cleanupLegacySeededSuppliersForAdmin();
       void fetchPlatformAggregateCounts()
         .then((counts) => {
           if (!cancelled) setPlatformCounts(counts);

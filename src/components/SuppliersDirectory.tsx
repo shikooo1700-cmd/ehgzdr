@@ -1252,7 +1252,7 @@ export function SuppliersDirectory({
                       required
                       value={companyName}
                       onChange={(e) => setCompanyName(e.target.value)}
-                      placeholder="مثال: النخبة لتوريدات طب الأسنان"
+                      placeholder="أدخل اسم شركة الخامات"
                       className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
                     />
                   </div>

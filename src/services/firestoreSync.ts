@@ -807,6 +807,7 @@ export async function deleteFirestoreUserAccount(
 
 const LEGACY_SEEDED_BOOKING_ID_REGEX =
   /^[a-zA-Z0-9_-]{1,12}_bk-(?:10\d|week-\d+|prev-\d+|hist-\d+)$/;
+const LEGACY_SEEDED_SUPPLIER_ID_REGEX = /^sup-(?:10|[1-9])$/;
 const LEGACY_SEEDED_SUPPLY_ORDER_ID = 'ord-501';
 const LEGACY_SEEDED_TICKET_ID = 'tkt-301';
 const LEGACY_SEEDED_LAB_ORDER_ID = 'labo-801';
@@ -817,8 +818,12 @@ function isLegacySeededBookingDocId(docId: string): boolean {
   return LEGACY_SEEDED_BOOKING_ID_REGEX.test(docId);
 }
 
+function isLegacySeededSupplierDocId(docId: string): boolean {
+  return LEGACY_SEEDED_SUPPLIER_ID_REGEX.test(docId);
+}
+
 function cleanupLegacyDocsInBackground(
-  collectionName: 'bookings' | 'supplyOrders' | 'maintenanceTickets' | 'labOrders',
+  collectionName: 'bookings' | 'supplyOrders' | 'maintenanceTickets' | 'labOrders' | 'suppliers',
   docIds: string[]
 ): void {
   const pending = docIds.filter((id) => {
@@ -836,6 +841,22 @@ function cleanupLegacyDocsInBackground(
       })
     )
   );
+}
+
+export async function cleanupLegacySeededSuppliersForAdmin(): Promise<void> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'suppliers'), where('verified', '==', true), limit(50))
+    );
+    const legacyIds = snap.docs
+      .filter((d) => isLegacySeededSupplierDocId(d.id))
+      .map((d) => d.id);
+    if (legacyIds.length > 0) {
+      cleanupLegacyDocsInBackground('suppliers', legacyIds);
+    }
+  } catch {
+    // Best-effort cleanup only
+  }
 }
 
 export async function seedUserFirestoreIfEmpty(
@@ -989,7 +1010,9 @@ export function subscribeUserWorkspace(
   const unsubVerifiedSuppliers = onSnapshot(
     query(collection(db, 'suppliers'), where('verified', '==', true), limit(50)),
     (snap) => {
-      verifiedSuppliers = snap.docs.map(mapDocToSupplierCompany);
+      verifiedSuppliers = snap.docs
+        .filter((d) => !isLegacySeededSupplierDocId(d.id))
+        .map(mapDocToSupplierCompany);
       const merged = mergeSuppliersList(verifiedSuppliers, ownSuppliers);
       onUpdate((prev) => ({ ...makeBase(prev), suppliers: merged }));
     },
@@ -1001,7 +1024,9 @@ export function subscribeUserWorkspace(
     unsubOwnSuppliers = onSnapshot(
       query(collection(db, 'suppliers'), where('ownerId', '==', uid), limit(5)),
       (snap) => {
-        ownSuppliers = snap.docs.map(mapDocToSupplierCompany);
+        ownSuppliers = snap.docs
+          .filter((d) => !isLegacySeededSupplierDocId(d.id))
+          .map(mapDocToSupplierCompany);
         const merged = mergeSuppliersList(verifiedSuppliers, ownSuppliers);
         onUpdate((prev) => ({ ...makeBase(prev), suppliers: merged }));
       },
