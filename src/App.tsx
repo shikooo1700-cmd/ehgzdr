@@ -33,6 +33,7 @@ import { AdminApprovals, type AdminViewMode } from './components/AdminApprovals.
 import { BookingModal } from './components/BookingModal.tsx';
 import { BookingsManager } from './components/BookingsManager.tsx';
 import { BottomClinicDock } from './components/BottomClinicDock.tsx';
+import { BottomCompanyDock } from './components/BottomCompanyDock.tsx';
 import { ClinicDevelopmentHub } from './components/ClinicDevelopmentHub.tsx';
 import { ClinicManagementIcon } from './components/ClinicManagementIcon.tsx';
 import { ClinicStats } from './components/ClinicStats.tsx';
@@ -2333,6 +2334,31 @@ export default function App() {
                 onOpenUpgrade={() => handleSelectSection('development')}
               />
             )}
+
+            {workspace &&
+              !loading &&
+              !error &&
+              (authUser?.role === 'company' || authUser?.role === 'supplier') && (
+                <BottomCompanyDock
+                  workspace={workspace}
+                  currentUser={authUser}
+                  activeSection={activeSection}
+                  onNavigate={handleSelectSection}
+                  onOpenNewOrders={(tab) => {
+                    setRequestsTab(tab);
+                    handleSelectSection('requests');
+                  }}
+                  onOpenSupplierAnalytics={() => {
+                    handleSelectSection('suppliers');
+                    window.setTimeout(() => {
+                      document
+                        .getElementById('supplier-sales-analytics')
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }, 80);
+                  }}
+                  onOpenAccountSettings={() => openAuthSidePanel(authUser.role)}
+                />
+              )}
           </div>
         </div>
       </div>
