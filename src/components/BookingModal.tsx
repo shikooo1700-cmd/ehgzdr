@@ -4,8 +4,6 @@ import {
   Building2,
   CalendarPlus,
   Check,
-  ChevronDown,
-  ChevronUp,
   Clock,
   Copy,
   FileText,
@@ -15,7 +13,6 @@ import {
   Phone,
   RotateCcw,
   Search,
-  Sparkles,
   Stethoscope,
   UserCheck,
   UserPlus,
@@ -34,11 +31,6 @@ import type {
   PatientBooking,
   VisitType,
 } from '../types/dental.ts';
-import {
-  DEFAULT_TREATMENT_COLOR,
-  DentalChartPickerModal,
-  DentalSketchMini,
-} from './DentalChartPicker.tsx';
 
 const TIME_SLOTS = [
   '10:00',
@@ -223,14 +215,8 @@ export function BookingModal({
   const [date, setDate] = useState(effectiveDefaultDate);
   const [timeSlot, setTimeSlot] = useState('16:00');
   const [visitType, setVisitType] = useState<VisitType>('كشف جديد');
-  const [treatmentSite, setTreatmentSite] = useState('');
-  const [treatmentTeeth, setTreatmentTeeth] = useState<number[]>([]);
-  const [treatmentColor, setTreatmentColor] = useState<string>(DEFAULT_TREATMENT_COLOR);
-  const [chartOpen, setChartOpen] = useState(false);
   const [treatmentCost, setTreatmentCost] = useState('500');
   const [paidAmount, setPaidAmount] = useState('0');
-  const [notes, setNotes] = useState('');
-  const [showAdvanced, setShowAdvanced] = useState(false);
   const [sendWhatsAppAuto, setSendWhatsAppAuto] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -389,7 +375,6 @@ export function BookingModal({
   useEffect(() => {
     if (!isOpen) return;
     setError('');
-    setShowAdvanced(false);
     setBookingChannel('website');
     setCopiedPhone(false);
     setDismissedSuggestions(false);
@@ -556,23 +541,15 @@ export function BookingModal({
         timeSlot,
         visitType,
         procedure: visitType,
-        treatmentSite: treatmentSite.trim() || undefined,
-        treatmentTeeth: treatmentTeeth.length > 0 ? treatmentTeeth : undefined,
-        treatmentColor: treatmentTeeth.length > 0 ? treatmentColor : undefined,
         treatmentCost: treatmentCost !== '' ? Number(treatmentCost) : undefined,
         paidAmount: paidAmount !== '' ? Number(paidAmount) : 0,
         source: prefillDoctor?.source || 'استقبال العيادة',
-        notes: notes.trim(),
       });
       setPatientName('');
       setPatientPhone('');
       setPatientNationalId('');
       setPatientAge('');
       setSpecialty(defaultDoctorSpecialty || '');
-      setTreatmentSite('');
-      setTreatmentTeeth([]);
-      setTreatmentColor(DEFAULT_TREATMENT_COLOR);
-      setNotes('');
       setVisitType('كشف جديد');
       setTreatmentCost('500');
       setPaidAmount('0');
@@ -1314,135 +1291,6 @@ export function BookingModal({
             )}
           </div>
 
-          {/* Progressive Disclosure: Optional Details */}
-          <div className="rounded-xl border border-slate-200/80 bg-white">
-            <button
-              type="button"
-              onClick={() => setShowAdvanced((v) => !v)}
-              className="flex w-full items-center justify-between px-4 py-2.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-50/70 hover:text-slate-900"
-            >
-              <span className="flex items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 text-blue-700" />
-                <span>خيارات إضافية (موضع العلاج، السن، التكلفة، ملاحظات)</span>
-              </span>
-              {showAdvanced ? (
-                <ChevronUp className="h-4 w-4 text-slate-400" />
-              ) : (
-                <ChevronDown className="h-4 w-4 text-slate-400" />
-              )}
-            </button>
-
-            {showAdvanced && (
-              <div className="space-y-3.5 border-t border-slate-100 p-4">
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="text-xs font-medium text-slate-600">
-                      موضع العلاج (اختياري)
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setChartOpen(true)}
-                      className="rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1 text-[11px] font-semibold text-blue-800 transition-colors hover:bg-blue-100 whitespace-nowrap"
-                    >
-                      تحديد من dental chart
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setChartOpen(true)}
-                      title="فتح dental chart لتحديد موضع العلاج"
-                      className="transition-opacity hover:opacity-85"
-                    >
-                      <DentalSketchMini teeth={treatmentTeeth} color={treatmentColor} />
-                    </button>
-                    <div className="min-w-[180px] flex-1">
-                      <input
-                        type="text"
-                        maxLength={120}
-                        value={treatmentSite}
-                        onChange={(e) => setTreatmentSite(e.target.value)}
-                        placeholder="مثال: ضرس سفلي أيمن (#46)"
-                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-600">
-                      رقم البطاقة (اختياري)
-                    </label>
-                    <input
-                      type="text"
-                      dir="ltr"
-                      maxLength={30}
-                      value={patientNationalId}
-                      onChange={(e) => setPatientNationalId(e.target.value)}
-                      placeholder="29XXXXXXXXXXXX"
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-right font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-600">
-                      السن (اختياري)
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={110}
-                      value={patientAge}
-                      onChange={(e) => setPatientAge(e.target.value)}
-                      placeholder="32"
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-600">
-                      التكلفة التقديرية (ج.م)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={treatmentCost}
-                      onChange={(e) => setTreatmentCost(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-right font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-600">
-                      المدفوع مقدماً (ج.م)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={paidAmount}
-                      onChange={(e) => setPaidAmount(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-right font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-600">
-                    ملاحظات طبية
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    placeholder="مثال: حساسية من البنسلين، مراجعة أشعة سابقة..."
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600"
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-
           {/* Sleek Single-Line WhatsApp Toggle */}
           <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-sky-200/80 bg-sky-50/50 px-4 py-2.5 transition-colors hover:bg-sky-50">
             <span className="flex items-center gap-2 text-xs font-semibold text-sky-900">
@@ -1491,19 +1339,6 @@ export function BookingModal({
           )}
         </form>
       </div>
-
-      <DentalChartPickerModal
-        isOpen={chartOpen}
-        onClose={() => setChartOpen(false)}
-        initialSite={treatmentSite}
-        initialTeeth={treatmentTeeth}
-        initialColor={treatmentColor}
-        onSave={({ treatmentSite: nextSite, treatmentTeeth: nextTeeth, treatmentColor: nextColor }) => {
-          setTreatmentSite(nextSite);
-          setTreatmentTeeth(nextTeeth);
-          setTreatmentColor(nextColor);
-        }}
-      />
     </div>
   );
 }
