@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Box, Check, Eraser, MapPin, Palette, RotateCcw, X } from 'lucide-react';
-import { DentalChart3DCanvas, type DentalChartCameraView } from './DentalChart3DCanvas.tsx';
+import { Check, Eraser, MapPin, Palette, X } from 'lucide-react';
 
 export const TREATMENT_SITE_COLORS = [
   { hex: '#dc2626', label: 'أحمر · عصب / جراحة' },
@@ -410,9 +409,6 @@ export function DentalChartPickerModal({
   const [siteText, setSiteText] = useState('');
   const [dentition, setDentition] = useState<'permanent' | 'primary'>('permanent');
   const [hoveredFdi, setHoveredFdi] = useState<number | null>(null);
-  const [cameraView, setCameraView] = useState<DentalChartCameraView>('perspective');
-  const [viewNonce, setViewNonce] = useState(0);
-  const [webglSupported, setWebglSupported] = useState(true);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -423,8 +419,6 @@ export function DentalChartPickerModal({
     setSiteText(initialSite || formatTeethToArabicSite(resolved));
     setDentition(resolved.some((t) => t >= 51) ? 'primary' : 'permanent');
     setHoveredFdi(null);
-    setCameraView('perspective');
-    setViewNonce((n) => n + 1);
   }, [isOpen, initialSite, initialTeeth, initialColor]);
 
   const defs = dentition === 'primary' ? PRIMARY_DEFS : PERMANENT_DEFS;
@@ -433,19 +427,10 @@ export function DentalChartPickerModal({
     for (const d of defs) map.set(d.fdi, d);
     return map;
   }, [defs]);
-  const teethMeta = useMemo(
-    () => defs.map((d) => ({ fdi: d.fdi, labelAr: d.labelAr })),
-    [defs]
-  );
   const hoveredTooth = hoveredFdi !== null ? defsByFdi.get(hoveredFdi) ?? null : null;
   const selectedSet = useMemo(() => new Set(selectedTeeth), [selectedTeeth]);
 
   if (!isOpen) return null;
-
-  function selectCameraView(view: DentalChartCameraView) {
-    setCameraView(view);
-    setViewNonce((n) => n + 1);
-  }
 
   function applyTeethSelection(nextTeeth: number[]) {
     const sorted = Array.from(new Set(nextTeeth)).sort((a, b) => a - b).slice(0, 32);
@@ -588,174 +573,117 @@ export function DentalChartPickerModal({
             </div>
           </div>
 
-          {/* Interactive 3D Dental Chart Viewport (with SVG fallback) */}
-          <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/75 p-3 sm:p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-800">
-                <Box className="h-3.5 w-3.5" />
-                <span>نموذج dental chart مجسم 3D</span>
-              </div>
-
-              {webglSupported && (
-                <div className="flex flex-wrap items-center gap-1">
-                  {(
-                    [
-                      { id: 'perspective', label: 'منظور 3D' },
-                      { id: 'front', label: 'أمامي' },
-                      { id: 'upper', label: 'الفك العلوي' },
-                      { id: 'lower', label: 'الفك السفلي' },
-                    ] as const
-                  ).map((preset) => {
-                    const active = cameraView === preset.id;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => selectCameraView(preset.id)}
-                        className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                          active
-                            ? 'bg-blue-700 text-white shadow-xs'
-                            : 'border border-slate-200 bg-white text-slate-600 hover:border-blue-500 hover:text-blue-800'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    onClick={() => selectCameraView('perspective')}
-                    title="إعادة ضبط زاوية العرض"
-                    aria-label="إعادة ضبط زاوية العرض"
-                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 transition-colors hover:border-blue-500 hover:text-blue-800"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
+          {/* Interactive 2D Dental Chart Viewport */}
+          <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/75 p-3.5 sm:p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-slate-500">
+              <span>يسار المريض (L)</span>
+              <span className="font-semibold text-blue-900">
+                مخطط الأسنان التفاعلي 2D — الفك العلوي
+              </span>
+              <span>يمين المريض (R)</span>
             </div>
 
-            {webglSupported ? (
-              <DentalChart3DCanvas
-                dentition={dentition}
-                selectedTeeth={selectedTeeth}
-                selectedColor={selectedColor}
-                cameraView={cameraView}
-                viewNonce={viewNonce}
-                teethMeta={teethMeta}
-                onToggleTooth={toggleTooth}
-                onHoverTooth={setHoveredFdi}
-                onWebGLUnsupported={() => setWebglSupported(false)}
+            <svg
+              viewBox="0 0 640 270"
+              className="mx-auto w-full max-w-[640px] select-none rounded-xl border border-slate-200/80 bg-white p-1"
+              role="group"
+              aria-label="dental chart ثنائي الأبعاد للأسنان"
+            >
+              {/* Soft Upper & Lower Gingiva Arch Guides */}
+              <path
+                d="M 48 112 Q 320 22 592 112"
+                fill="none"
+                stroke="#f1d5db"
+                strokeWidth={22}
+                strokeLinecap="round"
+                opacity={0.45}
               />
-            ) : (
-              <div>
-                <div className="mb-2 flex items-center justify-between text-[11px] font-medium text-slate-500">
-                  <span>يسار المريض (L)</span>
-                  <span className="font-semibold text-slate-700">الفك العلوي</span>
-                  <span>يمين المريض (R)</span>
-                </div>
+              <path
+                d="M 48 158 Q 320 248 592 158"
+                fill="none"
+                stroke="#f1d5db"
+                strokeWidth={22}
+                strokeLinecap="round"
+                opacity={0.45}
+              />
 
-                <svg
-                  viewBox="0 0 640 270"
-                  className="mx-auto w-full max-w-[640px] select-none"
-                  role="group"
-                  aria-label="dental chart للأسنان"
-                >
-                  {/* Soft Upper & Lower Gingiva Arch Guides */}
-                  <path
-                    d="M 48 112 Q 320 22 592 112"
-                    fill="none"
-                    stroke="#f1d5db"
-                    strokeWidth={22}
-                    strokeLinecap="round"
-                    opacity={0.45}
-                  />
-                  <path
-                    d="M 48 158 Q 320 248 592 158"
-                    fill="none"
-                    stroke="#f1d5db"
-                    strokeWidth={22}
-                    strokeLinecap="round"
-                    opacity={0.45}
-                  />
+              {/* Midline & Occlusal Axis */}
+              <line
+                x1={320}
+                y1={14}
+                x2={320}
+                y2={256}
+                stroke="#94a3b8"
+                strokeWidth={1.2}
+                strokeDasharray="4 4"
+              />
+              <line x1={24} y1={135} x2={616} y2={135} stroke="#cbd5e1" strokeWidth={1.1} />
 
-                  {/* Midline & Occlusal Axis */}
-                  <line
-                    x1={320}
-                    y1={14}
-                    x2={320}
-                    y2={256}
-                    stroke="#94a3b8"
-                    strokeWidth={1.2}
-                    strokeDasharray="4 4"
-                  />
-                  <line x1={24} y1={135} x2={616} y2={135} stroke="#cbd5e1" strokeWidth={1.1} />
+              {defs.map((def) => {
+                const isSelected = selectedSet.has(def.fdi);
+                const isHovered = hoveredTooth?.fdi === def.fdi;
+                const fill = isSelected ? selectedColor : isHovered ? '#eff6ff' : '#ffffff';
+                const stroke = isSelected
+                  ? selectedColor
+                  : isHovered
+                    ? '#1d4ed8'
+                    : '#64748b';
+                const numY = def.arch === 'upper' ? def.h * 0.72 : def.h * 0.34;
 
-                  {defs.map((def) => {
-                    const isSelected = selectedSet.has(def.fdi);
-                    const isHovered = hoveredTooth?.fdi === def.fdi;
-                    const fill = isSelected ? selectedColor : isHovered ? '#eff6ff' : '#ffffff';
-                    const stroke = isSelected
-                      ? selectedColor
-                      : isHovered
-                        ? '#1d4ed8'
-                        : '#64748b';
-                    const numY = def.arch === 'upper' ? def.h * 0.72 : def.h * 0.34;
+                return (
+                  <g
+                    key={def.fdi}
+                    transform={`translate(${def.x}, ${def.y})`}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={isSelected}
+                    aria-label={def.labelAr}
+                    onClick={() => toggleTooth(def.fdi)}
+                    onMouseEnter={() => setHoveredFdi(def.fdi)}
+                    onMouseLeave={() => setHoveredFdi(null)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        toggleTooth(def.fdi);
+                      }
+                    }}
+                    className="cursor-pointer outline-none"
+                  >
+                    <path
+                      d={buildToothSketchPath(def)}
+                      fill={fill}
+                      stroke={stroke}
+                      strokeWidth={isSelected ? 2 : 1.35}
+                      strokeLinejoin="round"
+                      className="transition-colors duration-150"
+                    />
+                    <text
+                      x={def.w / 2}
+                      y={numY}
+                      textAnchor="middle"
+                      dominantBaseline="middle"
+                      fontSize={10}
+                      fontWeight={700}
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                      fill={isSelected ? '#ffffff' : '#334155'}
+                      pointerEvents="none"
+                    >
+                      {def.fdi}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
 
-                    return (
-                      <g
-                        key={def.fdi}
-                        transform={`translate(${def.x}, ${def.y})`}
-                        role="button"
-                        tabIndex={0}
-                        aria-pressed={isSelected}
-                        aria-label={def.labelAr}
-                        onClick={() => toggleTooth(def.fdi)}
-                        onMouseEnter={() => setHoveredFdi(def.fdi)}
-                        onMouseLeave={() => setHoveredFdi(null)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            toggleTooth(def.fdi);
-                          }
-                        }}
-                        className="cursor-pointer outline-none"
-                      >
-                        <path
-                          d={buildToothSketchPath(def)}
-                          fill={fill}
-                          stroke={stroke}
-                          strokeWidth={isSelected ? 2 : 1.35}
-                          strokeLinejoin="round"
-                          className="transition-colors duration-150"
-                        />
-                        <text
-                          x={def.w / 2}
-                          y={numY}
-                          textAnchor="middle"
-                          dominantBaseline="middle"
-                          fontSize={10}
-                          fontWeight={700}
-                          fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                          fill={isSelected ? '#ffffff' : '#334155'}
-                          pointerEvents="none"
-                        >
-                          {def.fdi}
-                        </text>
-                      </g>
-                    );
-                  })}
-                </svg>
-              </div>
-            )}
+            <div className="text-center text-[11px] font-semibold text-slate-600">
+              الفك السفلي
+            </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-slate-500">
               <span className="text-slate-700">
                 {hoveredTooth
                   ? hoveredTooth.labelAr
-                  : webglSupported
-                    ? 'اسحب للتدوير والتقريب · اضغط على أي سن للتحديد'
-                    : 'مرّر المؤشر أو اضغط على أي سن'}
+                  : 'مرّر المؤشر أو اضغط على أي سن للتحديد'}
               </span>
               <span className="font-mono tabular-nums text-blue-800">
                 {selectedTeeth.length > 0 ? `${selectedTeeth.length} محدد` : 'بلا تحديد'}

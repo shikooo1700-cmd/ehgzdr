@@ -1364,7 +1364,21 @@ export function PatientOverview({
     }
   }
 
-  function renderVisitsTable(visits: PatientBooking[]) {
+  function isDentalVisit(visit: PatientBooking): boolean {
+    const spec = extractBookingSpecialty(visit, clinicDoctors, currentDoctorSpecialty);
+    return isDentalSpecialty(spec);
+  }
+
+  function renderVisitsTable(
+    visits: PatientBooking[],
+    options?: { forceDental?: boolean; forceNonDental?: boolean }
+  ) {
+    const showTreatmentSiteColumn = options?.forceNonDental
+      ? false
+      : options?.forceDental
+        ? true
+        : visits.some((visit) => isDentalVisit(visit));
+
     return (
       <div className="overflow-x-auto">
         <table className="w-full text-right text-xs">
@@ -1373,7 +1387,9 @@ export function PatientOverview({
               <th className="px-4 py-3 whitespace-nowrap">الزيارة</th>
               <th className="px-4 py-3 whitespace-nowrap">التاريخ والوقت</th>
               <th className="px-4 py-3 whitespace-nowrap">الإجراء والتخصص</th>
-              <th className="px-4 py-3 whitespace-nowrap">موضع العلاج</th>
+              {showTreatmentSiteColumn && (
+                <th className="px-4 py-3 whitespace-nowrap">موضع العلاج</th>
+              )}
               <th className="px-4 py-3 whitespace-nowrap">الطبيب والعيادة</th>
               <th className="px-4 py-3 whitespace-nowrap">صور الأشعة</th>
               <th className="px-4 py-3 whitespace-nowrap">الحالة</th>
@@ -1387,6 +1403,11 @@ export function PatientOverview({
               const isUploading = uploadingBookingId === visit.id;
               const canUpload = visit.status !== 'ملغي' && xrays.length < 10;
               const canEditSite = visit.status !== 'ملغي';
+              const isRowDental = options?.forceDental
+                ? true
+                : options?.forceNonDental
+                  ? false
+                  : isDentalVisit(visit);
               const resolvedTeeth = resolveBookingTeeth(visit.treatmentSite, visit.treatmentTeeth);
               const siteColor = visit.treatmentColor || DEFAULT_TREATMENT_COLOR;
               const isUpcoming = visit.date > todayIso;
@@ -1444,59 +1465,65 @@ export function PatientOverview({
                       <p className="mt-1 text-[11px] leading-relaxed text-slate-600">{visit.notes}</p>
                     )}
                   </td>
-                  <td className="px-4 py-3.5 align-top">
-                    <div className="flex min-w-[155px] flex-col gap-1.5">
-                      <button
-                        type="button"
-                        disabled={!canEditSite}
-                        onClick={() => canEditSite && setChartModalVisitId(visit.id)}
-                        title={
-                          canEditSite
-                            ? 'اضغط لتحديد موضع العلاج على المخطط'
-                            : 'زيارة ملغاة'
-                        }
-                        className={`group flex w-fit flex-col items-start gap-1 rounded-xl border border-transparent p-0.5 text-right transition-colors ${
-                          canEditSite
-                            ? 'cursor-pointer hover:border-blue-300 hover:bg-blue-50/40'
-                            : 'cursor-default opacity-70'
-                        }`}
-                      >
-                        <DentalSketchMini teeth={resolvedTeeth} color={siteColor} />
-                        <div className="flex w-full items-center justify-between gap-1.5 px-1">
-                          <span className="flex min-w-0 items-center gap-1.5">
-                            <span
-                              className="h-2.5 w-2.5 shrink-0 rounded-full border border-slate-300"
-                              style={{
-                                backgroundColor:
-                                  resolvedTeeth.length > 0 ? siteColor : '#e2e8f0',
-                              }}
-                              aria-hidden="true"
-                            />
-                            <span
-                              className={`truncate max-w-[125px] text-[11px] ${
-                                visit.treatmentSite
-                                  ? 'font-medium text-slate-800'
-                                  : 'text-slate-400'
-                              }`}
-                            >
-                              {visit.treatmentSite || 'تحديد على المخطط'}
-                            </span>
-                          </span>
-                          {canEditSite && (
-                            <Pencil className="h-3 w-3 shrink-0 text-slate-400 transition-colors group-hover:text-blue-700" />
-                          )}
+                  {showTreatmentSiteColumn && (
+                    <td className="px-4 py-4 align-top">
+                      {isRowDental ? (
+                        <div className="flex min-w-[138px] flex-col gap-1.5">
+                          <button
+                            type="button"
+                            disabled={!canEditSite}
+                            onClick={() => canEditSite && setChartModalVisitId(visit.id)}
+                            title={
+                              canEditSite
+                                ? 'اضغط لتحديد موضع العلاج على المخطط'
+                                : 'زيارة ملغاة'
+                            }
+                            className={`group flex w-fit flex-col items-start gap-1 rounded-xl border border-transparent p-0.5 text-right transition-colors ${
+                              canEditSite
+                                ? 'cursor-pointer hover:border-blue-300 hover:bg-blue-50/40'
+                                : 'cursor-default opacity-70'
+                            }`}
+                          >
+                            <DentalSketchMini teeth={resolvedTeeth} color={siteColor} />
+                            <div className="flex w-full items-center justify-between gap-1.5 px-1">
+                              <span className="flex min-w-0 items-center gap-1.5">
+                                <span
+                                  className="h-2.5 w-2.5 shrink-0 rounded-full border border-slate-300"
+                                  style={{
+                                    backgroundColor:
+                                      resolvedTeeth.length > 0 ? siteColor : '#e2e8f0',
+                                  }}
+                                  aria-hidden="true"
+                                />
+                                <span
+                                  className={`truncate max-w-[115px] text-[11px] ${
+                                    visit.treatmentSite
+                                      ? 'font-medium text-slate-800'
+                                      : 'text-slate-400'
+                                  }`}
+                                >
+                                  {visit.treatmentSite || 'تحديد على المخطط'}
+                                </span>
+                              </span>
+                              {canEditSite && (
+                                <Pencil className="h-3 w-3 shrink-0 text-slate-400 transition-colors group-hover:text-blue-700" />
+                              )}
+                            </div>
+                          </button>
                         </div>
-                      </button>
-                    </div>
-                  </td>
-                  <td className="px-4 py-3.5 align-top whitespace-nowrap">
+                      ) : (
+                        <span className="text-[11px] text-slate-400">—</span>
+                      )}
+                    </td>
+                  )}
+                  <td className="px-4 py-4 align-top whitespace-nowrap">
                     <div className="font-medium text-slate-800">
                       {visit.doctorName.split('—')[0].trim()}
                     </div>
                     <div className="mt-0.5 text-[11px] text-slate-500">{visit.chairNumber}</div>
                   </td>
-                  <td className="px-4 py-3.5 align-top">
-                    <div className="flex min-w-[140px] flex-wrap items-center gap-1.5">
+                  <td className="px-4 py-4 align-top">
+                    <div className="flex min-w-[132px] flex-wrap items-center gap-1.5">
                       {xrays.map((img, idx) => {
                         const isBroken = Boolean(failedImageKeys[img.id]);
                         return (
@@ -1599,10 +1626,10 @@ export function PatientOverview({
   }
 
   return (
-    <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+    <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
       {/* Patient Directory List */}
-      <aside className="clinical-surface overflow-hidden rounded-2xl xl:col-span-4">
-        <div className="space-y-3 border-b border-slate-200/80 p-4">
+      <aside className="clinical-surface overflow-hidden rounded-2xl lg:sticky lg:top-24 lg:col-span-4 xl:col-span-3">
+        <div className="space-y-3.5 border-b border-slate-200/80 p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-sm font-bold text-slate-900">ملفات المرضى</h2>
@@ -1638,7 +1665,7 @@ export function PatientOverview({
               }}
               placeholder="ابحث بالاسم، الهاتف، البطاقة، أو التخصص..."
               aria-label="البحث عن مريض"
-              className="w-full rounded-xl border border-slate-200/90 bg-slate-50/70 py-2 pr-9 pl-8 text-xs text-slate-900 outline-none transition-all focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/10"
+              className="w-full rounded-xl border border-slate-200/90 bg-slate-50/70 py-2.5 pr-9 pl-8 text-xs text-slate-900 outline-none transition-all focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/10"
             />
             {(localSearch || selectedKey) && (
               <button
@@ -1707,32 +1734,30 @@ export function PatientOverview({
         </div>
 
         {patientSummaries.length === 0 && !selectedKey ? (
-          <div className="p-8 text-center">
+          <div className="p-6 text-center">
             <User className="mx-auto mb-2.5 h-6 w-6 text-slate-300" />
             <p className="text-xs font-semibold text-slate-800">
               لا توجد ملفات مرضى مسجلة حالياً.
             </p>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-              يمكنك إنشاء ملف مريض جديد الآن أو إضافة حجز ليظهر ملفه الطبي والمالي هنا.
+              أنشئ ملف مريض جديد أو أضف حجزاً ليظهر هنا.
             </p>
           </div>
         ) : !hasSearchQuery && !selectedKey ? (
-          <div className="p-8 text-center">
-            <Search className="mx-auto mb-2.5 h-6 w-6 text-blue-600/60" />
-            <p className="text-xs font-semibold text-slate-800">
-              ابحث عن المريض لإظهار ملفه
-            </p>
+          <div className="px-5 py-6 text-center">
+            <Search className="mx-auto mb-2 h-5 w-5 text-blue-600/60" />
+            <p className="text-xs font-semibold text-slate-800">ابحث لفتح ملف المريض</p>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-              اكتب اسم المريض أو رقم الهاتف أو رقم البطاقة أو التخصص في خانة البحث أعلاه.
+              الاسم، الهاتف، الرقم القومي، أو التخصص.
             </p>
           </div>
         ) : filteredPatients.length === 0 ? (
-          <div className="p-8 text-center">
+          <div className="p-6 text-center">
             <User className="mx-auto mb-2 h-6 w-6 text-slate-300" />
             <p className="text-xs text-slate-600">لا توجد ملفات مطابقة للبحث</p>
           </div>
         ) : (
-          <div className="max-h-[600px] divide-y divide-slate-100 overflow-y-auto">
+          <div className="max-h-[calc(100vh-14rem)] divide-y divide-slate-100 overflow-y-auto">
             {filteredPatients.map((patient) => {
               const isSelected = activePatient?.key === patient.key;
               return (
@@ -1745,7 +1770,7 @@ export function PatientOverview({
                     setChartModalVisitId(null);
                     setVisitHistoryFilter('all');
                   }}
-                  className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-right transition-colors ${
+                  className={`flex w-full items-center justify-between gap-3 px-4 py-3.5 text-right transition-colors ${
                     isSelected ? 'bg-blue-50/75' : 'hover:bg-slate-50/80'
                   }`}
                 >
@@ -1793,26 +1818,64 @@ export function PatientOverview({
       </aside>
 
       {/* Selected Patient Details */}
-      <div className="space-y-5 xl:col-span-8">
+      <div className="min-w-0 space-y-6 lg:col-span-8 xl:col-span-9">
         {!activePatient ? (
-          <div className="clinical-surface rounded-2xl p-10 text-center">
-            <Search className="mx-auto mb-3 h-7 w-7 text-blue-600/60" />
-            <p className="text-sm font-semibold text-slate-900">
+          <div className="clinical-surface rounded-2xl px-6 py-12 text-center sm:px-10 sm:py-14">
+            <div className="mx-auto mb-3.5 flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-700">
+              <Search className="h-5 w-5" />
+            </div>
+            <h3 className="font-display text-base font-bold text-slate-900">
               {hasSearchQuery
                 ? 'لم يتم العثور على مريض مطابق لنتيجة البحث'
-                : 'ابحث عن المريض أو أنشئ ملفاً جديداً'}
-            </p>
-            <p className="mt-1.5 text-xs text-slate-500">
+                : 'سجلات المرضى والملفات التخصصية'}
+            </h3>
+            <p className="mx-auto mt-1.5 max-w-lg text-xs leading-relaxed text-slate-500">
               {hasSearchQuery
-                ? 'تأكد من كتابة الاسم أو رقم الهاتف أو رقم البطاقة بشكل صحيح.'
-                : 'يعرض ملف المريض بياناته العامة وملفات التخصصات الطبية الخاصة به مع إمكانية إنشاء ملف مستقل لكل تخصص.'}
+                ? 'تأكد من كتابة الاسم أو رقم الهاتف أو الرقم القومي بشكل صحيح، أو أنشئ ملفاً جديداً للمريض.'
+                : 'ابحث عن المريض من القائمة الجانبية لعرض بياناته العامة، ملفات التخصصات الطبية (بما فيها Dental Chart)، سجل الزيارات المقسم بالتخصص، والحساب المالي.'}
             </p>
+            {!hasSearchQuery && patientSummaries.length > 0 && (
+              <div className="mx-auto mt-6 flex max-w-md flex-wrap items-center justify-center gap-x-6 gap-y-2 border-t border-slate-200/80 pt-5 text-xs text-slate-600">
+                <span>
+                  المرضى المسجلون:{' '}
+                  <strong className="font-mono font-bold tabular-nums text-slate-900">
+                    {patientSummaries.length}
+                  </strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  ملفات التخصصات:{' '}
+                  <strong className="font-mono font-bold tabular-nums text-blue-800">
+                    {patientSummaries.reduce((sum, p) => sum + p.specialtyFiles.length, 0)}
+                  </strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  أرصدة مستحقة:{' '}
+                  <strong className="font-mono font-bold tabular-nums text-rose-700">
+                    {patientSummaries.filter((p) => p.outstandingBalance > 0).length}
+                  </strong>
+                </span>
+              </div>
+            )}
+            {onSavePatientProfile && (
+              <div className="mt-6">
+                <button
+                  type="button"
+                  onClick={openNewPatientModal}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  <span>إنشاء ملف مريض جديد</span>
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <>
-            {/* Patient Header + Summary Metrics */}
+            {/* Patient Header + Summary Metrics + Workspace Tabs */}
             <section className="clinical-surface overflow-hidden rounded-2xl">
-              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 bg-gradient-to-l from-blue-50/40 via-white to-white p-5">
+              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 bg-gradient-to-l from-blue-50/40 via-white to-white px-6 py-5">
                 <div className="flex min-w-0 items-center gap-3.5">
                   <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-blue-700 text-sm font-bold text-white shadow-xs">
                     {getInitials(activePatient.patientName)}
@@ -1985,7 +2048,7 @@ export function PatientOverview({
               </div>
 
               <div className="grid grid-cols-1 divide-y divide-slate-200/80 sm:grid-cols-2 lg:grid-cols-4 sm:divide-y-0 sm:divide-x sm:divide-x-reverse">
-                <div className="flex items-center justify-between gap-3 p-4 sm:p-5">
+                <div className="flex items-center justify-between gap-3 px-6 py-4">
                   <div className="min-w-0">
                     <p className="text-xs text-slate-500">مرات التردد السابقة</p>
                     <p className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900">
@@ -2002,7 +2065,7 @@ export function PatientOverview({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-3 p-4 sm:p-5">
+                <div className="flex items-center justify-between gap-3 px-6 py-4">
                   <div className="min-w-0">
                     <p className="text-xs text-slate-500">الزيارات القادمة</p>
                     <p className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900">
@@ -2019,7 +2082,7 @@ export function PatientOverview({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-3 p-4 sm:p-5">
+                <div className="flex items-center justify-between gap-3 px-6 py-4">
                   <div className="min-w-0">
                     <p className="text-xs text-slate-500">إجمالي تكلفة العلاج</p>
                     <p className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900">
@@ -2034,7 +2097,7 @@ export function PatientOverview({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-3 p-4 sm:p-5">
+                <div className="flex items-center justify-between gap-3 px-6 py-4">
                   <div className="min-w-0">
                     <p className="text-xs text-slate-500">الرصيد المتبقي</p>
                     <p
@@ -2059,79 +2122,79 @@ export function PatientOverview({
                   </div>
                 </div>
               </div>
-            </section>
 
-            {/* Patient File Workspace Tabs (General Data + Specialty Files + Visits/Ledger) */}
-            <section className="clinical-surface flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
-              <div
-                role="tablist"
-                aria-label="أقسام ملف المريض"
-                className="flex flex-wrap items-center gap-1.5"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeFileTab === 'general'}
-                  onClick={() => setActiveFileTab('general')}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                    activeFileTab === 'general'
-                      ? 'bg-blue-700 text-white shadow-xs'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200/70'
-                  }`}
+              {/* Integrated Workspace Tabs Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/80 bg-slate-50/75 px-6 py-3">
+                <div
+                  role="tablist"
+                  aria-label="أقسام ملف المريض"
+                  className="flex flex-wrap items-center gap-2"
                 >
-                  البيانات العامة والتخصصات
-                </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeFileTab === 'general'}
+                    onClick={() => setActiveFileTab('general')}
+                    className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      activeFileTab === 'general'
+                        ? 'bg-blue-700 text-white shadow-xs'
+                        : 'bg-white text-slate-700 ring-1 ring-slate-200/80 hover:bg-slate-100'
+                    }`}
+                  >
+                    البيانات العامة والتخصصات
+                  </button>
 
-                {activePatient.specialtyFiles.map((file) => {
-                  const tabKey = `spec:${file.id}`;
-                  const isActive = activeFileTab === tabKey;
-                  return (
-                    <button
-                      key={file.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      onClick={() => setActiveFileTab(tabKey)}
-                      className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                        isActive
-                          ? 'bg-blue-700 text-white shadow-xs'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200/70'
-                      }`}
-                    >
-                      ملف {file.specialty}
-                    </button>
-                  );
-                })}
+                  {activePatient.specialtyFiles.map((file) => {
+                    const tabKey = `spec:${file.id}`;
+                    const isActive = activeFileTab === tabKey;
+                    return (
+                      <button
+                        key={file.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        onClick={() => setActiveFileTab(tabKey)}
+                        className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          isActive
+                            ? 'bg-blue-700 text-white shadow-xs'
+                            : 'bg-white text-slate-700 ring-1 ring-slate-200/80 hover:bg-slate-100'
+                        }`}
+                      >
+                        ملف {file.specialty}
+                      </button>
+                    );
+                  })}
 
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeFileTab === 'visits'}
-                  onClick={() => setActiveFileTab('visits')}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                    activeFileTab === 'visits'
-                      ? 'bg-blue-700 text-white shadow-xs'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200/70'
-                  }`}
-                >
-                  سجل التردد والحساب المالي
-                </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeFileTab === 'visits'}
+                    onClick={() => setActiveFileTab('visits')}
+                    className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      activeFileTab === 'visits'
+                        ? 'bg-blue-700 text-white shadow-xs'
+                        : 'bg-white text-slate-700 ring-1 ring-slate-200/80 hover:bg-slate-100'
+                    }`}
+                  >
+                    سجل التردد والحساب المالي
+                  </button>
+                </div>
+
+                {onSavePatientSpecialtyFile && (
+                  <button
+                    type="button"
+                    onClick={() => openCreateSpecialtyModal()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-3.5 py-2 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-50 whitespace-nowrap shrink-0"
+                  >
+                    <FilePlus2 className="h-3.5 w-3.5" />
+                    <span>إنشاء ملف تخصص</span>
+                  </button>
+                )}
               </div>
-
-              {onSavePatientSpecialtyFile && (
-                <button
-                  type="button"
-                  onClick={() => openCreateSpecialtyModal()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-100 whitespace-nowrap shrink-0"
-                >
-                  <FilePlus2 className="h-3.5 w-3.5" />
-                  <span>إنشاء ملف تخصص</span>
-                </button>
-              )}
             </section>
 
             {(generalProfileMessage || specialtyNotice) && (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-semibold text-sky-900">
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-5 py-3 text-xs font-semibold text-sky-900">
                 <span>{specialtyNotice || generalProfileMessage}</span>
                 <button
                   type="button"
@@ -2151,7 +2214,7 @@ export function PatientOverview({
             {activeFileTab === 'general' && (
               <>
                 <section className="clinical-surface overflow-hidden rounded-2xl">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-5 py-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-6 py-4">
                     <div>
                       <h3 className="font-display text-sm font-bold text-slate-900">
                         البيانات العامة للمريض والتاريخ الطبي الأساسي
@@ -2358,22 +2421,22 @@ export function PatientOverview({
                     </form>
                   ) : (
                     <div className="divide-y divide-slate-200/80">
-                      <div className="grid grid-cols-2 gap-4 p-5 sm:grid-cols-3 lg:grid-cols-6">
+                      <div className="grid grid-cols-1 gap-x-8 gap-y-5 px-6 py-5 sm:grid-cols-2 lg:grid-cols-3">
                         <div>
-                          <p className="text-[11px] text-slate-500">الاسم الكامل</p>
-                          <p className="mt-1 text-xs font-bold text-slate-900">
+                          <p className="text-[11px] font-semibold text-slate-500">الاسم الكامل</p>
+                          <p className="mt-1.5 text-xs font-bold text-slate-900">
                             {activePatient.generalProfile?.patientName || activePatient.patientName}
                           </p>
                         </div>
                         <div>
-                          <p className="text-[11px] text-slate-500">رقم الهاتف</p>
-                          <p className="mt-1 font-mono text-xs font-semibold tabular-nums text-slate-900">
+                          <p className="text-[11px] font-semibold text-slate-500">رقم الهاتف</p>
+                          <p className="mt-1.5 font-mono text-xs font-semibold tabular-nums text-slate-900">
                             {activePatient.generalProfile?.patientPhone || activePatient.patientPhone}
                           </p>
                         </div>
                         <div>
-                          <p className="text-[11px] text-slate-500">السن والنوع</p>
-                          <p className="mt-1 text-xs font-semibold text-slate-800">
+                          <p className="text-[11px] font-semibold text-slate-500">السن والنوع</p>
+                          <p className="mt-1.5 text-xs font-semibold text-slate-800">
                             {typeof activePatient.patientAge === 'number'
                               ? `${activePatient.patientAge} سنة`
                               : 'غير مسجل'}
@@ -2383,37 +2446,37 @@ export function PatientOverview({
                           </p>
                         </div>
                         <div>
-                          <p className="text-[11px] text-slate-500">فصيلة الدم</p>
-                          <p className="mt-1 font-mono text-xs font-bold text-slate-900">
+                          <p className="text-[11px] font-semibold text-slate-500">فصيلة الدم</p>
+                          <p className="mt-1.5 font-mono text-xs font-bold text-slate-900">
                             {activePatient.generalProfile?.bloodType || 'غير محدد'}
                           </p>
                         </div>
                         <div>
-                          <p className="text-[11px] text-slate-500">الرقم القومي</p>
-                          <p className="mt-1 font-mono text-xs tabular-nums text-slate-800">
+                          <p className="text-[11px] font-semibold text-slate-500">الرقم القومي</p>
+                          <p className="mt-1.5 font-mono text-xs tabular-nums text-slate-800">
                             {activePatient.patientNationalId || 'غير مسجل'}
                           </p>
                         </div>
                         <div>
-                          <p className="text-[11px] text-slate-500">جهة الطوارئ</p>
-                          <p className="mt-1 text-xs text-slate-800">
+                          <p className="text-[11px] font-semibold text-slate-500">جهة الطوارئ</p>
+                          <p className="mt-1.5 text-xs text-slate-800">
                             {activePatient.generalProfile?.emergencyContact || 'غير مسجلة'}
                           </p>
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-3">
+                      <div className="grid grid-cols-1 gap-x-8 gap-y-5 px-6 py-5 md:grid-cols-3">
                         <div>
                           <p className="text-[11px] font-semibold text-slate-500">
                             الحساسية الدوائية / الغذائية
                           </p>
-                          <p className="mt-1 text-xs leading-relaxed text-slate-800">
+                          <p className="mt-1.5 text-xs leading-relaxed text-slate-800">
                             {activePatient.generalProfile?.allergies || 'لا توجد بيانات مسجلة'}
                           </p>
                         </div>
                         <div>
                           <p className="text-[11px] font-semibold text-slate-500">الأمراض المزمنة</p>
-                          <p className="mt-1 text-xs leading-relaxed text-slate-800">
+                          <p className="mt-1.5 text-xs leading-relaxed text-slate-800">
                             {activePatient.generalProfile?.chronicDiseases || 'لا توجد بيانات مسجلة'}
                           </p>
                         </div>
@@ -2421,7 +2484,7 @@ export function PatientOverview({
                           <p className="text-[11px] font-semibold text-slate-500">
                             الأدوية الحالية المستمرة
                           </p>
-                          <p className="mt-1 text-xs leading-relaxed text-slate-800">
+                          <p className="mt-1.5 text-xs leading-relaxed text-slate-800">
                             {activePatient.generalProfile?.currentMedications ||
                               'لا توجد أدوية مسجلة'}
                           </p>
@@ -2429,7 +2492,7 @@ export function PatientOverview({
                       </div>
 
                       {activePatient.generalProfile?.generalNotes && (
-                        <div className="px-5 py-3.5 text-xs leading-relaxed text-slate-700">
+                        <div className="px-6 py-4 text-xs leading-relaxed text-slate-700">
                           <span className="font-semibold text-slate-900">ملاحظات عامة: </span>
                           {activePatient.generalProfile.generalNotes}
                         </div>
@@ -2440,7 +2503,7 @@ export function PatientOverview({
 
                 {/* Specialty Medical Files Directory for this Patient */}
                 <section className="clinical-surface overflow-hidden rounded-2xl">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-5 py-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-6 py-4">
                     <div>
                       <h3 className="font-display text-sm font-bold text-slate-900">
                         ملفات التخصصات الطبية الخاصة بالمريض ({activePatient.specialtyFiles.length})
@@ -2462,16 +2525,16 @@ export function PatientOverview({
                   </div>
 
                   {activePatient.specialtyFiles.length === 0 ? (
-                    <div className="p-8 text-center">
+                    <div className="px-6 py-10 text-center">
                       <FolderOpen className="mx-auto mb-2.5 h-7 w-7 text-blue-600/60" />
                       <p className="text-xs font-semibold text-slate-900">
                         لم يتم إنشاء ملفات تخصصات طبية لهذا المريض بعد
                       </p>
-                      <p className="mx-auto mt-1 max-w-md text-[11px] leading-relaxed text-slate-500">
+                      <p className="mx-auto mt-1.5 max-w-md text-[11px] leading-relaxed text-slate-500">
                         يمكنك إنشاء ملف طبي مستقل لكل تخصص يزوره المريض (مثل الأسنان، الرمد، الباطنة، الأطفال، العظام...) لحفظ تشخيصه وخطته العلاجية بشكل منظم.
                       </p>
                       {onSavePatientSpecialtyFile && (
-                        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
                           {(currentDoctorSpecialty
                             ? [
                                 currentDoctorSpecialty,
@@ -2497,7 +2560,7 @@ export function PatientOverview({
                       {activePatient.specialtyFiles.map((file) => (
                         <div
                           key={file.id}
-                          className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-slate-50/75"
+                          className="flex flex-wrap items-center justify-between gap-4 px-6 py-4 transition-colors hover:bg-slate-50/75"
                         >
                           <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -2570,7 +2633,7 @@ export function PatientOverview({
             {activeSpecialtyFile && (
               <>
                 <section className="clinical-surface overflow-hidden rounded-2xl">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-gradient-to-l from-blue-50/45 via-white to-white px-5 py-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-gradient-to-l from-blue-50/45 via-white to-white px-6 py-5">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="font-display text-base font-bold text-slate-900">
@@ -2679,7 +2742,7 @@ export function PatientOverview({
                   {(activePatient.generalProfile?.allergies ||
                     activePatient.generalProfile?.chronicDiseases ||
                     activePatient.generalProfile?.bloodType) && (
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-slate-200/80 bg-slate-50/65 px-5 py-2.5 text-xs text-slate-600">
+                    <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5 border-b border-slate-200/80 bg-slate-50/65 px-6 py-3 text-xs text-slate-600">
                       <span className="font-semibold text-slate-900">ملخص البيانات العامة:</span>
                       {activePatient.generalProfile?.bloodType &&
                         activePatient.generalProfile.bloodType !== 'غير محدد' && (
@@ -2696,11 +2759,11 @@ export function PatientOverview({
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 divide-y divide-slate-200/80 md:grid-cols-2 md:divide-x md:divide-x-reverse">
-                    <div className="space-y-4 p-5">
+                  <div className="grid grid-cols-1 divide-y divide-slate-200/80 md:grid-cols-2 md:divide-x md:divide-y-0 md:divide-x-reverse">
+                    <div className="space-y-5 p-6">
                       <div>
                         <p className="text-[11px] font-semibold text-slate-500">الشكوى الرئيسية</p>
-                        <p className="mt-1 text-xs leading-relaxed text-slate-900">
+                        <p className="mt-1.5 text-xs leading-relaxed text-slate-900">
                           {activeSpecialtyFile.chiefComplaint || 'لم تُسجّل الشكوى الرئيسية بعد.'}
                         </p>
                       </div>
@@ -2708,23 +2771,23 @@ export function PatientOverview({
                         <p className="text-[11px] font-semibold text-slate-500">
                           {getSpecialtyFieldHints(activeSpecialtyFile.specialty).metricsLabel}
                         </p>
-                        <p className="mt-1 text-xs leading-relaxed text-slate-900">
+                        <p className="mt-1.5 text-xs leading-relaxed text-slate-900">
                           {activeSpecialtyFile.specialtyMetrics ||
                             'لم تُسجّل قياسات أو فحوصات التخصص بعد.'}
                         </p>
                       </div>
                       <div>
                         <p className="text-[11px] font-semibold text-slate-500">التشخيص الطبي</p>
-                        <p className="mt-1 text-xs font-semibold leading-relaxed text-slate-900">
+                        <p className="mt-1.5 text-xs font-semibold leading-relaxed text-slate-900">
                           {activeSpecialtyFile.diagnosis || 'لم يُسجّل التشخيص بعد.'}
                         </p>
                       </div>
                     </div>
 
-                    <div className="space-y-4 p-5">
+                    <div className="space-y-5 p-6">
                       <div>
                         <p className="text-[11px] font-semibold text-slate-500">الخطة العلاجية</p>
-                        <p className="mt-1 text-xs leading-relaxed text-slate-900">
+                        <p className="mt-1.5 text-xs leading-relaxed text-slate-900">
                           {activeSpecialtyFile.treatmentPlan || 'لم تُسجّل الخطة العلاجية بعد.'}
                         </p>
                       </div>
@@ -2732,13 +2795,13 @@ export function PatientOverview({
                         <p className="text-[11px] font-semibold text-slate-500">
                           الروشتة والأدوية الموصوفة
                         </p>
-                        <p className="mt-1 whitespace-pre-line text-xs leading-relaxed text-slate-900">
+                        <p className="mt-1.5 whitespace-pre-line text-xs leading-relaxed text-slate-900">
                           {activeSpecialtyFile.prescriptions || 'لم تُكتب روشتة دوائية بعد.'}
                         </p>
                       </div>
                       <div>
                         <p className="text-[11px] font-semibold text-slate-500">ملاحظات المتابعة</p>
-                        <p className="mt-1 text-xs leading-relaxed text-slate-700">
+                        <p className="mt-1.5 text-xs leading-relaxed text-slate-700">
                           {activeSpecialtyFile.clinicalNotes || 'لا توجد ملاحظات إضافية.'}
                         </p>
                       </div>
@@ -2753,8 +2816,8 @@ export function PatientOverview({
                     const fileColor =
                       activeSpecialtyFile.treatmentColor || DEFAULT_TREATMENT_COLOR;
                     return (
-                      <div className="border-t border-slate-200/80 bg-slate-50/55 px-5 py-4">
-                        <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="border-t border-slate-200/80 bg-slate-50/55 px-6 py-5">
+                        <div className="flex flex-wrap items-center justify-between gap-5">
                           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-4">
                             <DentalSketchMini teeth={fileTeeth} color={fileColor} />
                             <div className="min-w-0 flex-1 space-y-1">
@@ -2797,7 +2860,7 @@ export function PatientOverview({
                                 setSpecialtyChartError('');
                                 setSpecialtyViewChartOpen(true);
                               }}
-                              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
                             >
                               <Scan className="h-3.5 w-3.5" />
                               <span>
@@ -2815,7 +2878,7 @@ export function PatientOverview({
 
                 {/* Visits & Radiology Linked to This Specialty */}
                 <section className="clinical-surface overflow-hidden rounded-2xl">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-5 py-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-6 py-4">
                     <div>
                       <h3 className="font-display text-sm font-bold text-slate-900">
                         الزيارات والأشعة المرتبطة بتخصص {activeSpecialtyFile.specialty} (
@@ -2838,7 +2901,7 @@ export function PatientOverview({
                           specialty: activeSpecialtyFile.specialty,
                         })
                       }
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-1.5 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-100 whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-100 whitespace-nowrap"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       <span>إضافة زيارة للتخصص</span>
@@ -2846,7 +2909,7 @@ export function PatientOverview({
                   </div>
 
                   {activeSpecialtyVisits.length === 0 ? (
-                    <div className="p-8 text-center">
+                    <div className="px-6 py-10 text-center">
                       <CalendarClock className="mx-auto mb-2 h-6 w-6 text-slate-300" />
                       <p className="text-xs font-medium text-slate-600">
                         لا توجد زيارات محجوزة باسم تخصص «{activeSpecialtyFile.specialty}» حتى الآن.
@@ -2856,7 +2919,10 @@ export function PatientOverview({
                       </p>
                     </div>
                   ) : (
-                    renderVisitsTable(activeSpecialtyVisits)
+                    renderVisitsTable(activeSpecialtyVisits, {
+                      forceDental: isDentalSpecialty(activeSpecialtyFile.specialty),
+                      forceNonDental: !isDentalSpecialty(activeSpecialtyFile.specialty),
+                    })
                   )}
                 </section>
               </>
@@ -2866,7 +2932,7 @@ export function PatientOverview({
             {activeFileTab === 'visits' && (
               <>
                 <section className="clinical-surface overflow-hidden rounded-2xl">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-5 py-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 px-6 py-4">
                     <div>
                       <h3 className="font-display text-sm font-bold text-slate-900">
                         سجل الزيارات مقسماً حسب التخصص ({activePatient.bookings.length})
@@ -2952,7 +3018,7 @@ export function PatientOverview({
 
                   {/* Specialty Filter Strip */}
                   {allSpecialtyVisitGroups.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200/80 bg-slate-50/70 px-5 py-2.5">
+                    <div className="flex flex-wrap items-center gap-2 border-b border-slate-200/80 bg-slate-50/70 px-6 py-3">
                       <span className="ml-1 text-[11px] font-semibold text-slate-500">
                         تصفية بالتخصص:
                       </span>
@@ -3030,7 +3096,7 @@ export function PatientOverview({
                       <div className="divide-y divide-slate-200/80">
                         {visibleSpecialtyVisitGroups.map((group) => (
                           <div key={group.specialtyKey} className="bg-white">
-                            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-blue-50/35 px-5 py-3">
+                            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-blue-50/35 px-6 py-3.5">
                               <div className="flex flex-wrap items-center gap-2.5">
                                 <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-100 text-blue-800">
                                   <Stethoscope className="h-4 w-4" />
@@ -3109,7 +3175,10 @@ export function PatientOverview({
                               </div>
                             </div>
 
-                            {renderVisitsTable(group.visits)}
+                            {renderVisitsTable(group.visits, {
+                              forceDental: isDentalSpecialty(group.specialty),
+                              forceNonDental: !isDentalSpecialty(group.specialty),
+                            })}
                           </div>
                         ))}
                       </div>
@@ -3193,7 +3262,7 @@ export function PatientOverview({
 
                 {/* Treatment Cost & Balance Ledger */}
                 <section className="clinical-surface overflow-hidden rounded-2xl">
-                  <div className="border-b border-slate-200/80 px-5 py-3.5">
+                  <div className="border-b border-slate-200/80 px-6 py-4">
                     <h3 className="font-display text-sm font-bold text-slate-900">
                       الحساب المالي والعلاج
                       {visitSpecialtyFilter !== 'all' &&
@@ -3203,7 +3272,7 @@ export function PatientOverview({
                   </div>
 
                   {filteredFinancialBookings.length === 0 ? (
-                    <div className="p-8 text-center text-xs text-slate-500">
+                    <div className="px-6 py-10 text-center text-xs text-slate-500">
                       لا توجد معاملات مالية مسجلة لهذا المريض في التصفية الحالية.
                     </div>
                   ) : (
@@ -3699,7 +3768,7 @@ export function PatientOverview({
                       <DentalSketchMini teeth={sfTreatmentTeeth} color={sfTreatmentColor} />
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <p className="font-display text-xs font-bold text-slate-900">
-                          Dental Chart — مخطط الأسنان (3D / 2D)
+                          Dental Chart — مخطط الأسنان 2D
                         </p>
                         <p className="truncate text-[11px] text-slate-600">
                           {sfTreatmentSite.trim()
@@ -4022,8 +4091,8 @@ export function PatientOverview({
         </div>
       )}
 
-      {/* Interactive Dental Chart Modal (Visit Level) */}
-      {activeChartVisit && (
+      {/* Interactive Dental Chart Modal (Visit Level - Dental Specialty Only) */}
+      {activeChartVisit && isDentalVisit(activeChartVisit) && (
         <DentalChartPickerModal
           isOpen={Boolean(activeChartVisit)}
           onClose={() => setChartModalVisitId(null)}
