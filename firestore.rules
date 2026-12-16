@@ -532,7 +532,7 @@ service cloud.firestore {
           'specialty', 'fileCode', 'attendingDoctor', 'chiefComplaint',
           'diagnosis', 'treatmentPlan', 'prescriptions', 'specialtyMetrics',
           'clinicalNotes', 'treatmentSite', 'treatmentTeeth', 'treatmentColor',
-          'lastVisitDate', 'status', 'createdAt', 'updatedAt'
+          'toothTreatments', 'lastVisitDate', 'status', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.ownerId)
@@ -551,6 +551,7 @@ service cloud.firestore {
         && (!('treatmentSite' in data) || (data.treatmentSite is string && data.treatmentSite.size() <= 120))
         && (!('treatmentTeeth' in data) || (data.treatmentTeeth is list && data.treatmentTeeth.size() <= 32 && (data.treatmentTeeth.size() == 0 || (data.treatmentTeeth[0] is number && data.treatmentTeeth[0] >= 11 && data.treatmentTeeth[0] <= 85))))
         && (!('treatmentColor' in data) || (data.treatmentColor is string && data.treatmentColor.size() <= 20))
+        && (!('toothTreatments' in data) || (data.toothTreatments is list && data.toothTreatments.size() <= 100 && (data.toothTreatments.size() == 0 || data.toothTreatments[0] is map)))
         && (!('lastVisitDate' in data) || (data.lastVisitDate is string && data.lastVisitDate.size() <= 20))
         && data.status in ['نشط', 'متابعة', 'مكتمل']
         && data.createdAt is timestamp
@@ -807,7 +808,7 @@ service cloud.firestore {
             'patientName', 'patientPhone', 'specialty', 'fileCode', 'attendingDoctor',
             'chiefComplaint', 'diagnosis', 'treatmentPlan', 'prescriptions',
             'specialtyMetrics', 'clinicalNotes', 'treatmentSite', 'treatmentTeeth',
-            'treatmentColor', 'lastVisitDate', 'status', 'updatedAt'
+            'treatmentColor', 'toothTreatments', 'lastVisitDate', 'status', 'updatedAt'
           ])
         ))
         && incoming().id == existing().id

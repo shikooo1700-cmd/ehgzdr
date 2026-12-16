@@ -165,6 +165,17 @@ export interface PatientGeneralProfile {
   updatedAt?: string;
 }
 
+export interface ToothTreatmentRecord {
+  id: string;
+  toothFdi: number;
+  procedure: string;
+  doctorName: string;
+  date: string;
+  color?: string;
+  notes?: string;
+  updatedAt?: string;
+}
+
 export interface PatientSpecialtyFile {
   id: string;
   ownerId: string;
@@ -183,6 +194,7 @@ export interface PatientSpecialtyFile {
   treatmentSite?: string;
   treatmentTeeth?: number[];
   treatmentColor?: string;
+  toothTreatments?: ToothTreatmentRecord[];
   lastVisitDate?: string;
   status: SpecialtyFileStatus;
   createdAt: string;

@@ -1787,7 +1787,15 @@ export default function App() {
     setPatientSpecialtyFiles((prev) => {
       const idx = prev.findIndex((f) => f.id === id);
       if (idx >= 0) {
-        const updated = { ...prev[idx], ...payload, updatedAt: nowIso };
+        const updated = {
+          ...prev[idx],
+          ...payload,
+          toothTreatments:
+            payload.toothTreatments !== undefined
+              ? payload.toothTreatments
+              : prev[idx].toothTreatments,
+          updatedAt: nowIso,
+        };
         return prev.map((item, i) => (i === idx ? updated : item));
       }
       return [...prev, localFile];

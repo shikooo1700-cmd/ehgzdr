@@ -52,6 +52,7 @@ import type {
   SupplyOrderItem,
   SupplyOrderStatus,
   SupplyProduct,
+  ToothTreatmentRecord,
   UserRole,
   VisitType,
   WorkspaceData,
@@ -90,6 +91,35 @@ function sanitizeTeeth(teeth?: number[]): number[] {
   )
     .sort((a, b) => a - b)
     .slice(0, 32);
+}
+
+function sanitizeToothTreatments(items?: unknown): ToothTreatmentRecord[] {
+  if (!Array.isArray(items)) return [];
+  const valid: ToothTreatmentRecord[] = [];
+  for (const raw of items) {
+    if (!raw || typeof raw !== 'object') continue;
+    const item = raw as Partial<ToothTreatmentRecord>;
+    const fdi = Number(item.toothFdi);
+    if (!Number.isInteger(fdi) || fdi < 11 || fdi > 85) continue;
+    const procedure = clip(item.procedure, 200);
+    if (!procedure) continue;
+    const entry: ToothTreatmentRecord = {
+      id: clip(item.id, 64, `tt-${fdi}-${Date.now()}`),
+      toothFdi: fdi,
+      procedure,
+      doctorName: clip(item.doctorName, 140, 'طبيب العيادة'),
+      date: clip(item.date, 20, new Date().toISOString().slice(0, 10)),
+    };
+    const color = clip(item.color, 20);
+    if (color) entry.color = color;
+    const notes = clip(item.notes, 500);
+    if (notes) entry.notes = notes;
+    const updatedAt = clip(item.updatedAt, 64);
+    if (updatedAt) entry.updatedAt = updatedAt;
+    valid.push(entry);
+    if (valid.length >= 100) break;
+  }
+  return valid;
 }
 
 function clip(value: string | undefined, max: number, fallback = ''): string {
@@ -2969,6 +2999,9 @@ function mapDocToPatientSpecialtyFile(
       typeof data.treatmentColor === 'string' && data.treatmentColor.trim()
         ? data.treatmentColor
         : undefined,
+    toothTreatments: Array.isArray(data.toothTreatments)
+      ? sanitizeToothTreatments(data.toothTreatments)
+      : undefined,
     lastVisitDate:
       typeof data.lastVisitDate === 'string' && data.lastVisitDate.trim()
         ? data.lastVisitDate
@@ -3019,6 +3052,7 @@ export async function upsertFirestorePatientSpecialtyFile(
     treatmentSite?: string;
     treatmentTeeth?: number[];
     treatmentColor?: string;
+    toothTreatments?: ToothTreatmentRecord[];
     lastVisitDate?: string;
     status: SpecialtyFileStatus;
   }
@@ -3040,9 +3074,16 @@ export async function upsertFirestorePatientSpecialtyFile(
   const docRef = doc(db, 'patientSpecialtyFiles', id);
 
   let existsAlready = false;
+  let existingToothTreatments: ToothTreatmentRecord[] | undefined;
   try {
     const existingSnap = await getDoc(docRef);
     existsAlready = existingSnap.exists();
+    if (existsAlready) {
+      const existingData = existingSnap.data();
+      if (existingData && Array.isArray(existingData.toothTreatments)) {
+        existingToothTreatments = sanitizeToothTreatments(existingData.toothTreatments);
+      }
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, `patientSpecialtyFiles/${id}`);
   }
@@ -3061,13 +3102,17 @@ export async function upsertFirestorePatientSpecialtyFile(
   const cleanTreatmentSite = clip(payload.treatmentSite, 120);
   const cleanTreatmentTeeth = sanitizeTeeth(payload.treatmentTeeth);
   const cleanTreatmentColor = clip(payload.treatmentColor, 20);
+  const hasToothTreatmentsPayload = payload.toothTreatments !== undefined;
+  const cleanToothTreatments = hasToothTreatmentsPayload
+    ? sanitizeToothTreatments(payload.toothTreatments)
+    : existingToothTreatments;
   const cleanLastVisit = clip(payload.lastVisitDate, 20);
   const status: SpecialtyFileStatus =
     payload.status === 'متابعة' || payload.status === 'مكتمل' ? payload.status : 'نشط';
 
   try {
     if (existsAlready) {
-      await updateDoc(docRef, {
+      const updatePayload: Record<string, unknown> = {
         patientName: cleanName,
         patientPhone: cleanPhone,
         specialty: cleanSpecialty,
@@ -3085,7 +3130,11 @@ export async function upsertFirestorePatientSpecialtyFile(
         lastVisitDate: cleanLastVisit,
         status,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (hasToothTreatmentsPayload) {
+        updatePayload.toothTreatments = cleanToothTreatments ?? [];
+      }
+      await updateDoc(docRef, updatePayload);
     } else {
       const createPayload: Record<string, unknown> = {
         id,
@@ -3109,6 +3158,9 @@ export async function upsertFirestorePatientSpecialtyFile(
       if (cleanTreatmentSite) createPayload.treatmentSite = cleanTreatmentSite;
       if (cleanTreatmentTeeth.length > 0) createPayload.treatmentTeeth = cleanTreatmentTeeth;
       if (cleanTreatmentColor) createPayload.treatmentColor = cleanTreatmentColor;
+      if (cleanToothTreatments && cleanToothTreatments.length > 0) {
+        createPayload.toothTreatments = cleanToothTreatments;
+      }
       if (cleanLastVisit) createPayload.lastVisitDate = cleanLastVisit;
       await setDoc(docRef, createPayload);
     }
@@ -3139,6 +3191,8 @@ export async function upsertFirestorePatientSpecialtyFile(
     treatmentSite: cleanTreatmentSite || undefined,
     treatmentTeeth: cleanTreatmentTeeth.length > 0 ? cleanTreatmentTeeth : undefined,
     treatmentColor: cleanTreatmentColor || undefined,
+    toothTreatments:
+      cleanToothTreatments && cleanToothTreatments.length > 0 ? cleanToothTreatments : undefined,
     lastVisitDate: cleanLastVisit || undefined,
     status,
     createdAt: nowIso,

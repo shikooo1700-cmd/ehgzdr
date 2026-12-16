@@ -1301,6 +1301,10 @@
           "type": "string",
           "maxLength": 20
         },
+        "toothTreatments": {
+          "type": "array",
+          "description": "Recorded dental treatments per FDI tooth (max 100 maps with id, toothFdi, procedure, doctorName, date, optional color, optional notes, optional updatedAt)"
+        },
         "lastVisitDate": {
           "type": "string",
           "maxLength": 20

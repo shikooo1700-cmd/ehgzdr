@@ -38,13 +38,19 @@ import type {
   PatientGeneralProfile,
   PatientSpecialtyFile,
   SpecialtyFileStatus,
+  ToothTreatmentRecord,
   XrayImageItem,
 } from '../types/dental.ts';
 import {
   DEFAULT_TREATMENT_COLOR,
+  DentalChartCanvas2D,
   DentalChartPickerModal,
   DentalSketchMini,
+  TREATMENT_SITE_COLORS,
+  formatTeethToArabicSite,
+  getToothNameEn,
   resolveBookingTeeth,
+  type ToothChartMeta,
 } from './DentalChartPicker.tsx';
 import { StatusText } from './StatusText.tsx';
 
@@ -242,6 +248,7 @@ export interface SavePatientSpecialtyFilePayload {
   treatmentSite?: string;
   treatmentTeeth?: number[];
   treatmentColor?: string;
+  toothTreatments?: ToothTreatmentRecord[];
   lastVisitDate?: string;
   status: SpecialtyFileStatus;
 }
@@ -437,6 +444,17 @@ export function PatientOverview({
   const [savingNationalId, setSavingNationalId] = useState(false);
 
   const [chartModalVisitId, setChartModalVisitId] = useState<string | null>(null);
+  const [inlineDentition, setInlineDentition] = useState<'permanent' | 'primary'>('permanent');
+  const [inspectedToothFdi, setInspectedToothFdi] = useState<number | null>(null);
+  const [toothFormOpen, setToothFormOpen] = useState(false);
+  const [editingToothTreatmentId, setEditingToothTreatmentId] = useState<string | null>(null);
+  const [ttProcedure, setTtProcedure] = useState('');
+  const [ttDoctorName, setTtDoctorName] = useState('');
+  const [ttDate, setTtDate] = useState('');
+  const [ttColor, setTtColor] = useState<string>(DEFAULT_TREATMENT_COLOR);
+  const [ttNotes, setTtNotes] = useState('');
+  const [savingToothTreatment, setSavingToothTreatment] = useState(false);
+  const [confirmDeleteToothTreatmentId, setConfirmDeleteToothTreatmentId] = useState<string | null>(null);
 
   const [uploadingBookingId, setUploadingBookingId] = useState<string | null>(null);
   const [deletingXrayId, setDeletingXrayId] = useState<string | null>(null);
@@ -464,7 +482,25 @@ export function PatientOverview({
     setConfirmDeleteFileId(null);
     setVisitSpecialtyFilter('all');
     setActiveFileTab('general');
+    setInspectedToothFdi(null);
+    setToothFormOpen(false);
+    setEditingToothTreatmentId(null);
+    setConfirmDeleteToothTreatmentId(null);
   }, [selectedKey]);
+
+  useEffect(() => {
+    setInspectedToothFdi(null);
+    setToothFormOpen(false);
+    setEditingToothTreatmentId(null);
+    setConfirmDeleteToothTreatmentId(null);
+  }, [activeFileTab]);
+
+  useEffect(() => {
+    setToothFormOpen(false);
+    setEditingToothTreatmentId(null);
+    setConfirmDeleteToothTreatmentId(null);
+    setSpecialtyChartError('');
+  }, [inspectedToothFdi]);
 
   const doctorNameOptions = useMemo(() => {
     const seen = new Set<string>();
@@ -854,6 +890,107 @@ export function PatientOverview({
       .sort((a, b) => `${b.date} ${b.timeSlot}`.localeCompare(`${a.date} ${a.timeSlot}`));
   }, [activePatient, activeSpecialtyFile, clinicDoctors, currentDoctorSpecialty]);
 
+  const dentalVisitsByTooth = useMemo(() => {
+    const map = new Map<number, PatientBooking[]>();
+    if (!activePatient) return map;
+    const sortedDental = [...activePatient.bookings]
+      .filter((b) => {
+        if (b.status === 'ملغي') return false;
+        const spec = extractBookingSpecialty(b, clinicDoctors, currentDoctorSpecialty);
+        return isDentalSpecialty(spec);
+      })
+      .sort((a, b) => `${b.date} ${b.timeSlot}`.localeCompare(`${a.date} ${a.timeSlot}`));
+
+    for (const visit of sortedDental) {
+      const teeth = resolveBookingTeeth(visit.treatmentSite, visit.treatmentTeeth);
+      for (const fdi of teeth) {
+        const list = map.get(fdi);
+        if (list) {
+          list.push(visit);
+        } else {
+          map.set(fdi, [visit]);
+        }
+      }
+    }
+    return map;
+  }, [activePatient, clinicDoctors, currentDoctorSpecialty]);
+
+  const dentalTreatmentsByTooth = useMemo(() => {
+    const map = new Map<number, ToothTreatmentRecord[]>();
+    if (!activePatient) return map;
+    const allRecords: ToothTreatmentRecord[] = [];
+    for (const file of activePatient.specialtyFiles) {
+      if (!isDentalSpecialty(file.specialty) || !Array.isArray(file.toothTreatments)) continue;
+      for (const rec of file.toothTreatments) {
+        allRecords.push(rec);
+      }
+    }
+    allRecords.sort((a, b) =>
+      `${b.date} ${b.updatedAt || ''}`.localeCompare(`${a.date} ${a.updatedAt || ''}`)
+    );
+    for (const rec of allRecords) {
+      const list = map.get(rec.toothFdi);
+      if (list) {
+        list.push(rec);
+      } else {
+        map.set(rec.toothFdi, [rec]);
+      }
+    }
+    return map;
+  }, [activePatient]);
+
+  const dentalToothMetaByFdi = useMemo(() => {
+    const meta: Record<number, ToothChartMeta> = {};
+    const allTeeth = new Set<number>([
+      ...dentalVisitsByTooth.keys(),
+      ...dentalTreatmentsByTooth.keys(),
+    ]);
+    for (const fdi of allTeeth) {
+      const visits = dentalVisitsByTooth.get(fdi) ?? [];
+      const treatments = dentalTreatmentsByTooth.get(fdi) ?? [];
+      const latestVisit = visits[0];
+      const latestTreatment = treatments[0];
+      const xrayCount = visits.reduce((sum, v) => sum + (v.xrayImages?.length ?? 0), 0);
+      const useTreatmentAsLatest =
+        Boolean(latestTreatment) &&
+        (!latestVisit || latestTreatment.date >= latestVisit.date);
+      const latest = useTreatmentAsLatest ? latestTreatment : latestVisit;
+      if (!latest) continue;
+      meta[fdi] = {
+        color:
+          (useTreatmentAsLatest
+            ? latestTreatment?.color
+            : latestVisit?.treatmentColor) ||
+          latestTreatment?.color ||
+          latestVisit?.treatmentColor ||
+          DEFAULT_TREATMENT_COLOR,
+        visitsCount: treatments.length + visits.length,
+        xrayCount,
+        latestDoctor: useTreatmentAsLatest
+          ? latestTreatment?.doctorName
+          : latestVisit?.doctorName,
+        latestDate: useTreatmentAsLatest ? latestTreatment?.date : latestVisit?.date,
+        latestProcedure: useTreatmentAsLatest
+          ? latestTreatment?.procedure
+          : latestVisit?.procedure,
+      };
+    }
+    return meta;
+  }, [dentalVisitsByTooth, dentalTreatmentsByTooth]);
+
+  useEffect(() => {
+    if (!activeSpecialtyFile || !isDentalSpecialty(activeSpecialtyFile.specialty)) return;
+    const fileTeeth = resolveBookingTeeth(
+      activeSpecialtyFile.treatmentSite,
+      activeSpecialtyFile.treatmentTeeth
+    );
+    const hasPrimary =
+      fileTeeth.some((t) => t >= 51) ||
+      Array.from(dentalVisitsByTooth.keys()).some((t) => t >= 51) ||
+      Array.from(dentalTreatmentsByTooth.keys()).some((t) => t >= 51);
+    setInlineDentition(hasPrimary ? 'primary' : 'permanent');
+  }, [activeSpecialtyFile, dentalVisitsByTooth, dentalTreatmentsByTooth]);
+
   function openGeneralProfileEditor(patient: PatientRecordSummary) {
     const gp = patient.generalProfile;
     setGpName(gp?.patientName || patient.patientName);
@@ -1106,6 +1243,9 @@ export function PatientOverview({
     setSavingSpecialtyFile(true);
     try {
       const includeDentalChart = isDentalSpecialty(resolvedModalSpecialty);
+      const existingFile = editingSpecialtyId
+        ? activePatient.specialtyFiles.find((f) => f.id === editingSpecialtyId)
+        : undefined;
       const saved = await onSavePatientSpecialtyFile({
         id: editingSpecialtyId || undefined,
         patientKey: activePatient.key,
@@ -1113,16 +1253,17 @@ export function PatientOverview({
         patientPhone: activePatient.patientPhone || activePatient.key,
         specialty: resolvedModalSpecialty,
         attendingDoctor: sfAttendingDoctor.trim() || undefined,
-        chiefComplaint: sfChiefComplaint.trim() || undefined,
-        specialtyMetrics: sfMetrics.trim() || undefined,
-        diagnosis: sfDiagnosis.trim() || undefined,
-        treatmentPlan: sfTreatmentPlan.trim() || undefined,
-        prescriptions: sfPrescriptions.trim() || undefined,
-        clinicalNotes: sfClinicalNotes.trim() || undefined,
+        chiefComplaint: includeDentalChart ? undefined : sfChiefComplaint.trim() || undefined,
+        specialtyMetrics: includeDentalChart ? undefined : sfMetrics.trim() || undefined,
+        diagnosis: includeDentalChart ? undefined : sfDiagnosis.trim() || undefined,
+        treatmentPlan: includeDentalChart ? undefined : sfTreatmentPlan.trim() || undefined,
+        prescriptions: includeDentalChart ? undefined : sfPrescriptions.trim() || undefined,
+        clinicalNotes: includeDentalChart ? undefined : sfClinicalNotes.trim() || undefined,
         treatmentSite: includeDentalChart ? sfTreatmentSite.trim() : undefined,
         treatmentTeeth: includeDentalChart ? sfTreatmentTeeth : undefined,
         treatmentColor: includeDentalChart ? sfTreatmentColor : undefined,
-        lastVisitDate: activePatient.lastPreviousVisitDate || todayIso,
+        toothTreatments: includeDentalChart ? existingFile?.toothTreatments : undefined,
+        lastVisitDate: existingFile?.lastVisitDate || activePatient.lastPreviousVisitDate || todayIso,
         status: sfStatus,
       });
       setSpecialtyModalOpen(false);
@@ -1162,6 +1303,7 @@ export function PatientOverview({
         treatmentSite: file.treatmentSite,
         treatmentTeeth: file.treatmentTeeth,
         treatmentColor: file.treatmentColor,
+        toothTreatments: file.toothTreatments,
         lastVisitDate: file.lastVisitDate,
         status: nextStatus,
       });
@@ -1873,48 +2015,122 @@ export function PatientOverview({
           </div>
         ) : (
           <>
-            {/* Patient Header + Summary Metrics + Workspace Tabs */}
+            {/* Sticky Patient Workspace Navigation Bar */}
+            <nav
+              aria-label="أقسام ملف المريض"
+              className="sticky top-20 z-20 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200/90 bg-white/95 px-4 py-3 shadow-sm backdrop-blur-md sm:px-5"
+            >
+              <div
+                role="tablist"
+                aria-label="أقسام ملف المريض"
+                className="flex flex-wrap items-center gap-2"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeFileTab === 'general'}
+                  onClick={() => setActiveFileTab('general')}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    activeFileTab === 'general'
+                      ? 'bg-blue-700 text-white shadow-xs'
+                      : 'bg-slate-50 text-slate-700 ring-1 ring-slate-200/80 hover:bg-slate-100'
+                  }`}
+                >
+                  البيانات العامة والتخصصات
+                </button>
+
+                {activePatient.specialtyFiles.map((file) => {
+                  const tabKey = `spec:${file.id}`;
+                  const isActive = activeFileTab === tabKey;
+                  return (
+                    <button
+                      key={file.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      onClick={() => setActiveFileTab(tabKey)}
+                      className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        isActive
+                          ? 'bg-blue-700 text-white shadow-xs'
+                          : 'bg-slate-50 text-slate-700 ring-1 ring-slate-200/80 hover:bg-slate-100'
+                      }`}
+                    >
+                      ملف {file.specialty}
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeFileTab === 'visits'}
+                  onClick={() => setActiveFileTab('visits')}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    activeFileTab === 'visits'
+                      ? 'bg-blue-700 text-white shadow-xs'
+                      : 'bg-slate-50 text-slate-700 ring-1 ring-slate-200/80 hover:bg-slate-100'
+                  }`}
+                >
+                  سجل التردد والحساب المالي
+                </button>
+              </div>
+
+              {onSavePatientSpecialtyFile && (
+                <button
+                  type="button"
+                  onClick={() => openCreateSpecialtyModal()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-3.5 py-2 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-50 whitespace-nowrap shrink-0"
+                >
+                  <FilePlus2 className="h-3.5 w-3.5" />
+                  <span>إنشاء ملف تخصص</span>
+                </button>
+              )}
+            </nav>
+
+            {/* Patient Header + Summary Metrics */}
             <section className="clinical-surface overflow-hidden rounded-2xl">
-              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 bg-gradient-to-l from-blue-50/40 via-white to-white px-6 py-5">
-                <div className="flex min-w-0 items-center gap-3.5">
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-blue-700 text-sm font-bold text-white shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-gradient-to-l from-blue-50/40 via-white to-white px-4 py-2.5">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-700 text-xs font-bold text-white shadow-xs">
                     {getInitials(activePatient.patientName)}
                   </div>
                   <div className="min-w-0">
-                    <h2 className="truncate font-display text-lg font-bold text-slate-900">
-                      {activePatient.patientName}
-                    </h2>
-                    <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                      <span className="font-mono tabular-nums">{activePatient.patientPhone}</span>
-                      {typeof activePatient.patientAge === 'number' && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="tabular-nums">{activePatient.patientAge} سنة</span>
-                        </>
-                      )}
-                      {activePatient.generalProfile?.gender && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{activePatient.generalProfile.gender}</span>
-                        </>
-                      )}
-                      {activePatient.generalProfile?.bloodType &&
-                        activePatient.generalProfile.bloodType !== 'غير محدد' && (
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                      <h2 className="truncate font-display text-sm font-bold text-slate-900">
+                        {activePatient.patientName}
+                      </h2>
+                      <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                        <span className="font-mono tabular-nums">{activePatient.patientPhone}</span>
+                        {typeof activePatient.patientAge === 'number' && (
                           <>
                             <span aria-hidden="true">·</span>
-                            <span className="font-mono font-semibold text-rose-700">
-                              فصيلة {activePatient.generalProfile.bloodType}
-                            </span>
+                            <span className="tabular-nums">{activePatient.patientAge} سنة</span>
                           </>
                         )}
-                      <span aria-hidden="true">·</span>
-                      <span className="font-medium text-blue-800">
-                        {formatSpecialtyCountLabel(activePatient.specialtyFiles.length)}
-                      </span>
-                    </p>
+                        {activePatient.generalProfile?.gender && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{activePatient.generalProfile.gender}</span>
+                          </>
+                        )}
+                        {activePatient.generalProfile?.bloodType &&
+                          activePatient.generalProfile.bloodType !== 'غير محدد' && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono font-semibold text-rose-700">
+                                فصيلة {activePatient.generalProfile.bloodType}
+                              </span>
+                            </>
+                          )}
+                        <span aria-hidden="true">·</span>
+                        <span className="font-medium text-blue-800">
+                          {formatSpecialtyCountLabel(activePatient.specialtyFiles.length)}
+                        </span>
+                      </p>
+                    </div>
 
-                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                      <IdCard className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <IdCard className="h-3 w-3 shrink-0 text-blue-700" />
                       <span className="text-slate-500">رقم البطاقة:</span>
                       {editingNationalId ? (
                         <form
@@ -1960,12 +2176,12 @@ export function PatientOverview({
                             value={nationalIdInput}
                             onChange={(e) => setNationalIdInput(e.target.value)}
                             placeholder="أدخل رقم البطاقة (١٤ رقم)"
-                            className="w-44 rounded-lg border border-blue-500 bg-white px-2.5 py-1 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:ring-2 focus:ring-blue-600/15"
+                            className="w-40 rounded-lg border border-blue-500 bg-white px-2 py-0.5 text-right font-mono text-[11px] tabular-nums text-slate-900 outline-none focus:ring-2 focus:ring-blue-600/15"
                           />
                           <button
                             type="submit"
                             disabled={savingNationalId}
-                            className="inline-flex items-center gap-1 rounded-lg bg-blue-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+                            className="inline-flex items-center gap-1 rounded-lg bg-blue-700 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
                           >
                             <Check className="h-3 w-3" />
                             <span>{savingNationalId ? 'جاري الحفظ...' : 'حفظ'}</span>
@@ -1973,13 +2189,13 @@ export function PatientOverview({
                           <button
                             type="button"
                             onClick={() => setEditingNationalId(false)}
-                            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap"
+                            className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap"
                           >
                             إلغاء
                           </button>
                         </form>
                       ) : activePatient.patientNationalId ? (
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1">
                           <span className="font-mono font-semibold tabular-nums text-slate-900">
                             {activePatient.patientNationalId}
                           </span>
@@ -1990,7 +2206,7 @@ export function PatientOverview({
                               setEditingNationalId(true);
                             }}
                             aria-label="تعديل رقم البطاقة"
-                            className="rounded p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-blue-700"
+                            className="rounded p-0.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-blue-700"
                           >
                             <Pencil className="h-3 w-3" />
                           </button>
@@ -2011,12 +2227,12 @@ export function PatientOverview({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                   {activePatient.nextVisit && (
                     <button
                       type="button"
                       onClick={() => onOpenWhatsAppReminder(activePatient.nextVisit!, true)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-800 transition-colors hover:bg-sky-100 whitespace-nowrap"
+                      className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-[11px] font-semibold text-sky-800 transition-colors hover:bg-sky-100 whitespace-nowrap"
                     >
                       <MessageCircle className="h-3.5 w-3.5" />
                       <span>واتساب</span>
@@ -2035,7 +2251,7 @@ export function PatientOverview({
                         specialty: activeSpecialtyFile?.specialty,
                       })
                     }
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap"
+                    className="inline-flex items-center gap-1 rounded-lg bg-blue-700 px-3 py-1.5 text-[11px] font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>
@@ -2048,148 +2264,87 @@ export function PatientOverview({
               </div>
 
               <div className="grid grid-cols-1 divide-y divide-slate-200/80 sm:grid-cols-2 lg:grid-cols-4 sm:divide-y-0 sm:divide-x sm:divide-x-reverse">
-                <div className="flex items-center justify-between gap-3 px-6 py-4">
+                <div className="flex items-center justify-between gap-2 px-4 py-2">
                   <div className="min-w-0">
-                    <p className="text-xs text-slate-500">مرات التردد السابقة</p>
-                    <p className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900">
-                      {activePatient.completedVisitsCount}
-                    </p>
-                    <p className="mt-0.5 truncate font-mono text-xs tabular-nums text-slate-500">
-                      {activePatient.lastPreviousVisitDate
-                        ? `آخر زيارة: ${activePatient.lastPreviousVisitDate}`
-                        : 'لم يزر العيادة بعد'}
-                    </p>
+                    <p className="text-[11px] text-slate-500">مرات التردد السابقة</p>
+                    <div className="mt-0.5 flex items-baseline gap-2">
+                      <p className="font-mono text-sm font-bold tabular-nums text-slate-900">
+                        {activePatient.completedVisitsCount}
+                      </p>
+                      <p className="truncate font-mono text-[10px] tabular-nums text-slate-500">
+                        {activePatient.lastPreviousVisitDate
+                          ? `آخر زيارة: ${activePatient.lastPreviousVisitDate}`
+                          : 'لم يزر العيادة بعد'}
+                      </p>
+                    </div>
                   </div>
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
-                    <History className="h-5 w-5" />
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
+                    <History className="h-4 w-4" />
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-3 px-6 py-4">
+                <div className="flex items-center justify-between gap-2 px-4 py-2">
                   <div className="min-w-0">
-                    <p className="text-xs text-slate-500">الزيارات القادمة</p>
-                    <p className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900">
-                      {activePatient.upcomingVisits.length}
-                    </p>
-                    <p className="mt-0.5 truncate font-mono text-xs tabular-nums text-slate-500">
-                      {activePatient.nextVisit
-                        ? `${activePatient.nextVisit.date} · ${activePatient.nextVisit.timeSlot}`
-                        : 'لا توجد زيارات'}
-                    </p>
+                    <p className="text-[11px] text-slate-500">الزيارات القادمة</p>
+                    <div className="mt-0.5 flex items-baseline gap-2">
+                      <p className="font-mono text-sm font-bold tabular-nums text-slate-900">
+                        {activePatient.upcomingVisits.length}
+                      </p>
+                      <p className="truncate font-mono text-[10px] tabular-nums text-slate-500">
+                        {activePatient.nextVisit
+                          ? `${activePatient.nextVisit.date} · ${activePatient.nextVisit.timeSlot}`
+                          : 'لا توجد زيارات'}
+                      </p>
+                    </div>
                   </div>
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-700">
-                    <CalendarClock className="h-5 w-5" />
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-700">
+                    <CalendarClock className="h-4 w-4" />
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-3 px-6 py-4">
+                <div className="flex items-center justify-between gap-2 px-4 py-2">
                   <div className="min-w-0">
-                    <p className="text-xs text-slate-500">إجمالي تكلفة العلاج</p>
-                    <p className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900">
-                      {formatEgp(activePatient.totalTreatmentCost)}
-                    </p>
-                    <p className="mt-0.5 font-mono text-xs tabular-nums text-slate-500">
-                      المدفوع: {formatEgp(activePatient.totalPaidAmount)}
-                    </p>
+                    <p className="text-[11px] text-slate-500">إجمالي تكلفة العلاج</p>
+                    <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2">
+                      <p className="font-mono text-sm font-bold tabular-nums text-slate-900">
+                        {formatEgp(activePatient.totalTreatmentCost)}
+                      </p>
+                      <p className="font-mono text-[10px] tabular-nums text-slate-500">
+                        المدفوع: {formatEgp(activePatient.totalPaidAmount)}
+                      </p>
+                    </div>
                   </div>
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-700">
-                    <Wallet className="h-5 w-5" />
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
+                    <Wallet className="h-4 w-4" />
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-3 px-6 py-4">
+                <div className="flex items-center justify-between gap-2 px-4 py-2">
                   <div className="min-w-0">
-                    <p className="text-xs text-slate-500">الرصيد المتبقي</p>
-                    <p
-                      className={`mt-1 font-mono text-xl font-bold tabular-nums ${
-                        activePatient.outstandingBalance > 0 ? 'text-rose-700' : 'text-sky-700'
-                      }`}
-                    >
-                      {formatEgp(activePatient.outstandingBalance)}
-                    </p>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      {activePatient.outstandingBalance > 0 ? 'مستحق السداد' : 'خالص السداد'}
-                    </p>
+                    <p className="text-[11px] text-slate-500">الرصيد المتبقي</p>
+                    <div className="mt-0.5 flex items-baseline gap-2">
+                      <p
+                        className={`font-mono text-sm font-bold tabular-nums ${
+                          activePatient.outstandingBalance > 0 ? 'text-rose-700' : 'text-sky-700'
+                        }`}
+                      >
+                        {formatEgp(activePatient.outstandingBalance)}
+                      </p>
+                      <p className="text-[10px] text-slate-500">
+                        {activePatient.outstandingBalance > 0 ? 'مستحق السداد' : 'خالص السداد'}
+                      </p>
+                    </div>
                   </div>
                   <div
-                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
                       activePatient.outstandingBalance > 0
                         ? 'bg-rose-50 text-rose-700'
                         : 'bg-sky-50 text-sky-700'
                     }`}
                   >
-                    <CreditCard className="h-5 w-5" />
+                    <CreditCard className="h-4 w-4" />
                   </div>
                 </div>
-              </div>
-
-              {/* Integrated Workspace Tabs Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/80 bg-slate-50/75 px-6 py-3">
-                <div
-                  role="tablist"
-                  aria-label="أقسام ملف المريض"
-                  className="flex flex-wrap items-center gap-2"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeFileTab === 'general'}
-                    onClick={() => setActiveFileTab('general')}
-                    className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                      activeFileTab === 'general'
-                        ? 'bg-blue-700 text-white shadow-xs'
-                        : 'bg-white text-slate-700 ring-1 ring-slate-200/80 hover:bg-slate-100'
-                    }`}
-                  >
-                    البيانات العامة والتخصصات
-                  </button>
-
-                  {activePatient.specialtyFiles.map((file) => {
-                    const tabKey = `spec:${file.id}`;
-                    const isActive = activeFileTab === tabKey;
-                    return (
-                      <button
-                        key={file.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={isActive}
-                        onClick={() => setActiveFileTab(tabKey)}
-                        className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                          isActive
-                            ? 'bg-blue-700 text-white shadow-xs'
-                            : 'bg-white text-slate-700 ring-1 ring-slate-200/80 hover:bg-slate-100'
-                        }`}
-                      >
-                        ملف {file.specialty}
-                      </button>
-                    );
-                  })}
-
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeFileTab === 'visits'}
-                    onClick={() => setActiveFileTab('visits')}
-                    className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                      activeFileTab === 'visits'
-                        ? 'bg-blue-700 text-white shadow-xs'
-                        : 'bg-white text-slate-700 ring-1 ring-slate-200/80 hover:bg-slate-100'
-                    }`}
-                  >
-                    سجل التردد والحساب المالي
-                  </button>
-                </div>
-
-                {onSavePatientSpecialtyFile && (
-                  <button
-                    type="button"
-                    onClick={() => openCreateSpecialtyModal()}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-3.5 py-2 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-50 whitespace-nowrap shrink-0"
-                  >
-                    <FilePlus2 className="h-3.5 w-3.5" />
-                    <span>إنشاء ملف تخصص</span>
-                  </button>
-                )}
               </div>
             </section>
 
@@ -2214,22 +2369,17 @@ export function PatientOverview({
             {activeFileTab === 'general' && (
               <>
                 <section className="clinical-surface overflow-hidden rounded-2xl">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-6 py-4">
-                    <div>
-                      <h3 className="font-display text-sm font-bold text-slate-900">
-                        البيانات العامة للمريض والتاريخ الطبي الأساسي
-                      </h3>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        البيانات المشتركة التي يطلع عليها كل تخصص طبي قبل بدء الكشف
-                      </p>
-                    </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 px-4 py-2">
+                    <h3 className="font-display text-xs font-bold text-slate-900">
+                      البيانات العامة للمريض والتاريخ الطبي الأساسي
+                    </h3>
                     {onSavePatientProfile && !editingGeneralProfile && (
                       <button
                         type="button"
                         onClick={() => openGeneralProfileEditor(activePatient)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-blue-600 hover:text-blue-800 whitespace-nowrap"
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:border-blue-600 hover:text-blue-800 whitespace-nowrap"
                       >
-                        <Pencil className="h-3.5 w-3.5" />
+                        <Pencil className="h-3 w-3" />
                         <span>
                           {activePatient.generalProfile
                             ? 'تعديل البيانات العامة'
@@ -2420,83 +2570,95 @@ export function PatientOverview({
                       </div>
                     </form>
                   ) : (
-                    <div className="divide-y divide-slate-200/80">
-                      <div className="grid grid-cols-1 gap-x-8 gap-y-5 px-6 py-5 sm:grid-cols-2 lg:grid-cols-3">
-                        <div>
-                          <p className="text-[11px] font-semibold text-slate-500">الاسم الكامل</p>
-                          <p className="mt-1.5 text-xs font-bold text-slate-900">
+                    <div className="px-4 py-2.5 text-[11px] leading-relaxed text-slate-700">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <span>
+                          <span className="text-slate-500">الاسم: </span>
+                          <strong className="font-bold text-slate-900">
                             {activePatient.generalProfile?.patientName || activePatient.patientName}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[11px] font-semibold text-slate-500">رقم الهاتف</p>
-                          <p className="mt-1.5 font-mono text-xs font-semibold tabular-nums text-slate-900">
+                          </strong>
+                        </span>
+                        <span className="text-slate-300" aria-hidden="true">·</span>
+                        <span>
+                          <span className="text-slate-500">الهاتف: </span>
+                          <span className="font-mono font-semibold tabular-nums text-slate-900">
                             {activePatient.generalProfile?.patientPhone || activePatient.patientPhone}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[11px] font-semibold text-slate-500">السن والنوع</p>
-                          <p className="mt-1.5 text-xs font-semibold text-slate-800">
+                          </span>
+                        </span>
+                        <span className="text-slate-300" aria-hidden="true">·</span>
+                        <span>
+                          <span className="text-slate-500">السن والنوع: </span>
+                          <span className="font-semibold text-slate-800">
                             {typeof activePatient.patientAge === 'number'
                               ? `${activePatient.patientAge} سنة`
                               : 'غير مسجل'}
                             {activePatient.generalProfile?.gender
-                              ? ` · ${activePatient.generalProfile.gender}`
+                              ? ` / ${activePatient.generalProfile.gender}`
                               : ''}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[11px] font-semibold text-slate-500">فصيلة الدم</p>
-                          <p className="mt-1.5 font-mono text-xs font-bold text-slate-900">
+                          </span>
+                        </span>
+                        <span className="text-slate-300" aria-hidden="true">·</span>
+                        <span>
+                          <span className="text-slate-500">فصيلة الدم: </span>
+                          <span className="font-mono font-bold text-slate-900">
                             {activePatient.generalProfile?.bloodType || 'غير محدد'}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[11px] font-semibold text-slate-500">الرقم القومي</p>
-                          <p className="mt-1.5 font-mono text-xs tabular-nums text-slate-800">
+                          </span>
+                        </span>
+                        <span className="text-slate-300" aria-hidden="true">·</span>
+                        <span>
+                          <span className="text-slate-500">الرقم القومي: </span>
+                          <span className="font-mono tabular-nums text-slate-800">
                             {activePatient.patientNationalId || 'غير مسجل'}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[11px] font-semibold text-slate-500">جهة الطوارئ</p>
-                          <p className="mt-1.5 text-xs text-slate-800">
+                          </span>
+                        </span>
+                        <span className="text-slate-300" aria-hidden="true">·</span>
+                        <span>
+                          <span className="text-slate-500">الطوارئ: </span>
+                          <span className="text-slate-800">
                             {activePatient.generalProfile?.emergencyContact || 'غير مسجلة'}
-                          </p>
-                        </div>
+                          </span>
+                        </span>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-x-8 gap-y-5 px-6 py-5 md:grid-cols-3">
-                        <div>
-                          <p className="text-[11px] font-semibold text-slate-500">
-                            الحساسية الدوائية / الغذائية
-                          </p>
-                          <p className="mt-1.5 text-xs leading-relaxed text-slate-800">
-                            {activePatient.generalProfile?.allergies || 'لا توجد بيانات مسجلة'}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[11px] font-semibold text-slate-500">الأمراض المزمنة</p>
-                          <p className="mt-1.5 text-xs leading-relaxed text-slate-800">
-                            {activePatient.generalProfile?.chronicDiseases || 'لا توجد بيانات مسجلة'}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[11px] font-semibold text-slate-500">
-                            الأدوية الحالية المستمرة
-                          </p>
-                          <p className="mt-1.5 text-xs leading-relaxed text-slate-800">
-                            {activePatient.generalProfile?.currentMedications ||
-                              'لا توجد أدوية مسجلة'}
-                          </p>
-                        </div>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-slate-100 pt-1.5">
+                        <span>
+                          <span className="text-slate-500">الحساسية: </span>
+                          <span
+                            className={
+                              activePatient.generalProfile?.allergies
+                                ? 'font-semibold text-rose-700'
+                                : 'text-slate-600'
+                            }
+                          >
+                            {activePatient.generalProfile?.allergies || 'لا توجد'}
+                          </span>
+                        </span>
+                        <span className="text-slate-300" aria-hidden="true">·</span>
+                        <span>
+                          <span className="text-slate-500">الأمراض المزمنة: </span>
+                          <span className="text-slate-800">
+                            {activePatient.generalProfile?.chronicDiseases || 'لا توجد'}
+                          </span>
+                        </span>
+                        <span className="text-slate-300" aria-hidden="true">·</span>
+                        <span>
+                          <span className="text-slate-500">الأدوية المستمرة: </span>
+                          <span className="text-slate-800">
+                            {activePatient.generalProfile?.currentMedications || 'لا توجد'}
+                          </span>
+                        </span>
+                        {activePatient.generalProfile?.generalNotes && (
+                          <>
+                            <span className="text-slate-300" aria-hidden="true">·</span>
+                            <span>
+                              <span className="text-slate-500">ملاحظات: </span>
+                              <span className="text-slate-800">
+                                {activePatient.generalProfile.generalNotes}
+                              </span>
+                            </span>
+                          </>
+                        )}
                       </div>
-
-                      {activePatient.generalProfile?.generalNotes && (
-                        <div className="px-6 py-4 text-xs leading-relaxed text-slate-700">
-                          <span className="font-semibold text-slate-900">ملاحظات عامة: </span>
-                          {activePatient.generalProfile.generalNotes}
-                        </div>
-                      )}
                     </div>
                   )}
                 </section>
@@ -2742,71 +2904,35 @@ export function PatientOverview({
                   {(activePatient.generalProfile?.allergies ||
                     activePatient.generalProfile?.chronicDiseases ||
                     activePatient.generalProfile?.bloodType) && (
-                    <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5 border-b border-slate-200/80 bg-slate-50/65 px-6 py-3 text-xs text-slate-600">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-200/80 bg-slate-50/65 px-4 py-1.5 text-[11px] text-slate-600">
                       <span className="font-semibold text-slate-900">ملخص البيانات العامة:</span>
                       {activePatient.generalProfile?.bloodType &&
                         activePatient.generalProfile.bloodType !== 'غير محدد' && (
                           <span>فصيلة الدم: {activePatient.generalProfile.bloodType}</span>
                         )}
                       {activePatient.generalProfile?.allergies && (
-                        <span className="text-rose-700">
-                          الحساسية: {activePatient.generalProfile.allergies}
-                        </span>
+                        <>
+                          {activePatient.generalProfile?.bloodType &&
+                            activePatient.generalProfile.bloodType !== 'غير محدد' && (
+                              <span className="text-slate-300" aria-hidden="true">·</span>
+                            )}
+                          <span className="font-semibold text-rose-700">
+                            الحساسية: {activePatient.generalProfile.allergies}
+                          </span>
+                        </>
                       )}
                       {activePatient.generalProfile?.chronicDiseases && (
-                        <span>الأمراض المزمنة: {activePatient.generalProfile.chronicDiseases}</span>
+                        <>
+                          {(activePatient.generalProfile?.allergies ||
+                            (activePatient.generalProfile?.bloodType &&
+                              activePatient.generalProfile.bloodType !== 'غير محدد')) && (
+                            <span className="text-slate-300" aria-hidden="true">·</span>
+                          )}
+                          <span>الأمراض المزمنة: {activePatient.generalProfile.chronicDiseases}</span>
+                        </>
                       )}
                     </div>
                   )}
-
-                  <div className="grid grid-cols-1 divide-y divide-slate-200/80 md:grid-cols-2 md:divide-x md:divide-y-0 md:divide-x-reverse">
-                    <div className="space-y-5 p-6">
-                      <div>
-                        <p className="text-[11px] font-semibold text-slate-500">الشكوى الرئيسية</p>
-                        <p className="mt-1.5 text-xs leading-relaxed text-slate-900">
-                          {activeSpecialtyFile.chiefComplaint || 'لم تُسجّل الشكوى الرئيسية بعد.'}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[11px] font-semibold text-slate-500">
-                          {getSpecialtyFieldHints(activeSpecialtyFile.specialty).metricsLabel}
-                        </p>
-                        <p className="mt-1.5 text-xs leading-relaxed text-slate-900">
-                          {activeSpecialtyFile.specialtyMetrics ||
-                            'لم تُسجّل قياسات أو فحوصات التخصص بعد.'}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[11px] font-semibold text-slate-500">التشخيص الطبي</p>
-                        <p className="mt-1.5 text-xs font-semibold leading-relaxed text-slate-900">
-                          {activeSpecialtyFile.diagnosis || 'لم يُسجّل التشخيص بعد.'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="space-y-5 p-6">
-                      <div>
-                        <p className="text-[11px] font-semibold text-slate-500">الخطة العلاجية</p>
-                        <p className="mt-1.5 text-xs leading-relaxed text-slate-900">
-                          {activeSpecialtyFile.treatmentPlan || 'لم تُسجّل الخطة العلاجية بعد.'}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[11px] font-semibold text-slate-500">
-                          الروشتة والأدوية الموصوفة
-                        </p>
-                        <p className="mt-1.5 whitespace-pre-line text-xs leading-relaxed text-slate-900">
-                          {activeSpecialtyFile.prescriptions || 'لم تُكتب روشتة دوائية بعد.'}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[11px] font-semibold text-slate-500">ملاحظات المتابعة</p>
-                        <p className="mt-1.5 text-xs leading-relaxed text-slate-700">
-                          {activeSpecialtyFile.clinicalNotes || 'لا توجد ملاحظات إضافية.'}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
 
                   {isDentalSpecialty(activeSpecialtyFile.specialty) && (() => {
                     const fileTeeth = resolveBookingTeeth(
@@ -2815,65 +2941,869 @@ export function PatientOverview({
                     );
                     const fileColor =
                       activeSpecialtyFile.treatmentColor || DEFAULT_TREATMENT_COLOR;
+                    const existingToothTreatments = activeSpecialtyFile.toothTreatments ?? [];
+                    const chartHighlightedTeeth = Array.from(
+                      new Set([
+                        ...fileTeeth,
+                        ...existingToothTreatments.map((t) => t.toothFdi),
+                      ])
+                    ).sort((a, b) => a - b);
+                    const inspectedVisits =
+                      inspectedToothFdi !== null
+                        ? dentalVisitsByTooth.get(inspectedToothFdi) ?? []
+                        : [];
+                    const inspectedToothTreatments =
+                      inspectedToothFdi !== null
+                        ? existingToothTreatments
+                            .filter((t) => t.toothFdi === inspectedToothFdi)
+                            .sort((a, b) =>
+                              `${b.date} ${b.updatedAt || ''}`.localeCompare(
+                                `${a.date} ${a.updatedAt || ''}`
+                              )
+                            )
+                        : [];
+                    const isInspectedMarked =
+                      inspectedToothFdi !== null &&
+                      chartHighlightedTeeth.includes(inspectedToothFdi);
+                    const totalToothEntries =
+                      inspectedToothTreatments.length + inspectedVisits.length;
+
+                    const openNewToothTreatmentForm = (fdi: number) => {
+                      setEditingToothTreatmentId(null);
+                      setTtProcedure('');
+                      setTtDoctorName(
+                        activeSpecialtyFile.attendingDoctor ||
+                          doctorNameOptions[0] ||
+                          activePatient.primaryDoctor ||
+                          ''
+                      );
+                      setTtDate(todayIso);
+                      setTtColor(dentalToothMetaByFdi[fdi]?.color || fileColor);
+                      setTtNotes('');
+                      setSpecialtyChartError('');
+                      setToothFormOpen(true);
+                    };
+
+                    const openEditToothTreatmentForm = (rec: ToothTreatmentRecord) => {
+                      setEditingToothTreatmentId(rec.id);
+                      setTtProcedure(rec.procedure);
+                      setTtDoctorName(rec.doctorName);
+                      setTtDate(rec.date || todayIso);
+                      setTtColor(rec.color || fileColor);
+                      setTtNotes(rec.notes || '');
+                      setSpecialtyChartError('');
+                      setConfirmDeleteToothTreatmentId(null);
+                      setToothFormOpen(true);
+                    };
+
+                    const handleSaveToothTreatment = async (e: FormEvent) => {
+                      e.preventDefault();
+                      if (!onSavePatientSpecialtyFile || inspectedToothFdi === null) return;
+                      const cleanProc = ttProcedure.trim();
+                      if (!cleanProc) {
+                        setSpecialtyChartError('يُرجى كتابة العلاج أو الإجراء الذي تم في السن.');
+                        return;
+                      }
+                      const cleanDoctor =
+                        ttDoctorName.trim() ||
+                        activeSpecialtyFile.attendingDoctor ||
+                        doctorNameOptions[0] ||
+                        'طبيب العيادة';
+                      const cleanDate = ttDate.trim() || todayIso;
+                      const nowIso = new Date().toISOString();
+
+                      const nextTreatments: ToothTreatmentRecord[] = editingToothTreatmentId
+                        ? existingToothTreatments.map((item) =>
+                            item.id === editingToothTreatmentId
+                              ? {
+                                  ...item,
+                                  procedure: cleanProc,
+                                  doctorName: cleanDoctor,
+                                  date: cleanDate,
+                                  color: ttColor,
+                                  notes: ttNotes.trim() || undefined,
+                                  updatedAt: nowIso,
+                                }
+                              : item
+                          )
+                        : [
+                            {
+                              id: `tt-${inspectedToothFdi}-${Date.now()}`,
+                              toothFdi: inspectedToothFdi,
+                              procedure: cleanProc,
+                              doctorName: cleanDoctor,
+                              date: cleanDate,
+                              color: ttColor,
+                              notes: ttNotes.trim() || undefined,
+                              updatedAt: nowIso,
+                            },
+                            ...existingToothTreatments,
+                          ];
+
+                      const nextTeeth = fileTeeth.includes(inspectedToothFdi)
+                        ? fileTeeth
+                        : [...fileTeeth, inspectedToothFdi].sort((a, b) => a - b);
+                      const nextLastVisit =
+                        !activeSpecialtyFile.lastVisitDate ||
+                        cleanDate >= activeSpecialtyFile.lastVisitDate
+                          ? cleanDate
+                          : activeSpecialtyFile.lastVisitDate;
+
+                      setSavingToothTreatment(true);
+                      setSpecialtyChartError('');
+                      try {
+                        await onSavePatientSpecialtyFile({
+                          id: activeSpecialtyFile.id,
+                          patientKey: activeSpecialtyFile.patientKey,
+                          patientName: activeSpecialtyFile.patientName,
+                          patientPhone: activeSpecialtyFile.patientPhone,
+                          specialty: activeSpecialtyFile.specialty,
+                          fileCode: activeSpecialtyFile.fileCode,
+                          attendingDoctor: activeSpecialtyFile.attendingDoctor,
+                          treatmentSite: formatTeethToArabicSite(nextTeeth),
+                          treatmentTeeth: nextTeeth,
+                          treatmentColor: ttColor || fileColor,
+                          toothTreatments: nextTreatments,
+                          lastVisitDate: nextLastVisit,
+                          status: activeSpecialtyFile.status,
+                        });
+                        setToothFormOpen(false);
+                        setEditingToothTreatmentId(null);
+                        setSpecialtyNotice(
+                          editingToothTreatmentId
+                            ? `تم تعديل العلاج المسجل للسن #${inspectedToothFdi} بنجاح.`
+                            : `تم تسجيل العلاج للسن #${inspectedToothFdi} بنجاح.`
+                        );
+                      } catch (err) {
+                        setSpecialtyChartError(
+                          err instanceof Error ? err.message : 'تعذر حفظ علاج السن.'
+                        );
+                      } finally {
+                        setSavingToothTreatment(false);
+                      }
+                    };
+
+                    const handleDeleteToothTreatment = async (recordId: string) => {
+                      if (!onSavePatientSpecialtyFile || inspectedToothFdi === null) return;
+                      const nextTreatments = existingToothTreatments.filter(
+                        (item) => item.id !== recordId
+                      );
+                      setSavingToothTreatment(true);
+                      setSpecialtyChartError('');
+                      try {
+                        await onSavePatientSpecialtyFile({
+                          id: activeSpecialtyFile.id,
+                          patientKey: activeSpecialtyFile.patientKey,
+                          patientName: activeSpecialtyFile.patientName,
+                          patientPhone: activeSpecialtyFile.patientPhone,
+                          specialty: activeSpecialtyFile.specialty,
+                          fileCode: activeSpecialtyFile.fileCode,
+                          attendingDoctor: activeSpecialtyFile.attendingDoctor,
+                          treatmentSite: formatTeethToArabicSite(fileTeeth),
+                          treatmentTeeth: fileTeeth,
+                          treatmentColor: fileColor,
+                          toothTreatments: nextTreatments,
+                          lastVisitDate: activeSpecialtyFile.lastVisitDate,
+                          status: activeSpecialtyFile.status,
+                        });
+                        setConfirmDeleteToothTreatmentId(null);
+                        if (editingToothTreatmentId === recordId) {
+                          setToothFormOpen(false);
+                          setEditingToothTreatmentId(null);
+                        }
+                        setSpecialtyNotice(`تم حذف سجل العلاج للسن #${inspectedToothFdi}.`);
+                      } catch (err) {
+                        setSpecialtyChartError(
+                          err instanceof Error ? err.message : 'تعذر حذف سجل العلاج.'
+                        );
+                      } finally {
+                        setSavingToothTreatment(false);
+                      }
+                    };
+
+                    const handleToggleToothMark = async (fdi: number) => {
+                      if (!onSavePatientSpecialtyFile) return;
+                      const nextTeeth = fileTeeth.includes(fdi)
+                        ? fileTeeth.filter((t) => t !== fdi)
+                        : [...fileTeeth, fdi].sort((a, b) => a - b);
+                      setSpecialtyChartError('');
+                      try {
+                        await onSavePatientSpecialtyFile({
+                          id: activeSpecialtyFile.id,
+                          patientKey: activeSpecialtyFile.patientKey,
+                          patientName: activeSpecialtyFile.patientName,
+                          patientPhone: activeSpecialtyFile.patientPhone,
+                          specialty: activeSpecialtyFile.specialty,
+                          fileCode: activeSpecialtyFile.fileCode,
+                          attendingDoctor: activeSpecialtyFile.attendingDoctor,
+                          treatmentSite: formatTeethToArabicSite(nextTeeth),
+                          treatmentTeeth: nextTeeth,
+                          treatmentColor: fileColor,
+                          toothTreatments: existingToothTreatments,
+                          lastVisitDate: activeSpecialtyFile.lastVisitDate,
+                          status: activeSpecialtyFile.status,
+                        });
+                        setSpecialtyNotice(
+                          fileTeeth.includes(fdi)
+                            ? `تمت إزالة السن #${fdi} من مخطط الأسنان.`
+                            : `تم تحديد السن #${fdi} على مخطط الأسنان.`
+                        );
+                      } catch (err) {
+                        setSpecialtyChartError(
+                          err instanceof Error ? err.message : 'تعذر تحديث مخطط الأسنان.'
+                        );
+                      }
+                    };
+
                     return (
-                      <div className="border-t border-slate-200/80 bg-slate-50/55 px-6 py-5">
-                        <div className="flex flex-wrap items-center justify-between gap-5">
-                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-4">
-                            <DentalSketchMini teeth={fileTeeth} color={fileColor} />
-                            <div className="min-w-0 flex-1 space-y-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <h4 className="font-display text-xs font-bold uppercase tracking-wide text-slate-900">
-                                  Dental Chart — مخطط الأسنان التفاعلي
-                                </h4>
-                                {fileTeeth.length > 0 && (
-                                  <span
-                                    className="inline-block h-2.5 w-2.5 rounded-full border border-white shadow-xs"
-                                    style={{ backgroundColor: fileColor }}
-                                    aria-hidden="true"
-                                  />
-                                )}
-                              </div>
-                              <p className="text-xs leading-relaxed text-slate-700">
-                                {activeSpecialtyFile.treatmentSite
-                                  ? activeSpecialtyFile.treatmentSite
-                                  : fileTeeth.length > 0
-                                    ? `تم تحديد ${fileTeeth.length} سن على المخطط`
-                                    : 'لم يتم تحديد أسنان أو مواضع علاج على مخطط الأسنان بعد.'}
-                              </p>
-                              {fileTeeth.length > 0 && (
-                                <p className="font-mono text-[11px] font-semibold tabular-nums text-blue-800" dir="ltr">
-                                  FDI: {fileTeeth.map((t) => `#${t}`).join('  ')}
-                                </p>
-                              )}
-                              {specialtyChartError && (
-                                <p className="text-[11px] font-medium text-rose-700">
-                                  {specialtyChartError}
-                                </p>
+                      <div className="space-y-4 bg-slate-50/45 px-5 py-5 sm:px-6">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h4 className="font-display text-sm font-bold text-slate-900">
+                                مخطط الأسنان التفاعلي — Dental Chart
+                              </h4>
+                              {chartHighlightedTeeth.length > 0 && (
+                                <span
+                                  className="inline-block h-2.5 w-2.5 rounded-full border border-white shadow-xs"
+                                  style={{ backgroundColor: fileColor }}
+                                  aria-hidden="true"
+                                />
                               )}
                             </div>
+                            <p className="text-xs text-slate-500">
+                              {activeSpecialtyFile.treatmentSite
+                                ? activeSpecialtyFile.treatmentSite
+                                : 'اضغط على أي سن لتسجيل العلاج الذي تم به أو تعديله ومعاينة الطبيب وتاريخ العلاج والأشعة'}
+                            </p>
                           </div>
 
-                          {onSavePatientSpecialtyFile && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSpecialtyChartError('');
-                                setSpecialtyViewChartOpen(true);
-                              }}
-                              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
-                            >
-                              <Scan className="h-3.5 w-3.5" />
-                              <span>
-                                {fileTeeth.length > 0
-                                  ? 'تعديل Dental Chart'
-                                  : 'تحديد على Dental Chart'}
-                              </span>
-                            </button>
-                          )}
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <div className="flex items-center gap-1 rounded-xl bg-slate-200/70 p-1">
+                              <button
+                                type="button"
+                                onClick={() => setInlineDentition('permanent')}
+                                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                                  inlineDentition === 'permanent'
+                                    ? 'bg-white text-slate-900 shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                دائمة (32)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setInlineDentition('primary')}
+                                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                                  inlineDentition === 'primary'
+                                    ? 'bg-white text-slate-900 shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                لبنية (20)
+                              </button>
+                            </div>
+
+                            {onSavePatientSpecialtyFile && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSpecialtyChartError('');
+                                  setSpecialtyViewChartOpen(true);
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap"
+                              >
+                                <Scan className="h-3.5 w-3.5" />
+                                <span>تعديل المخطط والألوان</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
+
+                        {specialtyChartError && (
+                          <p className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-700">
+                            {specialtyChartError}
+                          </p>
+                        )}
+
+                        <DentalChartCanvas2D
+                          dentition={inlineDentition}
+                          selectedTeeth={chartHighlightedTeeth}
+                          selectedColor={fileColor}
+                          inspectedFdi={inspectedToothFdi}
+                          toothMetaByFdi={dentalToothMetaByFdi}
+                          onToothClick={(fdi) =>
+                            setInspectedToothFdi((prev) => (prev === fdi ? null : fdi))
+                          }
+                        />
+
+                        {/* Tooth Clinical Details, Treatment Recorder & X-Rays Card */}
+                        {inspectedToothFdi !== null && (
+                          <div className="rounded-2xl border border-blue-200/90 bg-white p-4 shadow-xs sm:p-5">
+                            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 pb-3.5">
+                              <div className="flex flex-wrap items-center gap-2.5">
+                                <span className="inline-flex h-8 min-w-8 items-center justify-center rounded-xl bg-blue-700 px-2 font-mono text-xs font-bold text-white tabular-nums">
+                                  #{inspectedToothFdi}
+                                </span>
+                                <div>
+                                  <h5
+                                    dir="ltr"
+                                    className="text-right font-display text-sm font-bold text-slate-900"
+                                  >
+                                    {getToothNameEn(inspectedToothFdi)}
+                                  </h5>
+                                  <p className="text-[11px] text-slate-500">
+                                    {totalToothEntries > 0
+                                      ? `${totalToothEntries} ${
+                                          totalToothEntries === 1 ? 'علاج مسجل' : 'علاجات مسجلة'
+                                        }`
+                                      : isInspectedMarked
+                                        ? 'محدد في خطة علاج ملف الأسنان'
+                                        : 'لا توجد علاجات مسجلة لهذا السن حتى الآن'}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                {onSavePatientSpecialtyFile && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openNewToothTreatmentForm(inspectedToothFdi)}
+                                    className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap"
+                                  >
+                                    <Plus className="h-3.5 w-3.5" />
+                                    <span>تسجيل علاج للسن</span>
+                                  </button>
+                                )}
+
+                                {onSavePatientSpecialtyFile && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleToggleToothMark(inspectedToothFdi)}
+                                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                                      isInspectedMarked
+                                        ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                                        : 'border-slate-200 bg-white text-slate-700 hover:border-blue-600 hover:text-blue-800'
+                                    }`}
+                                  >
+                                    <span>
+                                      {isInspectedMarked
+                                        ? 'إزالة من المخطط'
+                                        : 'تحديد السن على المخطط'}
+                                    </span>
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={() => setInspectedToothFdi(null)}
+                                  aria-label="إغلاق تفاصيل السن"
+                                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                                >
+                                  <X className="h-4 w-4" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {toothFormOpen && onSavePatientSpecialtyFile && (
+                              <form
+                                onSubmit={handleSaveToothTreatment}
+                                className="mt-4 space-y-3 rounded-xl border border-blue-200 bg-blue-50/35 p-4"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <h6 className="text-xs font-bold text-slate-900">
+                                    {editingToothTreatmentId
+                                      ? `تعديل العلاج المسجل للسن #${inspectedToothFdi}`
+                                      : `تسجيل علاج جديد للسن #${inspectedToothFdi}`}
+                                  </h6>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setToothFormOpen(false);
+                                      setEditingToothTreatmentId(null);
+                                    }}
+                                    className="text-[11px] font-semibold text-slate-500 hover:text-slate-800"
+                                  >
+                                    إغلاق
+                                  </button>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {[
+                                    'فحص وتشخيص',
+                                    'حشو كومبوزيت',
+                                    'علاج عصب (جذور)',
+                                    'تاج / تركيبة',
+                                    'خلع',
+                                    'زراعة',
+                                    'تنظيف وتلميع',
+                                  ].map((preset) => (
+                                    <button
+                                      key={preset}
+                                      type="button"
+                                      onClick={() => setTtProcedure(preset)}
+                                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                                        ttProcedure === preset
+                                          ? 'border-blue-600 bg-blue-700 text-white'
+                                          : 'border-slate-200 bg-white text-slate-700 hover:border-blue-400 hover:text-blue-800'
+                                      }`}
+                                    >
+                                      {preset}
+                                    </button>
+                                  ))}
+                                </div>
+
+                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                                  <div className="sm:col-span-1">
+                                    <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                                      العلاج الذي تم في السن *
+                                    </label>
+                                    <input
+                                      type="text"
+                                      required
+                                      maxLength={200}
+                                      value={ttProcedure}
+                                      onChange={(e) => setTtProcedure(e.target.value)}
+                                      placeholder="مثال: حشو عصب + تركيب دعامة"
+                                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                                    />
+                                  </div>
+
+                                  <div>
+                                    <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                                      الطبيب المعالج
+                                    </label>
+                                    {doctorNameOptions.length > 0 ? (
+                                      <select
+                                        value={ttDoctorName}
+                                        onChange={(e) => setTtDoctorName(e.target.value)}
+                                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                                      >
+                                        {ttDoctorName &&
+                                          !doctorNameOptions.includes(ttDoctorName) && (
+                                            <option value={ttDoctorName}>{ttDoctorName}</option>
+                                          )}
+                                        {doctorNameOptions.map((docOpt) => (
+                                          <option key={docOpt} value={docOpt}>
+                                            {docOpt}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    ) : (
+                                      <input
+                                        type="text"
+                                        maxLength={140}
+                                        value={ttDoctorName}
+                                        onChange={(e) => setTtDoctorName(e.target.value)}
+                                        placeholder="اسم الطبيب"
+                                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                                      />
+                                    )}
+                                  </div>
+
+                                  <div>
+                                    <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                                      تاريخ العلاج
+                                    </label>
+                                    <input
+                                      type="date"
+                                      value={ttDate}
+                                      onChange={(e) => setTtDate(e.target.value)}
+                                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                  <div>
+                                    <span className="mb-1 block text-[11px] font-semibold text-slate-700">
+                                      لون التمييز على المخطط
+                                    </span>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      {TREATMENT_SITE_COLORS.map((swatch) => {
+                                        const isPicked = ttColor === swatch.hex;
+                                        return (
+                                          <button
+                                            key={swatch.hex}
+                                            type="button"
+                                            onClick={() => setTtColor(swatch.hex)}
+                                            title={swatch.label}
+                                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                                              isPicked
+                                                ? 'border-slate-900 bg-slate-900 text-white'
+                                                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400'
+                                            }`}
+                                          >
+                                            <span
+                                              className="h-2.5 w-2.5 rounded-full border border-white/60"
+                                              style={{ backgroundColor: swatch.hex }}
+                                            />
+                                            <span>{swatch.label.split('·')[1]?.trim() || swatch.label}</span>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+
+                                  <div>
+                                    <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                                      ملاحظات (اختياري)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      maxLength={500}
+                                      value={ttNotes}
+                                      onChange={(e) => setTtNotes(e.target.value)}
+                                      placeholder="أي تفاصيل إضافية حول العلاج أو المتابعة..."
+                                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center justify-end gap-2 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setToothFormOpen(false);
+                                      setEditingToothTreatmentId(null);
+                                    }}
+                                    className="rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                  >
+                                    إلغاء
+                                  </button>
+                                  <button
+                                    type="submit"
+                                    disabled={savingToothTreatment}
+                                    className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+                                  >
+                                    <Check className="h-3.5 w-3.5" />
+                                    <span>
+                                      {savingToothTreatment
+                                        ? 'جاري الحفظ...'
+                                        : editingToothTreatmentId
+                                          ? 'حفظ التعديلات'
+                                          : 'حفظ العلاج'}
+                                    </span>
+                                  </button>
+                                </div>
+                              </form>
+                            )}
+
+                            {inspectedToothTreatments.length > 0 && (
+                              <div className="mt-4 space-y-2.5">
+                                {inspectedToothTreatments.map((rec) => {
+                                  const docName = rec.doctorName.split('—')[0].trim() || 'غير محدد';
+                                  const weekday = getArabicWeekday(rec.date);
+                                  const isConfirmingDel = confirmDeleteToothTreatmentId === rec.id;
+
+                                  return (
+                                    <div
+                                      key={rec.id}
+                                      className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/55 px-4 py-3"
+                                    >
+                                      <div className="min-w-0 space-y-1">
+                                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                                          <span
+                                            className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                                            style={{ backgroundColor: rec.color || fileColor }}
+                                            aria-hidden="true"
+                                          />
+                                          <span className="font-bold text-slate-900">
+                                            {rec.procedure}
+                                          </span>
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
+                                          <span className="inline-flex items-center gap-1 font-medium text-slate-800">
+                                            <User className="h-3 w-3 text-blue-700" />
+                                            <span>الطبيب: {docName}</span>
+                                          </span>
+                                          <span className="text-slate-300" aria-hidden="true">·</span>
+                                          <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                                            <CalendarClock className="h-3 w-3 text-blue-700" />
+                                            <span>
+                                              {rec.date}
+                                              {weekday ? ` (${weekday})` : ''}
+                                            </span>
+                                          </span>
+                                        </div>
+                                        {rec.notes && (
+                                          <p className="text-[11px] leading-relaxed text-slate-600">
+                                            {rec.notes}
+                                          </p>
+                                        )}
+                                      </div>
+
+                                      {onSavePatientSpecialtyFile && (
+                                        <div className="flex items-center gap-1.5 shrink-0">
+                                          <button
+                                            type="button"
+                                            onClick={() => openEditToothTreatmentForm(rec)}
+                                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:border-blue-600 hover:text-blue-800"
+                                          >
+                                            <Pencil className="h-3 w-3" />
+                                            <span>تعديل</span>
+                                          </button>
+
+                                          {isConfirmingDel ? (
+                                            <>
+                                              <button
+                                                type="button"
+                                                disabled={savingToothTreatment}
+                                                onClick={() => void handleDeleteToothTreatment(rec.id)}
+                                                className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+                                              >
+                                                تأكيد
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => setConfirmDeleteToothTreatmentId(null)}
+                                                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                                              >
+                                                تراجع
+                                              </button>
+                                            </>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              onClick={() => setConfirmDeleteToothTreatmentId(rec.id)}
+                                              aria-label="حذف سجل العلاج"
+                                              className="rounded-lg border border-rose-200 bg-white p-1.5 text-rose-700 transition-colors hover:bg-rose-50"
+                                            >
+                                              <Trash2 className="h-3 w-3" />
+                                            </button>
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {inspectedVisits.length > 0 && (
+                              <div className="mt-4 space-y-3">
+                                {inspectedVisits.map((visit) => {
+                                  const doctorDisplay =
+                                    visit.doctorName.split('—')[0].trim() || 'غير محدد';
+                                  const weekday = getArabicWeekday(visit.date);
+                                  const xrays = visit.xrayImages ?? [];
+                                  const isUploading = uploadingBookingId === visit.id;
+                                  const canUpload =
+                                    visit.status !== 'ملغي' && xrays.length < 10;
+
+                                  return (
+                                    <div
+                                      key={visit.id}
+                                      className="rounded-xl border border-slate-200/80 bg-slate-50/55 p-4 space-y-3"
+                                    >
+                                      <div className="flex flex-wrap items-start justify-between gap-3">
+                                        <div className="space-y-1.5">
+                                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                                            <span className="inline-flex items-center gap-1.5 font-bold text-slate-900">
+                                              <User className="h-3.5 w-3.5 text-blue-700" />
+                                              <span>الطبيب المعالج: {doctorDisplay}</span>
+                                            </span>
+                                            <span className="inline-flex items-center gap-1.5 font-mono text-slate-700 tabular-nums">
+                                              <CalendarClock className="h-3.5 w-3.5 text-blue-700" />
+                                              <span>
+                                                تاريخ العلاج: {visit.date}
+                                                {weekday ? ` (${weekday})` : ''} · {visit.timeSlot}
+                                              </span>
+                                            </span>
+                                          </div>
+                                          <p className="text-xs text-slate-700">
+                                            <span className="font-semibold text-slate-900">
+                                              الإجراء: {visit.procedure}
+                                            </span>
+                                            {visit.treatmentSite && (
+                                              <span className="text-slate-500">
+                                                {' '}
+                                                · {visit.treatmentSite}
+                                              </span>
+                                            )}
+                                          </p>
+                                          {visit.notes && (
+                                            <p className="text-[11px] leading-relaxed text-slate-600">
+                                              {visit.notes}
+                                            </p>
+                                          )}
+                                        </div>
+
+                                        <StatusText status={visit.status} />
+                                      </div>
+
+                                      {/* X-Ray Gallery for This Tooth Treatment */}
+                                      <div className="border-t border-slate-200/70 pt-3">
+                                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                                            <Scan className="h-3.5 w-3.5 text-sky-700" />
+                                            <span>
+                                              صور الأشعة ({xrays.length})
+                                            </span>
+                                          </span>
+
+                                          {canUpload && (
+                                            <label
+                                              className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border border-dashed border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-blue-800 transition-colors hover:border-blue-600 hover:bg-blue-50 ${
+                                                isUploading ? 'pointer-events-none opacity-60' : ''
+                                              }`}
+                                            >
+                                              <ImagePlus className="h-3.5 w-3.5" />
+                                              <span>
+                                                {isUploading
+                                                  ? 'جاري الرفع...'
+                                                  : 'رفع صورة أشعة'}
+                                              </span>
+                                              <input
+                                                type="file"
+                                                accept="image/jpeg,image/png,image/webp"
+                                                disabled={isUploading}
+                                                className="sr-only"
+                                                onChange={(e) => {
+                                                  const file = e.target.files?.[0];
+                                                  e.target.value = '';
+                                                  if (file) {
+                                                    void handleXrayUpload(visit, file);
+                                                  }
+                                                }}
+                                              />
+                                            </label>
+                                          )}
+                                        </div>
+
+                                        {xrays.length === 0 ? (
+                                          <p className="text-[11px] text-slate-400">
+                                            لا توجد صور أشعة مرفقة لهذه الجلسة حتى الآن.
+                                          </p>
+                                        ) : (
+                                          <div className="flex flex-wrap items-center gap-2.5">
+                                            {xrays.map((img, idx) => {
+                                              const isBroken = Boolean(failedImageKeys[img.id]);
+                                              return (
+                                                <button
+                                                  key={img.id}
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setLightboxState({
+                                                      visitId: visit.id,
+                                                      index: idx,
+                                                      inverted: false,
+                                                      zoomed: false,
+                                                    })
+                                                  }
+                                                  title={`${img.title} — اضغط للتكبير`}
+                                                  className="group relative flex flex-col overflow-hidden rounded-xl border border-slate-300 bg-slate-950 text-right shadow-xs transition-all hover:border-blue-600 hover:ring-2 hover:ring-blue-600/20"
+                                                >
+                                                  <div className="h-20 w-28 overflow-hidden bg-slate-900">
+                                                    {isBroken ? (
+                                                      <div className="flex h-full w-full items-center justify-center text-blue-400">
+                                                        <Scan className="h-5 w-5" />
+                                                      </div>
+                                                    ) : (
+                                                      <img
+                                                        src={resolveXrayUrl(img.url)}
+                                                        alt={img.title}
+                                                        referrerPolicy="no-referrer"
+                                                        onError={() =>
+                                                          setFailedImageKeys((prev) => ({
+                                                            ...prev,
+                                                            [img.id]: true,
+                                                          }))
+                                                        }
+                                                        className="h-full w-full object-cover opacity-90 transition-transform duration-150 group-hover:scale-105 group-hover:opacity-100"
+                                                      />
+                                                    )}
+                                                  </div>
+                                                  <span className="max-w-28 truncate px-2 py-1 text-[10px] font-medium text-slate-200">
+                                                    {img.title}
+                                                  </span>
+                                                </button>
+                                              );
+                                            })}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {inspectedToothTreatments.length === 0 &&
+                              inspectedVisits.length === 0 &&
+                              !toothFormOpen && (
+                                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/60 px-4 py-3.5 text-xs">
+                                  <p className="text-slate-600">
+                                    لم يُسجّل أي علاج للسن #{inspectedToothFdi} حتى الآن.
+                                  </p>
+                                  {onSavePatientSpecialtyFile && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openNewToothTreatmentForm(inspectedToothFdi)}
+                                      className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
+                                    >
+                                      <Plus className="h-3.5 w-3.5" />
+                                      <span>تسجيل علاج للسن</span>
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                          </div>
+                        )}
                       </div>
                     );
                   })()}
+
+                  {!isDentalSpecialty(activeSpecialtyFile.specialty) && (
+                    <div className="grid grid-cols-1 divide-y divide-slate-200/80 md:grid-cols-2 md:divide-x md:divide-y-0 md:divide-x-reverse">
+                      <div className="space-y-5 p-6">
+                        <div>
+                          <p className="text-[11px] font-semibold text-slate-500">الشكوى الرئيسية</p>
+                          <p className="mt-1.5 text-xs leading-relaxed text-slate-900">
+                            {activeSpecialtyFile.chiefComplaint || 'لم تُسجّل الشكوى الرئيسية بعد.'}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] font-semibold text-slate-500">
+                            {getSpecialtyFieldHints(activeSpecialtyFile.specialty).metricsLabel}
+                          </p>
+                          <p className="mt-1.5 text-xs leading-relaxed text-slate-900">
+                            {activeSpecialtyFile.specialtyMetrics ||
+                              'لم تُسجّل قياسات أو فحوصات التخصص بعد.'}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] font-semibold text-slate-500">التشخيص الطبي</p>
+                          <p className="mt-1.5 text-xs font-semibold leading-relaxed text-slate-900">
+                            {activeSpecialtyFile.diagnosis || 'لم يُسجّل التشخيص بعد.'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="space-y-5 p-6">
+                        <div>
+                          <p className="text-[11px] font-semibold text-slate-500">الخطة العلاجية</p>
+                          <p className="mt-1.5 text-xs leading-relaxed text-slate-900">
+                            {activeSpecialtyFile.treatmentPlan || 'لم تُسجّل الخطة العلاجية بعد.'}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] font-semibold text-slate-500">
+                            الروشتة والأدوية الموصوفة
+                          </p>
+                          <p className="mt-1.5 whitespace-pre-line text-xs leading-relaxed text-slate-900">
+                            {activeSpecialtyFile.prescriptions || 'لم تُكتب روشتة دوائية بعد.'}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] font-semibold text-slate-500">ملاحظات المتابعة</p>
+                          <p className="mt-1.5 text-xs leading-relaxed text-slate-700">
+                            {activeSpecialtyFile.clinicalNotes || 'لا توجد ملاحظات إضافية.'}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </section>
 
                 {/* Visits & Radiology Linked to This Specialty */}
@@ -3733,34 +4663,6 @@ export function PatientOverview({
                 </div>
               </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  الشكوى الرئيسية
-                </label>
-                <textarea
-                  rows={2}
-                  value={sfChiefComplaint}
-                  onChange={(e) => setSfChiefComplaint(e.target.value)}
-                  maxLength={500}
-                  placeholder={specialtyHints.complaintPlaceholder}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  {specialtyHints.metricsLabel}
-                </label>
-                <textarea
-                  rows={2}
-                  value={sfMetrics}
-                  onChange={(e) => setSfMetrics(e.target.value)}
-                  maxLength={600}
-                  placeholder={specialtyHints.metricsPlaceholder}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                />
-              </div>
-
               {isDentalSpecialty(resolvedModalSpecialty) && (
                 <div className="rounded-xl border border-blue-200/80 bg-blue-50/35 p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -3800,63 +4702,95 @@ export function PatientOverview({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    التشخيص الطبي
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={sfDiagnosis}
-                    onChange={(e) => setSfDiagnosis(e.target.value)}
-                    maxLength={600}
-                    placeholder="التشخيص التفصيلي للحالة في هذا التخصص..."
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    الخطة العلاجية
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={sfTreatmentPlan}
-                    onChange={(e) => setSfTreatmentPlan(e.target.value)}
-                    maxLength={1000}
-                    placeholder="خطوات العلاج والإجراءات المطلوبة..."
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                  />
-                </div>
-              </div>
+              {!isDentalSpecialty(resolvedModalSpecialty) && (
+                <>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      الشكوى الرئيسية
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={sfChiefComplaint}
+                      onChange={(e) => setSfChiefComplaint(e.target.value)}
+                      maxLength={500}
+                      placeholder={specialtyHints.complaintPlaceholder}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    الروشتة والأدوية الموصوفة
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={sfPrescriptions}
-                    onChange={(e) => setSfPrescriptions(e.target.value)}
-                    maxLength={800}
-                    placeholder="أسماء الأدوية والجرعات ومدة الاستخدام..."
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    ملاحظات المتابعة الإكلينيكية
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={sfClinicalNotes}
-                    onChange={(e) => setSfClinicalNotes(e.target.value)}
-                    maxLength={1000}
-                    placeholder="ملاحظات للزيارة القادمة أو التحاليل المطلوبة..."
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                  />
-                </div>
-              </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      {specialtyHints.metricsLabel}
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={sfMetrics}
+                      onChange={(e) => setSfMetrics(e.target.value)}
+                      maxLength={600}
+                      placeholder={specialtyHints.metricsPlaceholder}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        التشخيص الطبي
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={sfDiagnosis}
+                        onChange={(e) => setSfDiagnosis(e.target.value)}
+                        maxLength={600}
+                        placeholder="التشخيص التفصيلي للحالة في هذا التخصص..."
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        الخطة العلاجية
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={sfTreatmentPlan}
+                        onChange={(e) => setSfTreatmentPlan(e.target.value)}
+                        maxLength={1000}
+                        placeholder="خطوات العلاج والإجراءات المطلوبة..."
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        الروشتة والأدوية الموصوفة
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={sfPrescriptions}
+                        onChange={(e) => setSfPrescriptions(e.target.value)}
+                        maxLength={800}
+                        placeholder="أسماء الأدوية والجرعات ومدة الاستخدام..."
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        ملاحظات المتابعة الإكلينيكية
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={sfClinicalNotes}
+                        onChange={(e) => setSfClinicalNotes(e.target.value)}
+                        maxLength={1000}
+                        placeholder="ملاحظات للزيارة القادمة أو التحاليل المطلوبة..."
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
 
               <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-3">
                 <button
@@ -4100,6 +5034,7 @@ export function PatientOverview({
           initialSite={activeChartVisit.treatmentSite}
           initialTeeth={activeChartVisit.treatmentTeeth}
           initialColor={activeChartVisit.treatmentColor}
+          toothMetaByFdi={dentalToothMetaByFdi}
           onSave={async (payload) => {
             setXrayError('');
             try {
@@ -4121,6 +5056,7 @@ export function PatientOverview({
           initialSite={activeSpecialtyFile.treatmentSite}
           initialTeeth={activeSpecialtyFile.treatmentTeeth}
           initialColor={activeSpecialtyFile.treatmentColor}
+          toothMetaByFdi={dentalToothMetaByFdi}
           onSave={async (payload) => {
             setSpecialtyChartError('');
             try {
@@ -4141,6 +5077,7 @@ export function PatientOverview({
                 treatmentSite: payload.treatmentSite,
                 treatmentTeeth: payload.treatmentTeeth,
                 treatmentColor: payload.treatmentColor,
+                toothTreatments: activeSpecialtyFile.toothTreatments,
                 lastVisitDate: activeSpecialtyFile.lastVisitDate,
                 status: activeSpecialtyFile.status,
               });
@@ -4164,6 +5101,7 @@ export function PatientOverview({
           initialSite={sfTreatmentSite}
           initialTeeth={sfTreatmentTeeth}
           initialColor={sfTreatmentColor}
+          toothMetaByFdi={dentalToothMetaByFdi}
           onSave={async (payload) => {
             setSfTreatmentSite(payload.treatmentSite);
             setSfTreatmentTeeth(payload.treatmentTeeth);
