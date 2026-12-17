@@ -33,6 +33,7 @@ import type {
   ClinicType,
   DailySummaryNotificationSettings,
   DentalLab,
+  DoctorProfile,
   LabOrder,
   LabOrderStatus,
   MaintenanceCompany,
@@ -2718,7 +2719,7 @@ export async function upsertFirestoreClinicDoctor(
   }
 
   const nowIso = new Date().toISOString();
-  return {
+  const savedMember: ClinicDoctorMember = {
     id,
     clinicOwnerId,
     clinicName: cleanClinicName,
@@ -2730,6 +2731,10 @@ export async function upsertFirestoreClinicDoctor(
     createdAt: nowIso,
     updatedAt: nowIso,
   };
+
+  void syncClinicDoctorToPublicDirectory(savedMember).catch(() => undefined);
+
+  return savedMember;
 }
 
 export async function deleteFirestoreClinicDoctor(
@@ -2742,6 +2747,8 @@ export async function deleteFirestoreClinicDoctor(
     handleFirestoreError(err, OperationType.DELETE, `clinicDoctors/${safeId}`);
   }
 
+  void unpublishFirestorePublicDoctor(sanitizeId(`cd_${safeId}`)).catch(() => undefined);
+
   if (member.memberUid?.trim()) {
     const membershipId = sanitizeId(`${member.clinicOwnerId}_${member.memberUid.trim()}`);
     try {
@@ -2749,6 +2756,253 @@ export async function deleteFirestoreClinicDoctor(
     } catch {
       // Non-fatal if membership was already absent
     }
+  }
+}
+
+function buildPublicDoctorFields(options: {
+  name?: string;
+  specialty?: string;
+  clinicName?: string;
+  chairNumber?: string;
+}): {
+  fullLabel: string;
+  name: string;
+  title: string;
+  specialty: string;
+  clinicName: string;
+  chairNumber: string;
+  qualifications: string;
+  bio: string;
+} {
+  const rawName = (options.name || '').trim();
+  const baseName = rawName.includes('—') ? rawName.split('—')[0].trim() : rawName;
+  const cleanName = clip(baseName || rawName, 120, 'طبيب العيادة');
+  const rawSpec = (options.specialty || '').trim() || (rawName.includes('—') ? rawName.split('—')[1]?.trim() : '');
+  const cleanSpecialty = clip(rawSpec, 100, 'أسنان');
+  const cleanClinicName = clip(options.clinicName, 140, `عيادة ${cleanName}`);
+  const fullLabel = clip(`${cleanName} — ${cleanSpecialty}`, 200);
+  const title = clip(`طبيب ${cleanSpecialty}`, 140);
+  const chairNumber = clip(options.chairNumber, 60, 'عيادة 1');
+  const qualifications = clip(`${cleanSpecialty} · ${cleanClinicName}`, 240);
+  const bio = clip(
+    `رعاية طبية تشخيصية وعلاجية في تخصص ${cleanSpecialty} ضمن ${cleanClinicName}.`,
+    600
+  );
+
+  return {
+    fullLabel,
+    name: cleanName,
+    title,
+    specialty: cleanSpecialty,
+    clinicName: cleanClinicName,
+    chairNumber,
+    qualifications,
+    bio,
+  };
+}
+
+function mapDocToPublicDoctor(d: QueryDocumentSnapshot<DocumentData>): DoctorProfile {
+  const data = d.data();
+  const name = String(data.name || 'طبيب العيادة');
+  const specialty = String(data.specialty || 'أسنان');
+  const clinicName =
+    typeof data.clinicName === 'string' && data.clinicName.trim() ? data.clinicName.trim() : undefined;
+  return {
+    id: String(data.id || d.id),
+    ownerId: typeof data.ownerId === 'string' ? data.ownerId : undefined,
+    fullLabel: String(data.fullLabel || `${name} — ${specialty}`),
+    name,
+    title: String(data.title || `طبيب ${specialty}`),
+    specialty,
+    clinicName,
+    city: String(data.city || 'القاهرة'),
+    area: String(data.area || clinicName || 'العيادة الرئيسية'),
+    chairNumber: String(data.chairNumber || 'عيادة 1'),
+    experienceYears: typeof data.experienceYears === 'number' ? data.experienceYears : 5,
+    consultationFee: typeof data.consultationFee === 'number' ? data.consultationFee : 350,
+    rating: typeof data.rating === 'number' ? data.rating : 5,
+    reviewCount: typeof data.reviewCount === 'number' ? data.reviewCount : 0,
+    workingDays: String(data.workingDays || 'السبت — الخميس'),
+    workingHours: String(data.workingHours || '10:00 ص — 08:00 م'),
+    languages: ['العربية', 'الإنجليزية'],
+    qualifications: String(data.qualifications || 'بكالوريوس الطب والجراحة'),
+    bio: String(data.bio || 'رعاية طبية تشخيصية وعلاجية وفق أحدث المعايير المعتمدة.'),
+    phone: '',
+  };
+}
+
+export function subscribePublicDoctors(
+  onUpdate: (doctors: DoctorProfile[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'publicDoctors'),
+    where('verified', '==', true),
+    limit(80)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map(mapDocToPublicDoctor)
+        .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+      onUpdate(list);
+    },
+    (err) => {
+      console.warn('publicDoctors subscription error:', err);
+    }
+  );
+}
+
+export async function ensureFirestorePublicDoctorEntry(
+  uid: string,
+  options: {
+    fullName?: string;
+    entityName?: string;
+    specialty?: string;
+    syncExisting?: boolean;
+  }
+): Promise<void> {
+  const safeUid = sanitizeId(uid);
+  const docId = sanitizeId(`doc_${safeUid}`);
+  const docRef = doc(db, 'publicDoctors', docId);
+  const fields = buildPublicDoctorFields({
+    name: options.fullName,
+    specialty: options.specialty,
+    clinicName: options.entityName,
+  });
+
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(docRef);
+  } catch {
+    return;
+  }
+
+  try {
+    if (!existingSnap.exists()) {
+      await setDoc(docRef, {
+        id: docId,
+        ownerId: safeUid,
+        ...fields,
+        city: 'القاهرة',
+        area: clip(fields.clinicName, 80, 'العيادة الرئيسية'),
+        experienceYears: 5,
+        consultationFee: 350,
+        rating: 5,
+        reviewCount: 0,
+        workingDays: 'السبت — الخميس',
+        workingHours: '10:00 ص — 08:00 م',
+        verified: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const prev = existingSnap.data();
+      const needsSync =
+        options.syncExisting ||
+        prev?.verified !== true ||
+        prev?.name !== fields.name ||
+        prev?.specialty !== fields.specialty ||
+        prev?.clinicName !== fields.clinicName;
+      if (needsSync) {
+        await updateDoc(docRef, {
+          fullLabel: fields.fullLabel,
+          name: fields.name,
+          title: fields.title,
+          specialty: fields.specialty,
+          clinicName: fields.clinicName,
+          area: clip(fields.clinicName, 80, String(prev?.area || 'العيادة الرئيسية')),
+          qualifications: fields.qualifications,
+          bio: fields.bio,
+          verified: true,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch {
+    // Non-fatal background sync for public directory
+  }
+}
+
+export async function syncClinicDoctorToPublicDirectory(
+  member: Pick<ClinicDoctorMember, 'id' | 'clinicOwnerId' | 'clinicName' | 'name' | 'specialty' | 'chairNumber'>
+): Promise<void> {
+  const safeMemberId = sanitizeId(member.id);
+  const safeOwnerId = sanitizeId(member.clinicOwnerId);
+  const docId = sanitizeId(`cd_${safeMemberId}`);
+  const docRef = doc(db, 'publicDoctors', docId);
+  const fields = buildPublicDoctorFields({
+    name: member.name,
+    specialty: member.specialty,
+    clinicName: member.clinicName,
+    chairNumber: member.chairNumber,
+  });
+
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(docRef);
+  } catch {
+    return;
+  }
+
+  try {
+    if (!existingSnap.exists()) {
+      await setDoc(docRef, {
+        id: docId,
+        ownerId: safeOwnerId,
+        clinicDoctorId: safeMemberId,
+        ...fields,
+        city: 'القاهرة',
+        area: clip(fields.clinicName, 80, 'العيادة الرئيسية'),
+        experienceYears: 5,
+        consultationFee: 350,
+        rating: 5,
+        reviewCount: 0,
+        workingDays: 'السبت — الخميس',
+        workingHours: '10:00 ص — 08:00 م',
+        verified: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const prev = existingSnap.data();
+      const needsSync =
+        prev?.verified !== true ||
+        prev?.name !== fields.name ||
+        prev?.specialty !== fields.specialty ||
+        prev?.clinicName !== fields.clinicName ||
+        prev?.chairNumber !== fields.chairNumber;
+      if (needsSync) {
+        await updateDoc(docRef, {
+          fullLabel: fields.fullLabel,
+          name: fields.name,
+          title: fields.title,
+          specialty: fields.specialty,
+          clinicName: fields.clinicName,
+          area: clip(fields.clinicName, 80, String(prev?.area || 'العيادة الرئيسية')),
+          chairNumber: fields.chairNumber,
+          qualifications: fields.qualifications,
+          bio: fields.bio,
+          verified: true,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch {
+    // Non-fatal background sync for public directory
+  }
+}
+
+export async function unpublishFirestorePublicDoctor(docId: string): Promise<void> {
+  const safeId = sanitizeId(docId);
+  try {
+    const docRef = doc(db, 'publicDoctors', safeId);
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      await deleteDoc(docRef);
+    }
+  } catch {
+    // Non-fatal if absent or already removed
   }
 }
 

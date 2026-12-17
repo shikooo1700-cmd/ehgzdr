@@ -266,6 +266,7 @@ export interface WorkspaceData {
   supplyOrders: SupplyOrder[];
   maintenanceTickets: MaintenanceTicket[];
   labOrders: LabOrder[];
+  registeredDoctors?: DoctorProfile[];
 }
 
 export type NavSection =
@@ -321,10 +322,12 @@ export interface ClinicDoctorMember {
 
 export interface DoctorProfile {
   id: string;
+  ownerId?: string;
   fullLabel: string;
   name: string;
   title: string;
   specialty: string;
+  clinicName?: string;
   city: string;
   area: string;
   chairNumber: string;

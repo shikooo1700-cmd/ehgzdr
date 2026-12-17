@@ -1,6 +1,7 @@
 import clinicHeroImg from './images/dental_clinic_hero_1794526569232.jpg';
 import clinicNurseHeroImg from './images/arab_nurse_chart_1795780312103.jpg';
 import hospitalInteriorImg from './images/modern_hospital_interior_1795867913760.jpg';
+import hospitalNurseHeroImg from './images/hospital_nurse_right_hand_1797466006330.jpg';
 import clinicManagementIconImg from './images/ehgez_red_notebook_square.png';
 import suppliesCatalogImg from './images/dental_supplies_catalog_1794526569502.jpg';
 import equipmentTechImg from './images/dental_equipment_tech_1794526570254.jpg';
@@ -23,6 +24,7 @@ export const MEDIA_ASSETS = {
   clinicHero: clinicHeroImg,
   clinicNurseHero: clinicNurseHeroImg,
   hospitalInterior: hospitalInteriorImg,
+  hospitalNurseHero: hospitalNurseHeroImg,
   clinicManagementIcon: clinicManagementIconImg,
   suppliesCatalog: suppliesCatalogImg,
   equipmentTech: equipmentTechImg,

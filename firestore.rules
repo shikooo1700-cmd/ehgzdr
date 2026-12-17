@@ -558,6 +558,43 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPublicDoctor(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'fullLabel', 'name', 'title', 'specialty', 'clinicName',
+          'city', 'area', 'chairNumber', 'experienceYears', 'consultationFee',
+          'rating', 'reviewCount', 'workingDays', 'workingHours', 'qualifications',
+          'bio', 'verified', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'clinicDoctorId', 'fullLabel', 'name', 'title', 'specialty',
+          'clinicName', 'city', 'area', 'chairNumber', 'experienceYears', 'consultationFee',
+          'rating', 'reviewCount', 'workingDays', 'workingHours', 'qualifications',
+          'bio', 'verified', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && (!('clinicDoctorId' in data) || isValidId(data.clinicDoctorId))
+        && data.fullLabel is string && data.fullLabel.size() >= 1 && data.fullLabel.size() <= 200
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.specialty is string && data.specialty.size() >= 1 && data.specialty.size() <= 100
+        && data.clinicName is string && data.clinicName.size() >= 1 && data.clinicName.size() <= 140
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && data.area is string && data.area.size() >= 1 && data.area.size() <= 80
+        && data.chairNumber is string && data.chairNumber.size() >= 1 && data.chairNumber.size() <= 60
+        && data.experienceYears is number && data.experienceYears >= 0 && data.experienceYears <= 70
+        && data.consultationFee is number && data.consultationFee >= 0 && data.consultationFee <= 100000
+        && data.rating is number && data.rating >= 0 && data.rating <= 5
+        && data.reviewCount is number && data.reviewCount >= 0
+        && data.workingDays is string && data.workingDays.size() >= 1 && data.workingDays.size() <= 100
+        && data.workingHours is string && data.workingHours.size() >= 1 && data.workingHours.size() <= 100
+        && data.qualifications is string && data.qualifications.size() >= 1 && data.qualifications.size() <= 240
+        && data.bio is string && data.bio.size() >= 1 && data.bio.size() <= 600
+        && data.verified is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Admins Registry
     match /admins/{adminId} {
       allow get: if isVerifiedUser() && isValidId(adminId) && (request.auth.uid == adminId || isBootstrappedAdmin());
@@ -1093,6 +1130,40 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
       allow delete: if isApprovedDoctorOrAdmin() && isValidId(reviewId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Public Doctors Directory Collection (Non-PII Projection for Visitor Search & Booking)
+    match /publicDoctors/{doctorId} {
+      allow get: if isValidId(doctorId)
+        && (resource == null || existing().verified == true || isOwner(existing().ownerId) || isAdmin());
+      allow list: if existing().verified == true
+        || (isVerifiedUser() && existing().ownerId == request.auth.uid)
+        || isBootstrappedAdmin();
+      allow create: if isApprovedDoctorOrAdmin()
+        && isValidId(doctorId)
+        && isValidPublicDoctor(incoming())
+        && incoming().id == doctorId
+        && (isOwner(incoming().ownerId) || isBootstrappedAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isApprovedDoctorOrAdmin()
+        && isValidId(doctorId)
+        && isValidPublicDoctor(incoming())
+        && (isAdmin() || (
+          isOwner(existing().ownerId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullLabel', 'name', 'title', 'specialty', 'clinicName', 'city', 'area',
+            'chairNumber', 'experienceYears', 'consultationFee', 'workingDays',
+            'workingHours', 'qualifications', 'bio', 'verified', 'updatedAt'
+          ])
+        ))
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isApprovedDoctorOrAdmin()
+        && isValidId(doctorId)
+        && (isOwner(existing().ownerId) || isAdmin());
     }
   }
 }

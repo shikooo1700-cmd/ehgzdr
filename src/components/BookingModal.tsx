@@ -82,13 +82,14 @@ interface PatientFileSummary {
 function inferSpecialtyFromDoctor(
   docLabel: string,
   clinicDocs: ClinicDoctorMember[],
+  registeredDocs: DoctorProfile[],
   fallback?: string
 ): string {
   const clean = docLabel.trim();
   if (!clean) return fallback?.trim() || '';
-  const found = DOCTORS_DIRECTORY.find(
-    (d) => d.fullLabel === clean || d.name === clean
-  );
+  const found =
+    DOCTORS_DIRECTORY.find((d) => d.fullLabel === clean || d.name === clean) ||
+    registeredDocs.find((d) => d.fullLabel === clean || d.name === clean);
   if (found?.specialty) return found.specialty;
   const member = clinicDocs.find((m) => {
     const label = m.specialty ? `${m.name} — ${m.specialty}` : m.name;
@@ -149,6 +150,7 @@ interface BookingModalProps {
   defaultDoctorName?: string;
   defaultDoctorSpecialty?: string;
   clinicDoctors?: ClinicDoctorMember[];
+  registeredDoctors?: DoctorProfile[];
 }
 
 export function BookingModal({
@@ -164,6 +166,7 @@ export function BookingModal({
   defaultDoctorName,
   defaultDoctorSpecialty,
   clinicDoctors = [],
+  registeredDoctors = [],
 }: BookingModalProps) {
   const { todayIso, tomorrowIso } = useCurrentDateIso();
   const effectiveDefaultDate = defaultDate || todayIso;
@@ -184,10 +187,13 @@ export function BookingModal({
         : member.name;
       addDoc(label);
     }
+    for (const regDoc of registeredDoctors) {
+      addDoc(regDoc.fullLabel);
+    }
     for (const d of DOCTORS_LIST) addDoc(d);
     for (const b of existingBookings) addDoc(b.doctorName);
     return list;
-  }, [defaultDoctorName, clinicDoctors, existingBookings]);
+  }, [defaultDoctorName, clinicDoctors, registeredDoctors, existingBookings]);
 
   const [bookingChannel, setBookingChannel] = useState<'website' | 'clinic'>('website');
   const [copiedPhone, setCopiedPhone] = useState(false);
@@ -205,6 +211,7 @@ export function BookingModal({
           ? `${clinicDoctors[0].name} — ${clinicDoctors[0].specialty}`
           : clinicDoctors[0].name
         : '') ||
+      registeredDoctors[0]?.fullLabel ||
       DOCTORS_LIST[0] ||
       ''
   );
@@ -312,6 +319,7 @@ export function BookingModal({
       (prefillDoctor?.clinicProfile?.fullLabel === doctorName
         ? prefillDoctor.clinicProfile
         : undefined) ||
+      registeredDoctors.find((d) => d.fullLabel === doctorName || d.name === doctorName) ||
       DOCTORS_DIRECTORY.find((d) => d.fullLabel === doctorName || d.name === doctorName);
 
     const safeDoctorName = doctorName || '';
@@ -328,7 +336,7 @@ export function BookingModal({
       workingHours: matched?.workingHours || '10:00 ص — 08:00 م',
       consultationFee: matched?.consultationFee ?? (Number(treatmentCost) || 400),
     };
-  }, [doctorName, prefillDoctor, chairNumber, treatmentCost]);
+  }, [doctorName, prefillDoctor, registeredDoctors, chairNumber, treatmentCost]);
 
   const slotConflictsMap = useMemo(() => {
     const map = new Map<
@@ -401,6 +409,7 @@ export function BookingModal({
           inferSpecialtyFromDoctor(
             prefillPatient.doctorName || initialDoctor,
             clinicDoctors,
+            registeredDoctors,
             defaultDoctorSpecialty
           )
       );
@@ -418,7 +427,12 @@ export function BookingModal({
       initialDoctor = prefillDoctor.doctorName;
       setSpecialty(
         prefillDoctor.clinicProfile?.specialty?.trim() ||
-          inferSpecialtyFromDoctor(prefillDoctor.doctorName, clinicDoctors, defaultDoctorSpecialty)
+          inferSpecialtyFromDoctor(
+            prefillDoctor.doctorName,
+            clinicDoctors,
+            registeredDoctors,
+            defaultDoctorSpecialty
+          )
       );
       if (prefillDoctor.chairNumber && CHAIRS_LIST.includes(prefillDoctor.chairNumber)) {
         setChairNumber(prefillDoctor.chairNumber);
@@ -443,7 +457,12 @@ export function BookingModal({
         initialDoctor = fallbackDoc;
       }
       setSpecialty(
-        inferSpecialtyFromDoctor(initialDoctor || fallbackDoc, clinicDoctors, defaultDoctorSpecialty)
+        inferSpecialtyFromDoctor(
+          initialDoctor || fallbackDoc,
+          clinicDoctors,
+          registeredDoctors,
+          defaultDoctorSpecialty
+        )
       );
       setDate(effectiveDefaultDate);
       setPatientNationalId('');
@@ -527,7 +546,12 @@ export function BookingModal({
     try {
       const resolvedSpecialty =
         specialty.trim() ||
-        inferSpecialtyFromDoctor(doctorName, clinicDoctors, defaultDoctorSpecialty) ||
+        inferSpecialtyFromDoctor(
+          doctorName,
+          clinicDoctors,
+          registeredDoctors,
+          defaultDoctorSpecialty
+        ) ||
         undefined;
       const created = await onSubmit({
         patientName: patientName.trim(),
@@ -647,17 +671,19 @@ export function BookingModal({
                       {selectedClinicInfo.workingDays} ({selectedClinicInfo.workingHours})
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 sm:col-span-2">
-                    <Phone className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                    <span>هاتف العيادة:</span>
-                    <a
-                      href={`tel:${selectedClinicInfo.phone}`}
-                      dir="ltr"
-                      className="font-mono font-bold tabular-nums text-blue-800 hover:underline"
-                    >
-                      {selectedClinicInfo.phone}
-                    </a>
-                  </div>
+                  {selectedClinicInfo.phone && (
+                    <div className="flex items-center gap-2 sm:col-span-2">
+                      <Phone className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                      <span>هاتف العيادة:</span>
+                      <a
+                        href={`tel:${selectedClinicInfo.phone}`}
+                        dir="ltr"
+                        className="font-mono font-bold tabular-nums text-blue-800 hover:underline"
+                      >
+                        {selectedClinicInfo.phone}
+                      </a>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -751,12 +777,14 @@ export function BookingModal({
                     {selectedClinicInfo.consultationFee} ج.م
                   </span>
                 </div>
-                <div className="flex items-center justify-between gap-3 px-4 py-3">
-                  <span className="text-slate-500">رقم هاتف الاستقبال</span>
-                  <span dir="ltr" className="font-mono text-sm font-bold tabular-nums text-slate-900">
-                    {selectedClinicInfo.phone}
-                  </span>
-                </div>
+                {selectedClinicInfo.phone && (
+                  <div className="flex items-center justify-between gap-3 px-4 py-3">
+                    <span className="text-slate-500">رقم هاتف الاستقبال</span>
+                    <span dir="ltr" className="font-mono text-sm font-bold tabular-nums text-slate-900">
+                      {selectedClinicInfo.phone}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {date && timeSlot && (
@@ -769,31 +797,37 @@ export function BookingModal({
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <a
-                    href={`tel:${selectedClinicInfo.phone}`}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
-                  >
-                    <Phone className="h-3.5 w-3.5" />
-                    <span>اتصال مباشر بالعيادة</span>
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(selectedClinicInfo.phone).catch(() => undefined);
-                      setCopiedPhone(true);
-                      setTimeout(() => setCopiedPhone(false), 2000);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0"
-                  >
-                    {copiedPhone ? (
-                      <Check className="h-3.5 w-3.5 text-sky-700" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5 text-slate-500" />
-                    )}
-                    <span>{copiedPhone ? 'تم النسخ' : 'نسخ الرقم'}</span>
-                  </button>
-                </div>
+                {selectedClinicInfo.phone ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={`tel:${selectedClinicInfo.phone}`}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
+                    >
+                      <Phone className="h-3.5 w-3.5" />
+                      <span>اتصال مباشر بالعيادة</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(selectedClinicInfo.phone).catch(() => undefined);
+                        setCopiedPhone(true);
+                        setTimeout(() => setCopiedPhone(false), 2000);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0"
+                    >
+                      {copiedPhone ? (
+                        <Check className="h-3.5 w-3.5 text-sky-700" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5 text-slate-500" />
+                      )}
+                      <span>{copiedPhone ? 'تم النسخ' : 'نسخ الرقم'}</span>
+                    </button>
+                  </div>
+                ) : (
+                  <span className="text-xs font-medium text-slate-600">
+                    التوجه مباشرة لمقر العيادة خلال مواعيد العمل أو الحجز عبر الموقع.
+                  </span>
+                )}
 
                 <div className="flex items-center gap-2">
                   <button
@@ -1012,12 +1046,15 @@ export function BookingModal({
                     const inferredSpec = inferSpecialtyFromDoctor(
                       nextDoc,
                       clinicDoctors,
+                      registeredDoctors,
                       defaultDoctorSpecialty
                     );
                     if (inferredSpec && !prefillPatient?.specialty) {
                       setSpecialty(inferredSpec);
                     }
-                    const found = DOCTORS_DIRECTORY.find((d) => d.fullLabel === nextDoc);
+                    const found =
+                      registeredDoctors.find((d) => d.fullLabel === nextDoc || d.name === nextDoc) ||
+                      DOCTORS_DIRECTORY.find((d) => d.fullLabel === nextDoc);
                     if (found) {
                       if (CHAIRS_LIST.includes(found.chairNumber)) {
                         setChairNumber(found.chairNumber);

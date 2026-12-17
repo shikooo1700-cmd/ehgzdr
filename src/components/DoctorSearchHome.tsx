@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CalendarClock,
@@ -74,15 +74,30 @@ export interface VisitorBookDoctorPayload {
   clinicProfile?: DoctorProfile;
 }
 
+export interface VisitorHomeAction {
+  type: 'focus-search' | 'show-all';
+  seq: number;
+}
+
 interface DoctorSearchHomeProps {
   bookings: PatientBooking[];
+  registeredDoctors?: DoctorProfile[];
   externalQuery?: string;
+  visitorAction?: VisitorHomeAction | null;
+  onViewStateChange?: (state: {
+    showingResults: boolean;
+    doctorsCount: number;
+    specialtiesCount: number;
+  }) => void;
   onBookDoctor: (payload: VisitorBookDoctorPayload) => void;
 }
 
 export function DoctorSearchHome({
   bookings,
+  registeredDoctors = [],
   externalQuery = '',
+  visitorAction = null,
+  onViewStateChange,
   onBookDoctor,
 }: DoctorSearchHomeProps) {
   const { todayIso, tomorrowIso } = useCurrentDateIso();
@@ -95,6 +110,9 @@ export function DoctorSearchHome({
   const [previewImgFailed, setPreviewImgFailed] = useState(false);
   const [failedPortraits, setFailedPortraits] = useState<Record<string, boolean>>({});
   const [activeDoctorProfile, setActiveDoctorProfile] = useState<DoctorProfile | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchConsoleRef = useRef<HTMLElement | null>(null);
+  const resultsSectionRef = useRef<HTMLDivElement | null>(null);
 
   const effectiveQuery = searchInput.trim() || externalQuery.trim();
   const shouldShowResults =
@@ -105,19 +123,37 @@ export function DoctorSearchHome({
     selectedArea !== 'كل المناطق';
 
   const allDoctors = useMemo<DoctorProfile[]>(() => {
-    const knownLabels = new Set(DOCTORS_DIRECTORY.map((d) => d.fullLabel));
-    const extras: DoctorProfile[] = [];
-    let extraIdx = 1;
+    const merged: DoctorProfile[] = [];
+    const knownLabels = new Set<string>();
+    const knownNames = new Set<string>();
 
+    const pushDoctor = (docItem: DoctorProfile) => {
+      const labelKey = normalizeArabicText(docItem.fullLabel);
+      const nameKey = normalizeArabicText(docItem.name);
+      if (labelKey && knownLabels.has(labelKey)) return;
+      if (labelKey) knownLabels.add(labelKey);
+      if (nameKey) knownNames.add(nameKey);
+      merged.push(docItem);
+    };
+
+    for (const d of DOCTORS_DIRECTORY) pushDoctor(d);
+    for (const d of registeredDoctors) pushDoctor(d);
+
+    let extraIdx = 1;
     for (const b of bookings) {
       const label = b.doctorName?.trim();
-      if (!label || knownLabels.has(label)) continue;
-      knownLabels.add(label);
+      if (!label) continue;
       const [namePart, specPart] = label.split('—').map((s) => s.trim());
+      const normLabel = normalizeArabicText(label);
+      const normName = normalizeArabicText(namePart || label);
+      if (knownLabels.has(normLabel) || (normName && knownNames.has(normName))) continue;
+      knownLabels.add(normLabel);
+      if (normName) knownNames.add(normName);
+
       const isDentalSub =
         !specPart || /أسنان|جذور|تقويم|زراعة|تركيبات|فم/i.test(specPart);
       const normalizedSpecialty = isDentalSub ? 'أسنان' : specPart;
-      extras.push({
+      merged.push({
         id: `doc-extra-${extraIdx++}`,
         fullLabel: label,
         name: namePart || label,
@@ -139,8 +175,8 @@ export function DoctorSearchHome({
       });
     }
 
-    return [...DOCTORS_DIRECTORY, ...extras];
-  }, [bookings]);
+    return merged;
+  }, [bookings, registeredDoctors]);
 
   const specialties = useMemo(() => {
     const base: string[] = [...MEDICAL_SPECIALTIES];
@@ -262,7 +298,7 @@ export function DoctorSearchHome({
       if (!normQuery) return true;
 
       const searchable = normalizeArabicText(
-        `${doc.name} ${doc.fullLabel} ${doc.title} ${doc.specialty} ${doc.city} ${doc.area}`
+        `${doc.name} ${doc.fullLabel} ${doc.title} ${doc.specialty} ${doc.clinicName || ''} ${doc.city} ${doc.area}`
       );
       return normQuery.split(' ').every((token) => searchable.includes(token));
     });
@@ -280,6 +316,45 @@ export function DoctorSearchHome({
     [filteredDoctors]
   );
 
+  const featuredDoctors = useMemo(
+    () => [...allDoctors].sort((a, b) => b.rating - a.rating).slice(0, 4),
+    [allDoctors]
+  );
+
+  const quickSpecialties = useMemo(
+    () => specialties.slice(0, 9),
+    [specialties]
+  );
+
+  useEffect(() => {
+    onViewStateChange?.({
+      showingResults: shouldShowResults,
+      doctorsCount: allDoctors.length,
+      specialtiesCount: Math.max(specialties.length - 1, 0),
+    });
+  }, [shouldShowResults, allDoctors.length, specialties.length, onViewStateChange]);
+
+  useEffect(() => {
+    if (!visitorAction) return;
+    if (visitorAction.type === 'focus-search') {
+      searchConsoleRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      window.setTimeout(() => {
+        searchInputRef.current?.focus();
+      }, 150);
+      return;
+    }
+    if (visitorAction.type === 'show-all') {
+      setSearchInput('');
+      setSelectedSpecialty('الكل');
+      setSelectedCity('كل المدن');
+      setSelectedArea('كل المناطق');
+      setSearchTriggered(true);
+      window.setTimeout(() => {
+        resultsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 80);
+    }
+  }, [visitorAction]);
+
   function handleCityChange(city: string) {
     setSelectedCity(city);
     setSelectedArea('كل المناطق');
@@ -294,101 +369,96 @@ export function DoctorSearchHome({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 pb-2">
       {/* Editorial Clinical Hero + Integrated Search Console */}
-      <section className="relative overflow-hidden rounded-3xl border border-blue-200/80 bg-gradient-to-br from-blue-900 via-blue-700 to-sky-700 text-white shadow-sm">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_15%_20%,rgba(255,255,255,0.22),transparent_48%),radial-gradient(circle_at_85%_85%,rgba(186,230,253,0.22),transparent_45%)]" />
+      <section
+        ref={searchConsoleRef}
+        id="visitor-search-console"
+        className="relative overflow-hidden rounded-3xl border border-blue-900/15 bg-blue-950 text-white shadow-md shadow-blue-950/15"
+      >
+        {!heroImgFailed ? (
+          <img
+            src={MEDIA_ASSETS.hospitalNurseHero}
+            alt="مستشفى حديثة وممرضة تضم دفتراً بيدها اليمنى"
+            referrerPolicy="no-referrer"
+            onError={() => setHeroImgFailed(true)}
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[24%_22%] lg:object-[20%_22%]"
+          />
+        ) : (
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-bl from-blue-950 via-blue-800 to-sky-700" />
+        )}
 
-        <div className="relative p-5 sm:p-8 lg:p-9">
+        {/* Directional Royal-Blue Scrim: deep contrast on RTL text side, clear hospital & nurse on the left */}
+        <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_left,rgba(23,37,84,0.92)_0%,rgba(23,37,84,0.8)_45%,rgba(30,58,138,0.45)_75%,rgba(30,58,138,0.22)_100%)] lg:bg-[linear-gradient(to_left,rgba(23,37,84,0.94)_0%,rgba(23,37,84,0.84)_40%,rgba(30,58,138,0.34)_64%,rgba(30,58,138,0.08)_100%)]" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-blue-950/75 via-transparent to-blue-950/20 lg:from-blue-950/55" />
+
+        <div className="relative z-10 p-5 sm:p-7 lg:p-8">
           <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-12">
-            {/* Value Proposition & Clinical Trust Metrics */}
-            <div className="flex flex-col justify-between gap-6 lg:col-span-8">
-              <div className="space-y-3">
-                <p className="text-xs font-semibold text-sky-100">
-                  احجز · الحجز الطبي المباشر في مختلف المحافظات
+            {/* Value Proposition & Clinical Trust Metrics (Right side in RTL) */}
+            <div className="flex flex-col justify-between gap-5 lg:col-span-7">
+              <div className="space-y-2.5">
+                <p className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-sky-200">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-sky-200" />
+                  <span>احجز · الحجز الطبي المباشر في مختلف المحافظات</span>
                 </p>
-                <h2 className="font-display text-2xl font-bold leading-tight text-white sm:text-3xl lg:text-4xl">
+                <h2 className="font-display text-2xl font-bold leading-tight text-white drop-shadow-xs sm:text-3xl lg:text-[2.15rem]">
                   اعثر على الطبيب المناسب واحجز موعدك بدقة وسهولة
                 </h2>
-                <p className="max-w-2xl text-sm leading-relaxed text-blue-50">
+                <p className="max-w-xl text-sm leading-relaxed text-blue-50/95">
                   استكشف الأطباء المعتمدين حسب القسم الطبي والمنطقة الجغرافية، وقارن المواعيد
-                  المتاحة اليوم وغداً مع إمكانية تأكيد الحجز فوراً.
+                  المتاحة اليوم وغداً مع تأكيد الحجز إلكترونياً.
                 </p>
               </div>
 
-              <div className="grid grid-cols-3 divide-x divide-x-reverse divide-white/25 border-t border-white/25 pt-4">
-                <div className="pl-4">
-                  <p className="font-mono text-xl font-bold tabular-nums text-white sm:text-2xl">
+              <div className="grid grid-cols-3 divide-x divide-x-reverse divide-white/25 border-t border-white/25 pt-3.5">
+                <div className="pl-3 sm:pl-4">
+                  <p className="font-mono text-lg font-bold tabular-nums text-white sm:text-2xl">
                     {specialties.length - 1}
                   </p>
-                  <p className="mt-0.5 text-xs text-blue-100">قسماً وتخصصاً طبياً</p>
+                  <p className="mt-0.5 text-[11px] text-sky-100/95 sm:text-xs">قسماً وتخصصاً طبياً</p>
                 </div>
-                <div className="px-4">
-                  <p className="font-mono text-xl font-bold tabular-nums text-white sm:text-2xl">
+                <div className="px-3 sm:px-4">
+                  <p className="font-mono text-lg font-bold tabular-nums text-white sm:text-2xl">
                     {cities.length - 1}
                   </p>
-                  <p className="mt-0.5 text-xs text-blue-100">مدينة ومحافظة</p>
+                  <p className="mt-0.5 text-[11px] text-sky-100/95 sm:text-xs">مدينة ومحافظة</p>
                 </div>
-                <div className="pr-4">
-                  <p className="font-mono text-xl font-bold tabular-nums text-white sm:text-2xl">
+                <div className="pr-3 sm:pr-4">
+                  <p className="font-mono text-lg font-bold tabular-nums text-yellow-300 sm:text-2xl">
                     24/7
                   </p>
-                  <p className="mt-0.5 text-xs text-blue-100">حجز إلكتروني فوري</p>
+                  <p className="mt-0.5 text-[11px] text-sky-100/95 sm:text-xs">حجز إلكتروني فوري</p>
                 </div>
               </div>
             </div>
 
-            {/* Smaller Framed Modern Hospital Interior Media */}
-            <div className="flex justify-center lg:col-span-4 lg:justify-end">
-              <div className="relative h-40 w-full max-w-[280px] overflow-hidden rounded-2xl border-2 border-white/85 bg-white shadow-lg shadow-blue-950/20 sm:h-44">
-                {!heroImgFailed ? (
-                  <img
-                    src={MEDIA_ASSETS.hospitalInterior}
-                    alt="صورة حديثة من داخل مستشفى احجز"
-                    referrerPolicy="no-referrer"
-                    onError={() => setHeroImgFailed(true)}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-blue-800 to-sky-700 p-4 text-center">
-                    <Stethoscope className="h-8 w-8 text-white" />
-                    <p className="font-display text-xs font-bold text-white">دليل مستشفيات وعيادات احجز</p>
-                  </div>
-                )}
-                <div className="absolute inset-0 bg-gradient-to-t from-blue-950/75 via-blue-950/10 to-transparent" />
-                <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 px-3 py-2.5">
-                  <p className="truncate text-[11px] font-semibold text-white">رعاية طبية موثوقة</p>
-                  <ShieldCheck className="h-4 w-4 shrink-0 text-sky-200" />
-                </div>
-              </div>
-            </div>
+            {/* Open visual breathing space on desktop so the nurse hugging the notebook & hospital remain unobstructed */}
+            <div className="hidden min-h-[190px] lg:col-span-5 lg:block" aria-hidden="true" />
           </div>
 
-          {/* Search Console — Departments & Filters in Dropdown Lists */}
+          {/* Compact Search Box — Departments & Filters */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
               setSearchTriggered(true);
             }}
-            className="mt-6 rounded-2xl border border-white/80 bg-white p-3 text-slate-900 shadow-xl shadow-blue-950/20 sm:p-4"
+            className="mt-4 w-full max-w-2xl rounded-xl border border-white/90 bg-white/95 p-2 text-slate-900 shadow-lg shadow-blue-950/20 backdrop-blur-xs"
           >
-            <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:items-end">
-              <div className="lg:col-span-4">
-                <label
-                  htmlFor="doctor-search-query"
-                  className="mb-1.5 block text-[11px] font-semibold text-slate-600"
-                >
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-12 sm:items-center">
+              <div className="col-span-2 sm:col-span-4">
+                <label htmlFor="doctor-search-query" className="sr-only">
                   اسم الطبيب أو الكلمات المفتاحية
                 </label>
                 <div className="relative">
-                  <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <Search className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                   <input
+                    ref={searchInputRef}
                     id="doctor-search-query"
                     type="text"
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
-                    placeholder="ابحث باسم الطبيب أو التخصص أو المنطقة..."
-                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pr-10 pl-9 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-colors duration-150 focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/15"
+                    placeholder="ابحث باسم الطبيب..."
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50/90 pr-8 pl-7 text-xs text-slate-900 placeholder:text-slate-400 outline-none transition-colors duration-150 focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/15"
                   />
                   {searchInput && (
                     <button
@@ -398,83 +468,74 @@ export function DoctorSearchHome({
                         setSearchTriggered(false);
                       }}
                       aria-label="مسح البحث"
-                      className="absolute left-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1 text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-700"
+                      className="absolute left-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-700"
                     >
-                      <X className="h-3.5 w-3.5" />
+                      <X className="h-3 w-3" />
                     </button>
                   )}
                 </div>
               </div>
 
-              <div className="lg:col-span-2">
-                <label
-                  htmlFor="doctor-specialty-select"
-                  className="mb-1.5 block text-[11px] font-semibold text-slate-600"
-                >
+              <div className="sm:col-span-2">
+                <label htmlFor="doctor-specialty-select" className="sr-only">
                   القسم الطبي
                 </label>
                 <select
                   id="doctor-specialty-select"
                   value={selectedSpecialty}
                   onChange={(e) => setSelectedSpecialty(e.target.value)}
-                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-800 outline-none transition-colors duration-150 focus:border-blue-600 focus:bg-white"
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50/90 px-2 text-[11px] font-semibold text-slate-800 outline-none transition-colors duration-150 focus:border-blue-600 focus:bg-white"
                 >
                   {specialties.map((spec) => (
                     <option key={spec} value={spec}>
-                      {spec === 'الكل' ? 'كل الأقسام' : `القسم: ${spec}`}
+                      {spec === 'الكل' ? 'كل الأقسام' : spec}
                     </option>
                   ))}
                 </select>
               </div>
 
-              <div className="lg:col-span-2">
-                <label
-                  htmlFor="doctor-city-select"
-                  className="mb-1.5 block text-[11px] font-semibold text-slate-600"
-                >
+              <div className="sm:col-span-2">
+                <label htmlFor="doctor-city-select" className="sr-only">
                   المحافظة / المدينة
                 </label>
                 <select
                   id="doctor-city-select"
                   value={selectedCity}
                   onChange={(e) => handleCityChange(e.target.value)}
-                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-800 outline-none transition-colors duration-150 focus:border-blue-600 focus:bg-white"
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50/90 px-2 text-[11px] font-semibold text-slate-800 outline-none transition-colors duration-150 focus:border-blue-600 focus:bg-white"
                 >
                   {cities.map((city) => (
                     <option key={city} value={city}>
-                      {city === 'كل المدن' ? 'كل مدن مصر' : city}
+                      {city === 'كل المدن' ? 'كل المدن' : city}
                     </option>
                   ))}
                 </select>
               </div>
 
-              <div className="lg:col-span-2">
-                <label
-                  htmlFor="doctor-area-select"
-                  className="mb-1.5 block text-[11px] font-semibold text-slate-600"
-                >
+              <div className="sm:col-span-2">
+                <label htmlFor="doctor-area-select" className="sr-only">
                   المنطقة
                 </label>
                 <select
                   id="doctor-area-select"
                   value={selectedArea}
                   onChange={(e) => setSelectedArea(e.target.value)}
-                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-800 outline-none transition-colors duration-150 focus:border-blue-600 focus:bg-white"
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50/90 px-2 text-[11px] font-semibold text-slate-800 outline-none transition-colors duration-150 focus:border-blue-600 focus:bg-white"
                 >
                   {areas.map((area) => (
                     <option key={area} value={area}>
                       {area === 'كل المناطق' && selectedCity !== 'كل المدن'
-                        ? `كل مناطق ${selectedCity}`
+                        ? `كل ${selectedCity}`
                         : area}
                     </option>
                   ))}
                 </select>
               </div>
 
-              <div className="lg:col-span-2">
+              <div className="col-span-2 sm:col-span-2">
                 <button
                   type="submit"
-                  className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-blue-700 px-4 text-xs font-semibold text-white transition-colors duration-150 hover:bg-blue-800 whitespace-nowrap shrink-0"
+                  className="inline-flex h-9 w-full items-center justify-center gap-1 rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white shadow-xs transition-colors duration-150 hover:bg-blue-800 whitespace-nowrap shrink-0"
                 >
                   <Search className="h-3.5 w-3.5" />
                   <span>بحث</span>
@@ -485,107 +546,264 @@ export function DoctorSearchHome({
         </div>
       </section>
 
-      {/* Pre-Search Inviting Showcase vs. Results */}
-      {!shouldShowResults ? (
-        <section className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-stretch">
-          {/* Editorial 3-Step Patient Flow */}
-          <div className="clinical-surface flex flex-col justify-between rounded-2xl bg-white p-6 sm:p-8 lg:col-span-7">
-            <div className="space-y-2">
-              <p className="text-xs font-semibold text-blue-700">تجربة حجز مصممة لراحتك</p>
-              <h3 className="font-display text-xl font-bold text-slate-900 sm:text-2xl">
-                ابدأ البحث لعرض الأطباء والمواعيد المتاحة
-              </h3>
-              <p className="text-sm leading-relaxed text-slate-600">
-                اختر القسم الطبي أو المحافظة من القوائم أعلاه، أو اكتب اسم الطبيب لعرض النتائج
-                المطابقة والمواعيد المفتوحة مباشرة.
-              </p>
-            </div>
-
-            <div className="mt-6 grid grid-cols-1 divide-y divide-slate-200/80 border-y border-slate-200/80 sm:grid-cols-3 sm:divide-y-0 sm:divide-x sm:divide-x-reverse">
-              <div className="py-4 sm:py-5 sm:pl-5">
-                <p className="font-mono text-xs font-semibold tabular-nums text-blue-700">01.</p>
-                <p className="mt-1.5 font-display text-sm font-bold text-slate-900">
-                  حدد القسم والمنطقة
-                </p>
-                <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                  استخدم قائمة الأقسام والمدن لتضييق نطاق البحث حسب موقعك.
-                </p>
-              </div>
-
-              <div className="py-4 sm:px-5 sm:py-5">
-                <p className="font-mono text-xs font-semibold tabular-nums text-blue-700">02.</p>
-                <p className="mt-1.5 font-display text-sm font-bold text-slate-900">
-                  قارن التقييم والكشف
-                </p>
-                <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                  اطلع على المؤهلات وسنوات الخبرة وسعر الكشف بوضوح قبل الحجز.
-                </p>
-              </div>
-
-              <div className="py-4 sm:py-5 sm:pr-5">
-                <p className="font-mono text-xs font-semibold tabular-nums text-blue-700">03.</p>
-                <p className="mt-1.5 font-display text-sm font-bold text-slate-900">
-                  أكّد موعدك فوراً
-                </p>
-                <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                  اختر الساعة المناسبة من مواعيد اليوم أو الغد بخطوة واحدة.
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs text-slate-500">
-                تفضل استعراض الدليل مباشرة؟ اعرض قائمة الأطباء والمواعيد المفتوحة الآن.
-              </p>
+      {/* Interactive Specialty Quick-Filter Strip */}
+      <section aria-label="تصفية سريعة حسب القسم الطبي" className="clinical-surface rounded-2xl px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="ml-1 text-xs font-bold text-slate-700 whitespace-nowrap">
+            الأقسام الطبية:
+          </span>
+          {quickSpecialties.map((spec) => {
+            const isSelected = selectedSpecialty === spec;
+            return (
               <button
+                key={spec}
                 type="button"
                 onClick={() => {
-                  setSearchTriggered(true);
+                  setSelectedSpecialty(spec);
+                  if (spec === 'الكل' && !effectiveQuery && selectedCity === 'كل المدن' && selectedArea === 'كل المناطق') {
+                    setSearchTriggered(false);
+                  } else {
+                    setSearchTriggered(true);
+                  }
                 }}
-                className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white transition-colors duration-150 hover:bg-blue-800 whitespace-nowrap shrink-0"
+                aria-pressed={isSelected}
+                className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors duration-150 whitespace-nowrap shrink-0 ${
+                  isSelected
+                    ? 'bg-blue-700 text-white shadow-xs'
+                    : 'border border-slate-200 bg-slate-50/70 text-slate-700 hover:border-blue-300 hover:bg-blue-50/60 hover:text-blue-800'
+                }`}
               >
-                <CalendarClock className="h-4 w-4" />
-                <span>عرض جميع الأطباء</span>
-                <ArrowLeft className="h-3.5 w-3.5" />
+                {spec === 'الكل' ? 'جميع الأقسام' : spec}
               </button>
-            </div>
-          </div>
+            );
+          })}
+        </div>
+      </section>
 
-          {/* Visual Highlight Card */}
-          <div className="clinical-surface relative flex flex-col justify-between overflow-hidden rounded-2xl bg-white lg:col-span-5">
-            <div className="relative h-48 overflow-hidden bg-blue-50 sm:h-56 lg:flex-1">
-              {!previewImgFailed ? (
-                <img
-                  src={MEDIA_ASSETS.clinicHero}
-                  alt="عيادات احجز المجهزة لاستقبال المرضى"
-                  referrerPolicy="no-referrer"
-                  onError={() => setPreviewImgFailed(true)}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-blue-800 to-sky-700">
-                  <Stethoscope className="h-10 w-10 text-blue-100" />
+      {/* Pre-Search Inviting Showcase vs. Results */}
+      <div ref={resultsSectionRef} id="doctors-directory-results" className="space-y-5">
+      {!shouldShowResults ? (
+        <>
+          <section className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-stretch">
+            {/* Compact 3-Step Clinical Flow */}
+            <div className="clinical-surface flex flex-col justify-between rounded-2xl bg-white p-5 sm:p-6 lg:col-span-8">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <p className="text-xs font-semibold text-blue-700">تجربة حجز واضحة وسريعة</p>
+                  <h3 className="font-display text-lg font-bold text-slate-900 sm:text-xl">
+                    اختر تخصصك واحجز موعدك في ثلاث خطوات
+                  </h3>
                 </div>
-              )}
-              <div className="absolute inset-0 bg-gradient-to-t from-blue-950/75 via-blue-950/15 to-transparent" />
-              <div className="absolute inset-x-0 bottom-0 p-5 text-white">
-                <p className="text-[11px] font-medium text-sky-200">جاهز للحجز الفوري</p>
-                <p className="mt-0.5 font-display text-base font-bold">
-                  أطباء متخصصون وتقنيات تشخيص حديثة
-                </p>
+                <button
+                  type="button"
+                  onClick={() => setSearchTriggered(true)}
+                  className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white transition-colors duration-150 hover:bg-blue-800 whitespace-nowrap shrink-0"
+                >
+                  <CalendarClock className="h-4 w-4" />
+                  <span>عرض جميع الأطباء</span>
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 divide-y divide-slate-200/80 border-t border-slate-200/80 sm:grid-cols-3 sm:divide-y-0 sm:divide-x sm:divide-x-reverse">
+                <div className="pt-3.5 pb-3 sm:py-4 sm:pl-4">
+                  <p className="font-mono text-xs font-bold tabular-nums text-blue-700">01.</p>
+                  <p className="mt-1 font-display text-sm font-bold text-slate-900">
+                    حدد القسم والمنطقة
+                  </p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+                    اختر التخصص الطبي أو المحافظة للوصول لأقرب طبيب متاح.
+                  </p>
+                </div>
+
+                <div className="py-3 sm:px-4 sm:py-4">
+                  <p className="font-mono text-xs font-bold tabular-nums text-blue-700">02.</p>
+                  <p className="mt-1 font-display text-sm font-bold text-slate-900">
+                    قارن التقييم والكشف
+                  </p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+                    اطلع على المؤهلات والخبرة وسعر الكشف المعلن بوضوح.
+                  </p>
+                </div>
+
+                <div className="pt-3 pb-1 sm:py-4 sm:pr-4">
+                  <p className="font-mono text-xs font-bold tabular-nums text-blue-700">03.</p>
+                  <p className="mt-1 font-display text-sm font-bold text-slate-900">
+                    أكّد موعدك فوراً
+                  </p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+                    اختر الساعة المناسبة من مواعيد اليوم أو الغد بخطوة واحدة.
+                  </p>
+                </div>
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-4 bg-white px-5 py-4 text-xs text-slate-600">
-              <span>جميع المواعيد محدثة مباشرة من جداول العيادات</span>
-              <span className="font-mono font-semibold tabular-nums text-blue-700 whitespace-nowrap shrink-0">
-                {todayIso}
-              </span>
+            {/* Compact Clinic Visual Card */}
+            <div className="clinical-surface relative flex flex-col justify-between overflow-hidden rounded-2xl bg-white lg:col-span-4">
+              <div className="relative h-40 overflow-hidden bg-blue-50 lg:flex-1">
+                {!previewImgFailed ? (
+                  <img
+                    src={MEDIA_ASSETS.clinicHero}
+                    alt="عيادات احجز المجهزة لاستقبال المرضى"
+                    referrerPolicy="no-referrer"
+                    onError={() => setPreviewImgFailed(true)}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-blue-800 to-sky-700">
+                    <Stethoscope className="h-9 w-9 text-blue-100" />
+                  </div>
+                )}
+                <div className="absolute inset-0 bg-gradient-to-t from-blue-950/80 via-blue-950/15 to-transparent" />
+                <div className="absolute inset-x-0 bottom-0 p-4 text-white">
+                  <p className="text-[11px] font-medium text-sky-200">مواعيد محدثة لحظياً</p>
+                  <p className="mt-0.5 font-display text-sm font-bold">
+                    أطباء متخصصون وتقنيات تشخيص حديثة
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 border-t border-slate-100 bg-white px-4 py-2.5 text-xs text-slate-600">
+                <span className="truncate">جداول عيادات محدثة</span>
+                <span className="font-mono font-semibold tabular-nums text-blue-700 whitespace-nowrap shrink-0">
+                  {todayIso}
+                </span>
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+
+          {featuredDoctors.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-3 px-1">
+                <div className="flex items-center gap-2">
+                  <h3 className="font-display text-base font-bold text-slate-900">
+                    أطباء متاحون للحجز الآن
+                  </h3>
+                  <span className="font-mono text-xs font-semibold tabular-nums text-blue-700">
+                    ({allDoctors.length})
+                  </span>
+                </div>
+                {allDoctors.length > featuredDoctors.length && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchTriggered(true)}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-900"
+                  >
+                    <span>عرض الكل</span>
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                {featuredDoctors.map((doc) => {
+                  const portraitUrl = DOCTOR_PORTRAITS[doc.id];
+                  const portraitFailed = Boolean(failedPortraits[doc.id]);
+                  const avail = doctorAvailability.get(doc.fullLabel);
+                  const quickSlots = (
+                    avail?.todayOpen.length ? avail.todayOpen : avail?.tomorrowOpen ?? []
+                  ).slice(0, 3);
+                  const quickDate = avail?.todayOpen.length ? todayIso : tomorrowIso;
+
+                  return (
+                    <article
+                      key={`featured-${doc.id}`}
+                      className="clinical-surface flex flex-col justify-between rounded-2xl p-4 transition-colors duration-150 hover:border-blue-600/40 sm:p-5"
+                    >
+                      <div className="flex items-start gap-3.5">
+                        <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+                          {portraitUrl && !portraitFailed ? (
+                            <img
+                              src={portraitUrl}
+                              alt={doc.name}
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setFailedPortraits((prev) => ({ ...prev, [doc.id]: true }))
+                              }
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-blue-700 to-blue-900 font-display text-base font-bold text-white">
+                              {getInitials(doc.name)}
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <h4 className="truncate font-display text-base font-bold text-slate-900">
+                                {doc.name}
+                              </h4>
+                              <p className="truncate text-xs font-medium text-blue-800">
+                                {doc.title}
+                              </p>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1 text-xs font-semibold text-slate-800">
+                              <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
+                              <span className="font-mono tabular-nums">{doc.rating.toFixed(1)}</span>
+                            </div>
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+                            <span className="font-semibold text-slate-700">{doc.specialty}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{doc.area}، {doc.city}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono font-semibold tabular-nums text-slate-800">
+                              {doc.consultationFee} ج.م
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {quickSlots.map((slot) => (
+                            <button
+                              key={`feat-slot-${doc.id}-${slot}`}
+                              type="button"
+                              onClick={() =>
+                                onBookDoctor({
+                                  doctorName: doc.fullLabel,
+                                  date: quickDate,
+                                  timeSlot: slot,
+                                  chairNumber: doc.chairNumber,
+                                  consultationFee: doc.consultationFee,
+                                  clinicProfile: doc,
+                                })
+                              }
+                              className="rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1 font-mono text-xs font-semibold tabular-nums text-blue-900 transition-colors hover:border-blue-700 hover:bg-blue-700 hover:text-white whitespace-nowrap"
+                            >
+                              {slot}
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onBookDoctor({
+                              doctorName: doc.fullLabel,
+                              date: avail?.nextDate || todayIso,
+                              timeSlot: avail?.nextSlot,
+                              chairNumber: doc.chairNumber,
+                              consultationFee: doc.consultationFee,
+                              clinicProfile: doc,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
+                        >
+                          <CalendarClock className="h-3.5 w-3.5" />
+                          <span>حجز موعد</span>
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+        </>
       ) : visibleDoctors.length === 0 ? (
-        <section className="clinical-surface rounded-2xl p-10 text-center">
+        <section className="clinical-surface rounded-2xl p-8 text-center sm:p-10">
           <Stethoscope className="mx-auto h-10 w-10 text-slate-300" />
           <h3 className="mt-3 font-display text-base font-bold text-slate-900">
             {allDoctors.length === 0
@@ -816,6 +1034,7 @@ export function DoctorSearchHome({
           </section>
         </div>
       )}
+      </div>
 
       {/* Doctor Full Profile Modal */}
       {activeDoctorProfile && (

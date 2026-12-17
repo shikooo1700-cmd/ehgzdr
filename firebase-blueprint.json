@@ -1333,6 +1333,144 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PublicDoctor": {
+      "title": "PublicDoctor",
+      "description": "Public non-PII doctor directory projection derived from approved doctor accounts and clinic team doctors for visitor search and appointment booking",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clinicDoctorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "specialty": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "clinicName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "area": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "chairNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "experienceYears": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 70
+        },
+        "consultationFee": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "rating": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "reviewCount": {
+          "type": "number",
+          "minimum": 0
+        },
+        "workingDays": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "workingHours": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "qualifications": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "bio": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "fullLabel",
+        "name",
+        "title",
+        "specialty",
+        "clinicName",
+        "city",
+        "area",
+        "chairNumber",
+        "experienceYears",
+        "consultationFee",
+        "rating",
+        "reviewCount",
+        "workingDays",
+        "workingHours",
+        "qualifications",
+        "bio",
+        "verified",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1363,6 +1501,10 @@
     "/patientSpecialtyFiles/{fileId}": {
       "schema": { "$ref": "#/entities/PatientSpecialtyFile" },
       "description": "Per-specialty patient medical records scoped by clinic ownerId"
+    },
+    "/publicDoctors/{doctorId}": {
+      "schema": { "$ref": "#/entities/PublicDoctor" },
+      "description": "Non-PII public doctor directory entries readable by visitors and clinic patients"
     },
     "/bookings/{bookingId}": {
       "schema": { "$ref": "#/entities/PatientBooking" },

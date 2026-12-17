@@ -8,6 +8,7 @@ import type {
   AccountApprovalStatus,
   AuthUser,
   BookingStatus,
+  DoctorProfile,
   LabOrder,
   LabOrderStatus,
   MaintenanceStatus,
@@ -257,6 +258,39 @@ function bookingBelongsToDoctor(booking: PatientBooking, user: AuthUser): boolea
   return Boolean(docBase && userBase && (docBase === userBase || docBase.includes(userBase) || userBase.includes(docBase)));
 }
 
+function getApprovedLocalDoctors(): DoctorProfile[] {
+  const store = ensureAuthStore();
+  return store.users
+    .filter((u) => u.role === 'doctor' && (u.approvalStatus || 'approved') === 'approved')
+    .map((u) => {
+      const specialty = (u.specialty || 'أسنان').trim();
+      const baseName = u.fullName.includes('—') ? u.fullName.split('—')[0].trim() : u.fullName.trim();
+      const clinicName = u.entityName?.trim() || `عيادة ${baseName}`;
+      return {
+        id: `local_doc_${u.id}`,
+        ownerId: u.id,
+        fullLabel: `${baseName} — ${specialty}`,
+        name: baseName,
+        title: `طبيب ${specialty}`,
+        specialty,
+        clinicName,
+        city: 'القاهرة',
+        area: clinicName,
+        chairNumber: 'عيادة 1',
+        experienceYears: 5,
+        consultationFee: 350,
+        rating: 5,
+        reviewCount: 0,
+        workingDays: 'السبت — الخميس',
+        workingHours: '10:00 ص — 08:00 م',
+        languages: ['العربية', 'الإنجليزية'],
+        qualifications: `${specialty} · ${clinicName}`,
+        bio: `رعاية طبية تشخيصية وعلاجية في تخصص ${specialty} ضمن ${clinicName}.`,
+        phone: '',
+      };
+    });
+}
+
 function sanitizeBookingsForPublic(bookings: PatientBooking[]): PatientBooking[] {
   return bookings.map((b) => ({
     id: b.id,
@@ -499,6 +533,7 @@ const app = express();
   app.get('/api/workspace', (req, res) => {
     const db = ensureDb();
     const user = getBearerUser(req);
+    const registeredDoctors = getApprovedLocalDoctors();
 
     if (!user || user.role === 'admin') {
       res.json({
@@ -509,6 +544,7 @@ const app = express();
         supplyOrders: [],
         maintenanceTickets: [],
         labOrders: [],
+        registeredDoctors,
       } satisfies WorkspaceData);
       return;
     }
@@ -526,6 +562,7 @@ const app = express();
         supplyOrders: doctorSupplyOrders,
         maintenanceTickets: doctorTickets,
         labOrders: doctorLabOrders,
+        registeredDoctors,
       } satisfies WorkspaceData);
       return;
     }
@@ -539,6 +576,7 @@ const app = express();
         supplyOrders: [],
         maintenanceTickets: [],
         labOrders: db.labOrders,
+        registeredDoctors,
       } satisfies WorkspaceData);
       return;
     }
@@ -552,6 +590,7 @@ const app = express();
         supplyOrders: [],
         maintenanceTickets: db.maintenanceTickets,
         labOrders: [],
+        registeredDoctors,
       } satisfies WorkspaceData);
       return;
     }
@@ -564,6 +603,7 @@ const app = express();
       supplyOrders: db.supplyOrders,
       maintenanceTickets: [],
       labOrders: [],
+      registeredDoctors,
     } satisfies WorkspaceData);
   });
 

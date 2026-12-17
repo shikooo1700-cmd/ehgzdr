@@ -34,6 +34,7 @@ import { BookingModal } from './components/BookingModal.tsx';
 import { BookingsManager } from './components/BookingsManager.tsx';
 import { BottomClinicDock } from './components/BottomClinicDock.tsx';
 import { BottomCompanyDock } from './components/BottomCompanyDock.tsx';
+import { BottomVisitorDock } from './components/BottomVisitorDock.tsx';
 import { ClinicDevelopmentHub } from './components/ClinicDevelopmentHub.tsx';
 import { ClinicManagementIcon } from './components/ClinicManagementIcon.tsx';
 import { ClinicStats } from './components/ClinicStats.tsx';
@@ -42,7 +43,7 @@ import {
   DoctorProfileAndUpgradeModal,
   type ProfileOrUpgradeMode,
 } from './components/DoctorProfileAndUpgradeModal.tsx';
-import { DoctorSearchHome } from './components/DoctorSearchHome.tsx';
+import { DoctorSearchHome, type VisitorHomeAction } from './components/DoctorSearchHome.tsx';
 import { GooglePlayGuideModal } from './components/GooglePlayGuideModal.tsx';
 import {
   computeClinicAlerts,
@@ -87,6 +88,7 @@ import {
   deleteFirestorePatientSpecialtyFile,
   deleteFirestoreServiceReview,
   ensureFirestoreCompanyDirectoryEntry,
+  ensureFirestorePublicDoctorEntry,
   ensureUserProfiles,
   fetchClinicExpenses,
   fetchPlatformAggregateCounts,
@@ -101,7 +103,10 @@ import {
   subscribeFirestoreRegistrations,
   subscribePatientProfiles,
   subscribePatientSpecialtyFiles,
+  subscribePublicDoctors,
   subscribeUserWorkspace,
+  syncClinicDoctorToPublicDirectory,
+  unpublishFirestorePublicDoctor,
   updateFirestoreBooking,
   updateFirestoreLabStatus,
   updateFirestoreMaintenanceStatus,
@@ -345,6 +350,25 @@ export default function App() {
     open: boolean;
     mode: ProfileOrUpgradeMode;
   }>({ open: false, mode: 'profile' });
+  const [visitorAction, setVisitorAction] = useState<VisitorHomeAction | null>(null);
+  const [visitorHomeState, setVisitorHomeState] = useState({
+    showingResults: false,
+    doctorsCount: 0,
+    specialtiesCount: 14,
+  });
+
+  const handleVisitorViewStateChange = useCallback(
+    (next: { showingResults: boolean; doctorsCount: number; specialtiesCount: number }) => {
+      setVisitorHomeState((prev) =>
+        prev.showingResults === next.showingResults &&
+        prev.doctorsCount === next.doctorsCount &&
+        prev.specialtiesCount === next.specialtiesCount
+          ? prev
+          : next
+      );
+    },
+    []
+  );
 
   const { isInstallable, isInstalled, install } = usePWAInstall();
   const isOnline = useOnlineStatus();
@@ -360,12 +384,66 @@ export default function App() {
   const [clinicExpenses, setClinicExpenses] = useState<ClinicExpense[]>([]);
   const [clinicExpensesLoading, setClinicExpensesLoading] = useState(false);
   const [clinicDoctors, setClinicDoctors] = useState<ClinicDoctorMember[]>([]);
+  const [publicDoctors, setPublicDoctors] = useState<DoctorProfile[]>([]);
+  const syncedAdminDoctorsRef = useRef<Set<string>>(new Set());
+  const syncedClinicDoctorsRef = useRef<Set<string>>(new Set());
   const [patientProfiles, setPatientProfiles] = useState<PatientGeneralProfile[]>([]);
   const [patientSpecialtyFiles, setPatientSpecialtyFiles] = useState<PatientSpecialtyFile[]>([]);
   const [serviceReviews, setServiceReviews] = useState<ServiceReview[]>([]);
   const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  useEffect(() => subscribePublicDoctors(setPublicDoctors), []);
+
+  const allRegisteredDoctors = useMemo<DoctorProfile[]>(() => {
+    const merged: DoctorProfile[] = [];
+    const seenIds = new Set<string>();
+    const seenLabels = new Set<string>();
+
+    const addDoctor = (docItem: DoctorProfile) => {
+      const labelKey = docItem.fullLabel.trim().toLowerCase();
+      if (!labelKey || seenIds.has(docItem.id) || seenLabels.has(labelKey)) return;
+      seenIds.add(docItem.id);
+      seenLabels.add(labelKey);
+      merged.push(docItem);
+    };
+
+    for (const d of publicDoctors) addDoctor(d);
+    for (const d of workspace?.registeredDoctors ?? []) addDoctor(d);
+
+    if (authUser?.role === 'doctor') {
+      for (const m of clinicDoctors) {
+        const cleanName = m.name.trim();
+        const cleanSpec = m.specialty?.trim() || 'أسنان';
+        const fullLabel = `${cleanName} — ${cleanSpec}`;
+        addDoctor({
+          id: `cd_${m.id}`,
+          ownerId: m.clinicOwnerId,
+          fullLabel,
+          name: cleanName,
+          title: `طبيب ${cleanSpec}`,
+          specialty: cleanSpec,
+          clinicName: m.clinicName,
+          city: 'القاهرة',
+          area: m.clinicName || 'العيادة الرئيسية',
+          chairNumber: m.chairNumber || 'عيادة 1',
+          experienceYears: 5,
+          consultationFee: 350,
+          rating: 5,
+          reviewCount: 0,
+          workingDays: 'السبت — الخميس',
+          workingHours: '10:00 ص — 08:00 م',
+          languages: ['العربية', 'الإنجليزية'],
+          qualifications: `${cleanSpec} · ${m.clinicName}`,
+          bio: `رعاية طبية تشخيصية وعلاجية في تخصص ${cleanSpec} ضمن ${m.clinicName}.`,
+          phone: '',
+        });
+      }
+    }
+
+    return merged;
+  }, [publicDoctors, workspace?.registeredDoctors, authUser?.role, clinicDoctors]);
 
   const effectiveClinicOwnerId = useMemo(() => {
     if (!firebaseUser) return '';
@@ -638,10 +716,46 @@ export default function App() {
   useEffect(() => {
     if (!firebaseUser || authUser?.role !== 'doctor' || !effectiveClinicOwnerId) {
       setClinicDoctors([]);
+      syncedClinicDoctorsRef.current.clear();
       return;
     }
-    return subscribeClinicDoctors(effectiveClinicOwnerId, setClinicDoctors);
-  }, [firebaseUser, authUser?.role, effectiveClinicOwnerId]);
+    return subscribeClinicDoctors(effectiveClinicOwnerId, (members) => {
+      setClinicDoctors(members);
+      if (!authUser.invitedClinicOwnerId) {
+        for (const member of members) {
+          const syncKey = `${member.id}:${member.name}:${member.specialty}:${member.clinicName}:${member.chairNumber || ''}`;
+          if (!syncedClinicDoctorsRef.current.has(syncKey)) {
+            syncedClinicDoctorsRef.current.add(syncKey);
+            void syncClinicDoctorToPublicDirectory(member).catch(() => undefined);
+          }
+        }
+      }
+    });
+  }, [firebaseUser, authUser?.role, authUser?.invitedClinicOwnerId, effectiveClinicOwnerId]);
+
+  useEffect(() => {
+    if (!firebaseUser || authUser?.role !== 'admin') {
+      syncedAdminDoctorsRef.current.clear();
+      return;
+    }
+    for (const u of registrations) {
+      if (u.role !== 'doctor') continue;
+      const status = u.approvalStatus || 'approved';
+      const syncKey = `${u.id}:${status}:${u.fullName}:${u.entityName}:${u.specialty || ''}:${u.invitedClinicOwnerId || ''}`;
+      if (syncedAdminDoctorsRef.current.has(syncKey)) continue;
+      syncedAdminDoctorsRef.current.add(syncKey);
+      if (status === 'approved' && !u.invitedClinicOwnerId) {
+        void ensureFirestorePublicDoctorEntry(u.id, {
+          fullName: u.fullName,
+          entityName: u.entityName,
+          specialty: u.specialty,
+          syncExisting: false,
+        }).catch(() => undefined);
+      } else if (status === 'rejected') {
+        void unpublishFirestorePublicDoctor(`doc_${u.id}`).catch(() => undefined);
+      }
+    }
+  }, [firebaseUser, authUser?.role, registrations]);
 
   useEffect(() => {
     if (!firebaseUser || authUser?.role !== 'doctor' || !effectiveClinicOwnerId) {
@@ -743,7 +857,16 @@ export default function App() {
             if (workspaceOwnerUid === user.uid) {
               await seedUserFirestoreIfEmpty(user.uid, Boolean(approval.workspaceSeeded));
             }
-            if (resolvedRole !== 'doctor') {
+            if (resolvedRole === 'doctor') {
+              if (!approval.invitedClinicOwnerId) {
+                void ensureFirestorePublicDoctorEntry(user.uid, {
+                  fullName: approval.fullName,
+                  entityName: approval.entityName,
+                  specialty: approval.specialty,
+                  syncExisting: false,
+                }).catch(() => undefined);
+              }
+            } else {
               void ensureFirestoreCompanyDirectoryEntry(user.uid, {
                 role: resolvedRole,
                 companyType: approval.companyType,
@@ -921,11 +1044,16 @@ export default function App() {
       await updateFirestoreUserApproval(userId, action, rejectionReason);
       if (action === 'approve') {
         const approvedTarget = registrations.find((u) => u.id === userId);
-        if (
-          approvedTarget &&
-          approvedTarget.role !== 'doctor' &&
-          approvedTarget.role !== 'admin'
-        ) {
+        if (approvedTarget?.role === 'doctor') {
+          if (!approvedTarget.invitedClinicOwnerId) {
+            void ensureFirestorePublicDoctorEntry(userId, {
+              fullName: approvedTarget.fullName,
+              entityName: approvedTarget.entityName,
+              specialty: approvedTarget.specialty,
+              syncExisting: true,
+            }).catch(() => undefined);
+          }
+        } else if (approvedTarget && approvedTarget.role !== 'admin') {
           void ensureFirestoreCompanyDirectoryEntry(userId, {
             role: approvedTarget.role,
             companyType: approvedTarget.companyType,
@@ -935,6 +1063,8 @@ export default function App() {
             syncExisting: true,
           }).catch(() => undefined);
         }
+      } else {
+        void unpublishFirestorePublicDoctor(`doc_${userId}`).catch(() => undefined);
       }
       const nextStatus = action === 'approve' ? 'approved' : 'rejected';
       if (olderAdminUsersRef.current.length > 0) {
@@ -1690,7 +1820,16 @@ export default function App() {
             syncExisting: true,
           }).catch(() => undefined);
         }
-      } else if (authUser.role !== 'doctor' && authUser.role !== 'admin') {
+      } else if (authUser.role === 'doctor') {
+        if (!authUser.invitedClinicOwnerId && authUser.approvalStatus === 'approved') {
+          void ensureFirestorePublicDoctorEntry(firebaseUser.uid, {
+            fullName: updates.displayName,
+            entityName: updates.entityName,
+            specialty: updates.specialty ?? authUser.specialty,
+            syncExisting: true,
+          }).catch(() => undefined);
+        }
+      } else if (authUser.role !== 'admin') {
         await ensureFirestoreCompanyDirectoryEntry(firebaseUser.uid, {
           role: authUser.role,
           companyType: authUser.companyType,
@@ -2581,7 +2720,10 @@ export default function App() {
                   {activeSection === 'home' && allowedSections.includes('home') && (
                     <DoctorSearchHome
                       bookings={workspace.bookings}
+                      registeredDoctors={allRegisteredDoctors}
                       externalQuery={globalSearch}
+                      visitorAction={visitorAction}
+                      onViewStateChange={handleVisitorViewStateChange}
                       onBookDoctor={(payload) => {
                         setBookingPrefill(null);
                         setDoctorBookingPrefill({
@@ -2835,6 +2977,32 @@ export default function App() {
                   onOpenSupport={() => setContactAdminOpen(true)}
                 />
               )}
+            {workspace && !loading && !error && !authUser && activeSection === 'home' && (
+              <BottomVisitorDock
+                doctorsCount={visitorHomeState.doctorsCount}
+                specialtiesCount={visitorHomeState.specialtiesCount}
+                showingResults={visitorHomeState.showingResults}
+                onFocusSearch={() =>
+                  setVisitorAction((prev) => ({
+                    type: 'focus-search',
+                    seq: (prev?.seq ?? 0) + 1,
+                  }))
+                }
+                onShowAllDoctors={() =>
+                  setVisitorAction((prev) => ({
+                    type: 'show-all',
+                    seq: (prev?.seq ?? 0) + 1,
+                  }))
+                }
+                onQuickBook={() => {
+                  setBookingPrefill(null);
+                  setDoctorBookingPrefill(null);
+                  setBookingModalOpen(true);
+                }}
+                onOpenAccountAuth={() => openAuthSidePanel('doctor')}
+                onOpenContact={() => setContactAdminOpen(true)}
+              />
+            )}
           </div>
         </div>
       </div>
@@ -2849,6 +3017,7 @@ export default function App() {
           }}
           existingBookings={workspace.bookings}
           clinicDoctors={clinicDoctors}
+          registeredDoctors={allRegisteredDoctors}
           prefillPatient={bookingPrefill}
           prefillDoctor={doctorBookingPrefill}
           patientMode={!authUser || Boolean(doctorBookingPrefill)}
