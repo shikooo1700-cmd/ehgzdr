@@ -122,6 +122,7 @@ import {
 } from './services/firestoreSync.ts';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
 import { initServerClockSync, useCurrentDateIso } from './utils/dateSync.ts';
+import type { WeeklyWorkingSchedule } from './utils/workingSchedule.ts';
 import type {
   AuthUser,
   BookingStatus,
@@ -435,6 +436,7 @@ export default function App() {
           reviewCount: 0,
           workingDays: authUser.workingDays || 'السبت — الخميس',
           workingHours: authUser.workingHours || '10:00 ص — 08:00 م',
+          workingSchedule: authUser.workingSchedule,
           languages: ['العربية', 'الإنجليزية'],
           qualifications: `${cleanSpec} · ${m.clinicName}`,
           bio: `رعاية طبية تشخيصية وعلاجية في تخصص ${cleanSpec} ضمن ${m.clinicName}.`,
@@ -452,6 +454,7 @@ export default function App() {
     authUser?.consultationFee,
     authUser?.workingDays,
     authUser?.workingHours,
+    authUser?.workingSchedule,
     authUser?.phone,
     clinicDoctors,
   ]);
@@ -739,9 +742,13 @@ export default function App() {
           consultationFee: authUser.consultationFee,
           workingDays: authUser.workingDays,
           workingHours: authUser.workingHours,
+          workingSchedule: authUser.workingSchedule,
         };
+        const scheduleSig = clinicDefaults.workingSchedule
+          ? JSON.stringify(clinicDefaults.workingSchedule)
+          : '';
         for (const member of members) {
-          const syncKey = `${member.id}:${member.name}:${member.specialty}:${member.clinicName}:${member.chairNumber || ''}:${clinicDefaults.clinicAddress || ''}:${clinicDefaults.clinicPhone || ''}:${clinicDefaults.consultationFee ?? ''}:${clinicDefaults.workingDays || ''}:${clinicDefaults.workingHours || ''}`;
+          const syncKey = `${member.id}:${member.name}:${member.specialty}:${member.clinicName}:${member.chairNumber || ''}:${clinicDefaults.clinicAddress || ''}:${clinicDefaults.clinicPhone || ''}:${clinicDefaults.consultationFee ?? ''}:${clinicDefaults.workingDays || ''}:${clinicDefaults.workingHours || ''}:${scheduleSig}`;
           if (!syncedClinicDoctorsRef.current.has(syncKey)) {
             syncedClinicDoctorsRef.current.add(syncKey);
             void syncClinicDoctorToPublicDirectory(member, clinicDefaults).catch(() => undefined);
@@ -758,6 +765,7 @@ export default function App() {
     authUser?.consultationFee,
     authUser?.workingDays,
     authUser?.workingHours,
+    authUser?.workingSchedule,
     effectiveClinicOwnerId,
   ]);
 
@@ -769,7 +777,8 @@ export default function App() {
     for (const u of registrations) {
       if (u.role !== 'doctor') continue;
       const status = u.approvalStatus || 'approved';
-      const syncKey = `${u.id}:${status}:${u.fullName}:${u.entityName}:${u.specialty || ''}:${u.invitedClinicOwnerId || ''}:${u.clinicAddress || ''}:${u.phone || ''}:${u.consultationFee ?? ''}:${u.workingDays || ''}:${u.workingHours || ''}`;
+      const scheduleSig = u.workingSchedule ? JSON.stringify(u.workingSchedule) : '';
+      const syncKey = `${u.id}:${status}:${u.fullName}:${u.entityName}:${u.specialty || ''}:${u.invitedClinicOwnerId || ''}:${u.clinicAddress || ''}:${u.phone || ''}:${u.consultationFee ?? ''}:${u.workingDays || ''}:${u.workingHours || ''}:${scheduleSig}`;
       if (syncedAdminDoctorsRef.current.has(syncKey)) continue;
       syncedAdminDoctorsRef.current.add(syncKey);
       if (status === 'approved' && !u.invitedClinicOwnerId) {
@@ -782,6 +791,7 @@ export default function App() {
           consultationFee: u.consultationFee,
           workingDays: u.workingDays,
           workingHours: u.workingHours,
+          workingSchedule: u.workingSchedule,
           syncExisting: false,
         }).catch(() => undefined);
       } else if (status === 'rejected') {
@@ -876,6 +886,7 @@ export default function App() {
             consultationFee: approval.consultationFee,
             workingDays: approval.workingDays,
             workingHours: approval.workingHours,
+            workingSchedule: approval.workingSchedule,
             approvalStatus: 'approved',
             createdAt: new Date().toISOString(),
           });
@@ -905,6 +916,7 @@ export default function App() {
                   consultationFee: approval.consultationFee,
                   workingDays: approval.workingDays,
                   workingHours: approval.workingHours,
+                  workingSchedule: approval.workingSchedule,
                   syncExisting: false,
                 }).catch(() => undefined);
               }
@@ -1097,6 +1109,7 @@ export default function App() {
               consultationFee: approvedTarget.consultationFee,
               workingDays: approvedTarget.workingDays,
               workingHours: approvedTarget.workingHours,
+              workingSchedule: approvedTarget.workingSchedule,
               syncExisting: true,
             }).catch(() => undefined);
           }
@@ -1828,6 +1841,7 @@ export default function App() {
     consultationFee?: number;
     workingDays?: string;
     workingHours?: string;
+    workingSchedule?: WeeklyWorkingSchedule;
     clinicType?: ClinicType;
     specialty?: string;
     targetSpecialty?: string;
@@ -1879,6 +1893,7 @@ export default function App() {
             consultationFee: updates.consultationFee ?? authUser.consultationFee,
             workingDays: updates.workingDays ?? authUser.workingDays,
             workingHours: updates.workingHours ?? authUser.workingHours,
+            workingSchedule: updates.workingSchedule ?? authUser.workingSchedule,
           };
           void ensureFirestorePublicDoctorEntry(firebaseUser.uid, {
             fullName: updates.displayName,
@@ -1934,6 +1949,10 @@ export default function App() {
                     ? updates.workingHours || undefined
                     : prev.workingHours)
                 : prev.workingHours,
+            workingSchedule:
+              prev.role === 'doctor' && !prev.invitedClinicOwnerId
+                ? (updates.workingSchedule ?? prev.workingSchedule)
+                : prev.workingSchedule,
             clinicType:
               prev.role === 'doctor' ? (updates.clinicType ?? prev.clinicType) : prev.clinicType,
             specialty:

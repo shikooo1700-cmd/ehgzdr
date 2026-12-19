@@ -123,10 +123,32 @@ service cloud.firestore {
       );
     }
 
+    function isValidDaySchedule(day) {
+      return day is map
+        && day.keys().hasAll(['enabled', 'start', 'end'])
+        && day.keys().hasOnly(['enabled', 'start', 'end'])
+        && day.enabled is bool
+        && day.start is string && day.start.size() == 5 && day.start.matches('^[0-2][0-9]:[0-5][0-9]$')
+        && day.end is string && day.end.size() == 5 && day.end.matches('^[0-2][0-9]:[0-5][0-9]$');
+    }
+
+    function isValidWorkingSchedule(schedule) {
+      return schedule is map
+        && schedule.keys().hasAll(['sat', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri'])
+        && schedule.keys().hasOnly(['sat', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri'])
+        && isValidDaySchedule(schedule.sat)
+        && isValidDaySchedule(schedule.sun)
+        && isValidDaySchedule(schedule.mon)
+        && isValidDaySchedule(schedule.tue)
+        && isValidDaySchedule(schedule.wed)
+        && isValidDaySchedule(schedule.thu)
+        && isValidDaySchedule(schedule.fri);
+    }
+
     // Validation Blueprints (Static only: no existing(), diff(), get(), or exists())
     function isValidUserDoc(data) {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'approvalStatus', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'entityName', 'phone', 'clinicAddress', 'consultationFee', 'workingDays', 'workingHours', 'role', 'clinicType', 'specialty', 'targetSpecialty', 'companyType', 'invitedClinicOwnerId', 'invitedClinicName', 'approvalStatus', 'rejectionReason', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'entityName', 'phone', 'clinicAddress', 'consultationFee', 'workingDays', 'workingHours', 'workingSchedule', 'role', 'clinicType', 'specialty', 'targetSpecialty', 'companyType', 'invitedClinicOwnerId', 'invitedClinicName', 'approvalStatus', 'rejectionReason', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && (data.uid == request.auth.uid || isBootstrappedAdmin())
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
@@ -136,6 +158,7 @@ service cloud.firestore {
         && (!('consultationFee' in data) || (data.role == 'doctor' && data.consultationFee is number && data.consultationFee >= 0 && data.consultationFee <= 100000))
         && (!('workingDays' in data) || (data.role == 'doctor' && data.workingDays is string && data.workingDays.size() <= 100))
         && (!('workingHours' in data) || (data.role == 'doctor' && data.workingHours is string && data.workingHours.size() <= 100))
+        && (!('workingSchedule' in data) || (data.role == 'doctor' && isValidWorkingSchedule(data.workingSchedule)))
         && data.role in ['doctor', 'supplier', 'lab', 'maintenance', 'company', 'admin']
         && (!('clinicType' in data) || (data.role == 'doctor' && data.clinicType in ['single', 'polyclinic']))
         && (!('specialty' in data) || (data.role == 'doctor' && data.specialty is string && data.specialty.size() >= 1 && data.specialty.size() <= 100))
@@ -573,7 +596,7 @@ service cloud.firestore {
           'id', 'ownerId', 'clinicDoctorId', 'fullLabel', 'name', 'title', 'specialty',
           'clinicName', 'city', 'area', 'clinicAddress', 'clinicPhone', 'chairNumber',
           'experienceYears', 'consultationFee', 'rating', 'reviewCount', 'workingDays',
-          'workingHours', 'qualifications', 'bio', 'verified', 'createdAt', 'updatedAt'
+          'workingHours', 'workingSchedule', 'qualifications', 'bio', 'verified', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.ownerId)
@@ -594,6 +617,7 @@ service cloud.firestore {
         && data.reviewCount is number && data.reviewCount >= 0
         && data.workingDays is string && data.workingDays.size() >= 1 && data.workingDays.size() <= 100
         && data.workingHours is string && data.workingHours.size() >= 1 && data.workingHours.size() <= 100
+        && (!('workingSchedule' in data) || isValidWorkingSchedule(data.workingSchedule))
         && data.qualifications is string && data.qualifications.size() >= 1 && data.qualifications.size() <= 240
         && data.bio is string && data.bio.size() >= 1 && data.bio.size() <= 600
         && data.verified is bool
@@ -629,8 +653,8 @@ service cloud.firestore {
           request.auth.uid == userId
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'entityName', 'phone', 'clinicAddress', 'consultationFee',
-            'workingDays', 'workingHours', 'clinicType', 'specialty', 'targetSpecialty',
-            'companyType', 'invitedClinicOwnerId', 'invitedClinicName', 'updatedAt'
+            'workingDays', 'workingHours', 'workingSchedule', 'clinicType', 'specialty',
+            'targetSpecialty', 'companyType', 'invitedClinicOwnerId', 'invitedClinicName', 'updatedAt'
           ])
           && (!('invitedClinicOwnerId' in incoming()) || (
             incoming().role == 'doctor'
@@ -1161,8 +1185,8 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'fullLabel', 'name', 'title', 'specialty', 'clinicName', 'city', 'area',
             'clinicAddress', 'clinicPhone', 'chairNumber', 'experienceYears',
-            'consultationFee', 'workingDays', 'workingHours', 'qualifications', 'bio',
-            'verified', 'updatedAt'
+            'consultationFee', 'workingDays', 'workingHours', 'workingSchedule',
+            'qualifications', 'bio', 'verified', 'updatedAt'
           ])
         ))
         && incoming().id == existing().id

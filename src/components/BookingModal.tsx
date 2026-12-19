@@ -31,6 +31,12 @@ import type {
   PatientBooking,
   VisitType,
 } from '../types/dental.ts';
+import {
+  formatTimeArabic12h,
+  getDayScheduleForDate,
+  getSlotsForDate,
+  getUpcomingWorkingDays,
+} from '../utils/workingSchedule.ts';
 
 const TIME_SLOTS = [
   '10:00',
@@ -334,6 +340,7 @@ export function BookingModal({
       phone: matched?.phone || '',
       workingDays: matched?.workingDays || 'السبت — الخميس',
       workingHours: matched?.workingHours || '10:00 ص — 08:00 م',
+      workingSchedule: matched?.workingSchedule,
       consultationFee: matched?.consultationFee ?? (Number(treatmentCost) || 400),
     };
   }, [doctorName, prefillDoctor, registeredDoctors, chairNumber, treatmentCost]);
@@ -372,13 +379,45 @@ export function BookingModal({
     [slotConflictsMap, timeSlot]
   );
 
-  const hasConflict = selectedConflicts.all.length > 0;
-  const firstAvailableSlot = useMemo(
-    () => TIME_SLOTS.find((slot) => !takenSlots.has(slot)) ?? null,
-    [takenSlots]
+  const upcomingWorkingDays = useMemo(
+    () =>
+      getUpcomingWorkingDays(
+        todayIso,
+        tomorrowIso,
+        selectedClinicInfo.workingSchedule,
+        5,
+        14
+      ),
+    [todayIso, tomorrowIso, selectedClinicInfo.workingSchedule]
   );
 
-  const availableCount = TIME_SLOTS.length - takenSlots.size;
+  const selectedDaySchedule = useMemo(
+    () => getDayScheduleForDate(date, selectedClinicInfo.workingSchedule),
+    [date, selectedClinicInfo.workingSchedule]
+  );
+
+  const dayWorkingSlots = useMemo(
+    () => getSlotsForDate(date, selectedClinicInfo.workingSchedule),
+    [date, selectedClinicInfo.workingSchedule]
+  );
+
+  const isSelectedDayClosed = dayWorkingSlots.length === 0;
+
+  const displayedSlots = useMemo(() => {
+    if (isPatientBooking) return dayWorkingSlots;
+    return dayWorkingSlots.length > 0 ? dayWorkingSlots : TIME_SLOTS;
+  }, [isPatientBooking, dayWorkingSlots]);
+
+  const hasConflict = selectedConflicts.all.length > 0;
+  const firstAvailableSlot = useMemo(
+    () => displayedSlots.find((slot) => !takenSlots.has(slot)) ?? null,
+    [displayedSlots, takenSlots]
+  );
+
+  const availableCount =
+    isPatientBooking && isSelectedDayClosed
+      ? 0
+      : displayedSlots.filter((slot) => !takenSlots.has(slot)).length;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -471,7 +510,28 @@ export function BookingModal({
       setPaidAmount('0');
     }
 
-    if (!prefillDoctor?.timeSlot) {
+    const matchedForInitial =
+      (prefillDoctor?.clinicProfile?.fullLabel === initialDoctor
+        ? prefillDoctor.clinicProfile
+        : undefined) ||
+      registeredDoctors.find((d) => d.fullLabel === initialDoctor || d.name === initialDoctor) ||
+      DOCTORS_DIRECTORY.find((d) => d.fullLabel === initialDoctor || d.name === initialDoctor);
+    const initialSchedule = matchedForInitial?.workingSchedule;
+    let initialSlots = getSlotsForDate(initialDate, initialSchedule);
+
+    if (isPatientBooking && initialSlots.length === 0) {
+      const nextDays = getUpcomingWorkingDays(todayIso, tomorrowIso, initialSchedule, 1, 14);
+      if (nextDays[0]) {
+        initialDate = nextDays[0].iso;
+        setDate(initialDate);
+        initialSlots = nextDays[0].slots;
+      }
+    }
+
+    const effectiveInitialSlots =
+      initialSlots.length > 0 ? initialSlots : isPatientBooking ? [] : TIME_SLOTS;
+
+    if (!prefillDoctor?.timeSlot || !effectiveInitialSlots.includes(prefillDoctor.timeSlot)) {
       const initialTaken = new Set(
         existingBookings
           .filter(
@@ -483,11 +543,18 @@ export function BookingModal({
           )
           .map((b) => b.timeSlot)
       );
-      if (initialTaken.has('16:00')) {
-        const firstOpen = TIME_SLOTS.find((slot) => !initialTaken.has(slot));
-        if (firstOpen) setTimeSlot(firstOpen);
-      } else {
+      if (effectiveInitialSlots.length === 0) {
+        setTimeSlot('');
+      } else if (
+        effectiveInitialSlots.includes('16:00') &&
+        !initialTaken.has('16:00')
+      ) {
         setTimeSlot('16:00');
+      } else {
+        const firstOpen =
+          effectiveInitialSlots.find((slot) => !initialTaken.has(slot)) ||
+          effectiveInitialSlots[0];
+        setTimeSlot(firstOpen);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -496,6 +563,20 @@ export function BookingModal({
   useEffect(() => {
     setAllowConflictOverride(false);
   }, [doctorName, chairNumber, date, timeSlot]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (displayedSlots.length === 0) {
+      if (isPatientBooking && timeSlot !== '') {
+        setTimeSlot('');
+      }
+      return;
+    }
+    if (!displayedSlots.includes(timeSlot)) {
+      const firstOpen = displayedSlots.find((slot) => !takenSlots.has(slot)) || displayedSlots[0];
+      setTimeSlot(firstOpen);
+    }
+  }, [isOpen, isPatientBooking, displayedSlots, takenSlots, timeSlot]);
 
   function handleSelectPatientFile(patient: PatientFileSummary) {
     setPatientName(patient.patientName);
@@ -523,6 +604,14 @@ export function BookingModal({
     setError('');
     if (!patientName.trim() || !patientPhone.trim() || !doctorName.trim()) {
       setError('يرجى إدخال اسم المريض ورقم الهاتف والطبيب المعالج.');
+      return;
+    }
+    if (isPatientBooking && (isSelectedDayClosed || !dayWorkingSlots.includes(timeSlot))) {
+      setError(
+        isSelectedDayClosed
+          ? 'اليوم المختار إجازة للعيادة، يرجى اختيار يوم عمل متاح من الجدول.'
+          : 'الساعة المختارة خارج مواعيد عمل العيادة، يرجى اختيار ساعة متاحة.'
+      );
       return;
     }
     if (hasConflict && (isPatientBooking || !allowConflictOverride)) {
@@ -1147,82 +1236,158 @@ export function BookingModal({
                 </span>
               </div>
 
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setDate(todayIso)}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
-                    date === todayIso
-                      ? 'bg-blue-700 text-white shadow-xs'
-                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  اليوم
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDate(tomorrowIso)}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
-                    date === tomorrowIso
-                      ? 'bg-blue-700 text-white shadow-xs'
-                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  غداً
-                </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {isPatientBooking ? (
+                  upcomingWorkingDays.map((wd) => (
+                    <button
+                      key={wd.iso}
+                      type="button"
+                      onClick={() => {
+                        setDate(wd.iso);
+                        if (error) setError('');
+                      }}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                        date === wd.iso
+                          ? 'bg-blue-700 text-white shadow-xs'
+                          : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      {wd.displayLabel}
+                    </button>
+                  ))
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setDate(todayIso)}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                        date === todayIso
+                          ? 'bg-blue-700 text-white shadow-xs'
+                          : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      اليوم
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDate(tomorrowIso)}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                        date === tomorrowIso
+                          ? 'bg-blue-700 text-white shadow-xs'
+                          : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      غداً
+                    </button>
+                  </>
+                )}
                 <input
                   type="date"
                   value={date}
-                  onChange={(e) => setDate(e.target.value)}
+                  min={isPatientBooking ? todayIso : undefined}
+                  onChange={(e) => {
+                    setDate(e.target.value);
+                    if (error) setError('');
+                  }}
                   aria-label="تاريخ الحجز"
                   className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-xs tabular-nums text-slate-800 outline-none focus:border-blue-600"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-4 gap-2 sm:grid-cols-5">
-              {TIME_SLOTS.map((slot) => {
-                const slotConflict = slotConflictsMap.get(slot);
-                const isTaken = Boolean(slotConflict);
-                const isSelected = timeSlot === slot;
-                const conflictTooltip = slotConflict
-                  ? slotConflict.doctor.length > 0 && slotConflict.chair.length > 0
-                    ? 'تعارض: محجوز للطبيب وعلى نفس الكرسي'
-                    : slotConflict.doctor.length > 0
-                      ? 'تعارض: محجوز لنفس الطبيب'
-                      : `تعارض: محجوز على ${chairNumber}`
-                  : undefined;
+            {selectedDaySchedule?.enabled ? (
+              <p className="text-[11px] font-medium text-slate-600">
+                مواعيد عمل العيادة في هذا اليوم:{' '}
+                <span className="font-mono font-semibold tabular-nums text-blue-800">
+                  {formatTimeArabic12h(selectedDaySchedule.start)} —{' '}
+                  {formatTimeArabic12h(selectedDaySchedule.end)}
+                </span>
+              </p>
+            ) : (
+              !isPatientBooking && (
+                <p className="text-[11px] font-medium text-amber-800">
+                  تنبيه: هذا اليوم محدد كإجازة في جدول العيادة الأسبوعي.
+                </p>
+              )
+            )}
 
-                return (
-                  <button
-                    key={slot}
-                    type="button"
-                    disabled={isPatientBooking && isTaken}
-                    title={conflictTooltip}
-                    onClick={() => {
-                      setTimeSlot(slot);
-                      if (error) setError('');
-                    }}
-                    className={`relative flex items-center justify-center gap-1 rounded-xl border px-2 py-2 font-mono text-xs tabular-nums transition-all whitespace-nowrap ${
-                      isSelected && isTaken
-                        ? 'border-amber-600 bg-amber-100 font-bold text-amber-950 shadow-xs ring-2 ring-amber-500/25'
-                        : isTaken && isPatientBooking
-                          ? 'cursor-not-allowed border-slate-200/70 bg-slate-100/80 text-slate-400 line-through'
-                          : isTaken
-                            ? 'border-amber-200 bg-amber-50/75 text-amber-800 hover:border-amber-400 hover:bg-amber-100/70'
-                            : isSelected
-                              ? 'border-blue-700 bg-blue-700 font-semibold text-white shadow-xs ring-2 ring-blue-700/15'
-                              : 'border-slate-200/90 bg-white text-slate-700 hover:border-blue-500 hover:text-blue-800'
-                    }`}
-                  >
-                    <span>{slot}</span>
-                    {isTaken && !isPatientBooking && (
-                      <AlertTriangle className="h-3 w-3 shrink-0 text-amber-600" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+            {isPatientBooking && isSelectedDayClosed ? (
+              <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/90 p-4 text-xs text-amber-950">
+                <p className="font-semibold">
+                  العيادة في إجازة رسمية في هذا اليوم ولا تتوفر مواعيد للحجز.
+                </p>
+                {upcomingWorkingDays.length > 0 ? (
+                  <div className="space-y-2">
+                    <p className="text-[11px] text-amber-900">
+                      يرجى اختيار أحد أيام العمل المتاحة القادمة:
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {upcomingWorkingDays.map((wd) => (
+                        <button
+                          key={`closed-pick-${wd.iso}`}
+                          type="button"
+                          onClick={() => {
+                            setDate(wd.iso);
+                            if (error) setError('');
+                          }}
+                          className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-950 transition-colors hover:bg-amber-100 whitespace-nowrap"
+                        >
+                          {wd.displayLabel}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-amber-900">
+                    لا توجد أيام عمل متاحة حالياً ضمن جدول العيادة.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-4 gap-2 sm:grid-cols-5">
+                {displayedSlots.map((slot) => {
+                  const slotConflict = slotConflictsMap.get(slot);
+                  const isTaken = Boolean(slotConflict);
+                  const isSelected = timeSlot === slot;
+                  const conflictTooltip = slotConflict
+                    ? slotConflict.doctor.length > 0 && slotConflict.chair.length > 0
+                      ? 'تعارض: محجوز للطبيب وعلى نفس الكرسي'
+                      : slotConflict.doctor.length > 0
+                        ? 'تعارض: محجوز لنفس الطبيب'
+                        : `تعارض: محجوز على ${chairNumber}`
+                    : undefined;
+
+                  return (
+                    <button
+                      key={slot}
+                      type="button"
+                      disabled={isPatientBooking && isTaken}
+                      title={conflictTooltip}
+                      onClick={() => {
+                        setTimeSlot(slot);
+                        if (error) setError('');
+                      }}
+                      className={`relative flex items-center justify-center gap-1 rounded-xl border px-2 py-2 font-mono text-xs tabular-nums transition-all whitespace-nowrap ${
+                        isSelected && isTaken
+                          ? 'border-amber-600 bg-amber-100 font-bold text-amber-950 shadow-xs ring-2 ring-amber-500/25'
+                          : isTaken && isPatientBooking
+                            ? 'cursor-not-allowed border-slate-200/70 bg-slate-100/80 text-slate-400 line-through'
+                            : isTaken
+                              ? 'border-amber-200 bg-amber-50/75 text-amber-800 hover:border-amber-400 hover:bg-amber-100/70'
+                              : isSelected
+                                ? 'border-blue-700 bg-blue-700 font-semibold text-white shadow-xs ring-2 ring-blue-700/15'
+                                : 'border-slate-200/90 bg-white text-slate-700 hover:border-blue-500 hover:text-blue-800'
+                      }`}
+                    >
+                      <span>{slot}</span>
+                      {isTaken && !isPatientBooking && (
+                        <AlertTriangle className="h-3 w-3 shrink-0 text-amber-600" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {!isPatientBooking && takenSlots.size > 0 && !hasConflict && (
               <p className="text-[11px] text-slate-500">
@@ -1347,7 +1512,7 @@ export function BookingModal({
             <div className="text-xs text-slate-500">
               الموعد المحدد:{' '}
               <span className="font-mono font-semibold tabular-nums text-slate-800">
-                {date} · {timeSlot}
+                {date} · {timeSlot || (isSelectedDayClosed ? 'إجازة' : 'غير محدد')}
               </span>
             </div>
 
@@ -1361,8 +1526,8 @@ export function BookingModal({
               </button>
               <button
                 type="submit"
-                disabled={submitting}
-                className="rounded-xl bg-blue-700 px-5 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+                disabled={submitting || (isPatientBooking && (isSelectedDayClosed || !timeSlot))}
+                className="rounded-xl bg-blue-700 px-5 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap"
               >
                 {submitting
                   ? 'جاري الحفظ...'

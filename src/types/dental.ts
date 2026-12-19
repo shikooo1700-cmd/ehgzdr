@@ -1,3 +1,5 @@
+import type { WeeklyWorkingSchedule } from '../utils/workingSchedule.ts';
+
 export type BookingStatus = 'مؤكد' | 'في الانتظار' | 'قيد الكشف' | 'مكتمل' | 'ملغي';
 
 export type VisitType = 'كشف جديد' | 'متابعة';
@@ -298,6 +300,7 @@ export interface AuthUser {
   consultationFee?: number;
   workingDays?: string;
   workingHours?: string;
+  workingSchedule?: WeeklyWorkingSchedule;
   clinicType?: ClinicType;
   specialty?: string;
   targetSpecialty?: string;
@@ -342,6 +345,7 @@ export interface DoctorProfile {
   reviewCount: number;
   workingDays: string;
   workingHours: string;
+  workingSchedule?: WeeklyWorkingSchedule;
   languages: string[];
   qualifications: string;
   bio: string;

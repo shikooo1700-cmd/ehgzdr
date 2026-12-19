@@ -19,6 +19,19 @@ import {
 import { CHAIRS_LIST, MEDICAL_SPECIALTIES } from '../data/seedData.ts';
 import type { AuthUser, ClinicDoctorMember, ClinicType } from '../types/dental.ts';
 import { parseNumericValue, sanitizeDecimalInput } from '../utils/numericInput.ts';
+import {
+  cloneSchedule,
+  DEFAULT_WORKING_SCHEDULE,
+  generateSlotsForRange,
+  HALF_HOUR_TIME_OPTIONS,
+  summarizeWorkingDays,
+  summarizeWorkingHours,
+  timeToMinutes,
+  WEEKDAY_KEYS,
+  WEEKDAYS_META,
+  type DaySchedule,
+  type WeeklyWorkingSchedule,
+} from '../utils/workingSchedule.ts';
 
 export type ProfileOrUpgradeMode = 'profile' | 'upgrade';
 
@@ -43,6 +56,7 @@ interface DoctorProfileAndUpgradeModalProps {
     consultationFee?: number;
     workingDays?: string;
     workingHours?: string;
+    workingSchedule?: WeeklyWorkingSchedule;
     clinicType?: ClinicType;
     specialty?: string;
   }) => Promise<void>;
@@ -108,8 +122,9 @@ export function DoctorProfileAndUpgradeModal({
   const [consultationFee, setConsultationFee] = useState(
     currentUser.consultationFee !== undefined ? String(currentUser.consultationFee) : ''
   );
-  const [workingDays, setWorkingDays] = useState(currentUser.workingDays || '');
-  const [workingHours, setWorkingHours] = useState(currentUser.workingHours || '');
+  const [workingSchedule, setWorkingSchedule] = useState<WeeklyWorkingSchedule>(() =>
+    cloneSchedule(currentUser.workingSchedule ?? DEFAULT_WORKING_SCHEDULE)
+  );
   const [clinicType, setClinicType] = useState<ClinicType>(
     currentUser.clinicType || 'single'
   );
@@ -152,8 +167,9 @@ export function DoctorProfileAndUpgradeModal({
       setConsultationFee(
         currentUser.consultationFee !== undefined ? String(currentUser.consultationFee) : ''
       );
-      setWorkingDays(currentUser.workingDays || '');
-      setWorkingHours(currentUser.workingHours || '');
+      setWorkingSchedule(
+        cloneSchedule(currentUser.workingSchedule ?? DEFAULT_WORKING_SCHEDULE)
+      );
       setClinicType(currentUser.clinicType || 'single');
       if (!currentUser.specialty) {
         setSpecialtyChoice(MEDICAL_SPECIALTIES[0]);
@@ -329,6 +345,19 @@ export function DoctorProfileAndUpgradeModal({
       }
       parsedFee = Math.round(candidate * 100) / 100;
     }
+    if (!isInvitedMember) {
+      for (const meta of WEEKDAYS_META) {
+        const day = workingSchedule[meta.key];
+        if (!day.enabled) continue;
+        if (timeToMinutes(day.end) <= timeToMinutes(day.start)) {
+          setError(`في يوم ${meta.label}: يجب أن يكون وقت الانتهاء بعد وقت البداية.`);
+          return;
+        }
+      }
+    }
+    const cleanSchedule = cloneSchedule(workingSchedule);
+    const derivedWorkingDays = summarizeWorkingDays(cleanSchedule);
+    const derivedWorkingHours = summarizeWorkingHours(cleanSchedule);
     setError('');
     setSavedMessage('');
     setSaving(true);
@@ -343,12 +372,13 @@ export function DoctorProfileAndUpgradeModal({
               clinicType,
               clinicAddress: clinicAddress.trim(),
               ...(parsedFee !== undefined ? { consultationFee: parsedFee } : {}),
-              workingDays: workingDays.trim(),
-              workingHours: workingHours.trim(),
+              workingDays: derivedWorkingDays,
+              workingHours: derivedWorkingHours,
+              workingSchedule: cleanSchedule,
             }),
         specialty: resolvedSpecialty,
       });
-      setSavedMessage('تم حفظ بيانات ملف العيادة بنجاح.');
+      setSavedMessage('تم حفظ بيانات ملف العيادة وجدول مواعيد العمل بنجاح.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر حفظ التعديلات.');
     } finally {
@@ -1044,44 +1074,166 @@ export function DoctorProfileAndUpgradeModal({
                         </div>
                       </div>
 
-                      <div>
-                        <label
-                          htmlFor="profile-working-days"
-                          className="mb-1.5 block text-xs font-semibold text-slate-700"
-                        >
-                          أيام العمل
-                        </label>
-                        <input
-                          id="profile-working-days"
-                          type="text"
-                          value={workingDays}
-                          onChange={(e) => setWorkingDays(e.target.value)}
-                          maxLength={100}
-                          placeholder="مثال: السبت — الخميس"
-                          className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-600"
-                        />
+                      <div className="flex items-end">
+                        <div className="w-full rounded-xl border border-blue-100 bg-blue-50/50 px-3.5 py-2.5 text-[11px] leading-relaxed text-blue-900">
+                          <span className="font-semibold">ملخص المواعيد الحالية: </span>
+                          <span>{summarizeWorkingDays(workingSchedule)}</span>
+                          <span className="mx-1">·</span>
+                          <span className="font-mono tabular-nums">
+                            {summarizeWorkingHours(workingSchedule)}
+                          </span>
+                        </div>
                       </div>
                     </div>
 
-                    <div>
-                      <label
-                        htmlFor="profile-working-hours"
-                        className="mb-1.5 block text-xs font-semibold text-slate-700"
-                      >
-                        مواعيد / ساعات العمل
-                      </label>
-                      <div className="relative">
-                        <Clock className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                        <input
-                          id="profile-working-hours"
-                          type="text"
-                          value={workingHours}
-                          onChange={(e) => setWorkingHours(e.target.value)}
-                          maxLength={100}
-                          placeholder="مثال: 10:00 ص — 08:00 م"
-                          className="w-full rounded-xl border border-slate-300 py-2.5 pr-10 pl-3.5 text-sm text-slate-900 outline-none focus:border-blue-600"
-                        />
+                    {/* Weekly Working Schedule Table */}
+                    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/80 px-3.5 py-2.5">
+                        <div className="flex items-center gap-2">
+                          <Clock className="h-4 w-4 text-blue-700" />
+                          <h4 className="text-xs font-bold text-slate-900">
+                            جدول أيام وساعات العمل الأسبوعي
+                          </h4>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const sourceDay =
+                              WEEKDAY_KEYS.map((k) => workingSchedule[k]).find((d) => d.enabled) ??
+                              workingSchedule.sat;
+                            setWorkingSchedule((prev) => {
+                              const next = cloneSchedule(prev);
+                              for (const key of WEEKDAY_KEYS) {
+                                if (next[key].enabled) {
+                                  next[key] = {
+                                    ...next[key],
+                                    start: sourceDay.start,
+                                    end: sourceDay.end,
+                                  };
+                                }
+                              }
+                              return next;
+                            });
+                          }}
+                          className="rounded-lg border border-blue-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-blue-700 transition-colors hover:bg-blue-50 whitespace-nowrap"
+                        >
+                          توحيد ساعات كل أيام العمل
+                        </button>
                       </div>
+
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-right text-xs">
+                          <thead className="border-b border-slate-200/70 bg-slate-50/40 text-[11px] font-semibold text-slate-500">
+                            <tr>
+                              <th className="px-3 py-2">اليوم والحالة</th>
+                              <th className="px-2 py-2">من الساعة</th>
+                              <th className="px-2 py-2">إلى الساعة</th>
+                              <th className="px-3 py-2 text-center">المواعيد المتاحة</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {WEEKDAYS_META.map((meta) => {
+                              const day = workingSchedule[meta.key];
+                              const daySlots = day.enabled
+                                ? generateSlotsForRange(day.start, day.end, 30)
+                                : [];
+                              const isInvalidRange =
+                                day.enabled && timeToMinutes(day.end) <= timeToMinutes(day.start);
+                              const updateDay = (patch: Partial<DaySchedule>) => {
+                                setWorkingSchedule((prev) => ({
+                                  ...prev,
+                                  [meta.key]: { ...prev[meta.key], ...patch },
+                                }));
+                                if (error) setError('');
+                              };
+
+                              return (
+                                <tr
+                                  key={meta.key}
+                                  className={
+                                    day.enabled ? 'bg-white' : 'bg-slate-50/60 text-slate-400'
+                                  }
+                                >
+                                  <td className="px-3 py-2 whitespace-nowrap">
+                                    <label className="inline-flex cursor-pointer items-center gap-2">
+                                      <input
+                                        type="checkbox"
+                                        checked={day.enabled}
+                                        onChange={(e) => updateDay({ enabled: e.target.checked })}
+                                        className="h-4 w-4 rounded border-slate-300 text-blue-700 accent-blue-700"
+                                      />
+                                      <span
+                                        className={`font-semibold ${
+                                          day.enabled ? 'text-slate-900' : 'text-slate-400'
+                                        }`}
+                                      >
+                                        {meta.label}
+                                      </span>
+                                      <span
+                                        className={`text-[10px] font-semibold ${
+                                          day.enabled ? 'text-blue-700' : 'text-slate-400'
+                                        }`}
+                                      >
+                                        {day.enabled ? 'مفتوح' : 'إجازة'}
+                                      </span>
+                                    </label>
+                                  </td>
+                                  <td className="px-2 py-2">
+                                    <select
+                                      aria-label={`بداية العمل يوم ${meta.label}`}
+                                      disabled={!day.enabled}
+                                      value={day.start}
+                                      onChange={(e) => updateDay({ start: e.target.value })}
+                                      className="w-full min-w-[96px] rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-mono text-[11px] tabular-nums text-slate-900 outline-none focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-400"
+                                    >
+                                      {HALF_HOUR_TIME_OPTIONS.slice(0, 47).map((opt) => (
+                                        <option key={`${meta.key}-s-${opt.value}`} value={opt.value}>
+                                          {opt.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </td>
+                                  <td className="px-2 py-2">
+                                    <select
+                                      aria-label={`نهاية العمل يوم ${meta.label}`}
+                                      disabled={!day.enabled}
+                                      value={day.end}
+                                      onChange={(e) => updateDay({ end: e.target.value })}
+                                      className={`w-full min-w-[96px] rounded-lg border bg-white px-2 py-1.5 font-mono text-[11px] tabular-nums outline-none focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-400 ${
+                                        isInvalidRange
+                                          ? 'border-rose-400 text-rose-700'
+                                          : 'border-slate-300 text-slate-900'
+                                      }`}
+                                    >
+                                      {HALF_HOUR_TIME_OPTIONS.slice(1).map((opt) => (
+                                        <option key={`${meta.key}-e-${opt.value}`} value={opt.value}>
+                                          {opt.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </td>
+                                  <td className="px-3 py-2 text-center whitespace-nowrap">
+                                    {!day.enabled ? (
+                                      <span className="text-[11px] text-slate-400">إجازة</span>
+                                    ) : isInvalidRange ? (
+                                      <span className="text-[11px] font-semibold text-rose-600">
+                                        نطاق غير صحيح
+                                      </span>
+                                    ) : (
+                                      <span className="font-mono text-[11px] font-semibold tabular-nums text-blue-800">
+                                        {daySlots.length} موعد
+                                      </span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                      <p className="border-t border-slate-100 bg-slate-50/50 px-3.5 py-2 text-[11px] text-slate-500">
+                        يظهر للمريض الأيام والساعات المتاحة للحجز ضمن هذا الجدول فقط (فواصل كل 30 دقيقة).
+                      </p>
                     </div>
                   </>
                 )}

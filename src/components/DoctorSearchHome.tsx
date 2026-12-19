@@ -21,29 +21,14 @@ import {
 } from '../data/seedData.ts';
 import { useCurrentDateIso } from '../utils/dateSync.ts';
 import type { DoctorProfile, PatientBooking } from '../types/dental.ts';
-
-const VISITOR_TIME_SLOTS = [
-  '10:00',
-  '10:30',
-  '11:00',
-  '11:30',
-  '12:00',
-  '12:30',
-  '13:00',
-  '13:30',
-  '14:00',
-  '14:30',
-  '15:00',
-  '15:30',
-  '16:00',
-  '16:30',
-  '17:00',
-  '17:30',
-  '18:00',
-  '18:30',
-  '19:00',
-  '19:30',
-];
+import {
+  formatTimeArabic12h,
+  getDayScheduleForDate,
+  getEffectiveSchedule,
+  getSlotsForDate,
+  getUpcomingWorkingDays,
+  WEEKDAYS_META,
+} from '../utils/workingSchedule.ts';
 
 function normalizeArabicText(value: string): string {
   return value
@@ -228,49 +213,93 @@ export function DoctorSearchHome({
       {
         todayOpen: string[];
         tomorrowOpen: string[];
+        todayClosed: boolean;
+        tomorrowClosed: boolean;
         nextLabel: string;
         nextDate: string;
         nextSlot: string;
+        nextOpenSlots: string[];
+        nextOpenDate: string;
+        nextOpenDayLabel: string;
+        hasAvailableWithinWindow: boolean;
       }
     >();
 
     for (const doc of allDoctors) {
-      const takenToday = new Set(
-        bookings
-          .filter((b) => b.doctorName === doc.fullLabel && b.date === todayIso && b.status !== 'ملغي')
-          .map((b) => b.timeSlot)
+      const takenByDate = new Map<string, Set<string>>();
+      for (const b of bookings) {
+        if (b.doctorName !== doc.fullLabel || b.status === 'ملغي') continue;
+        let set = takenByDate.get(b.date);
+        if (!set) {
+          set = new Set<string>();
+          takenByDate.set(b.date, set);
+        }
+        set.add(b.timeSlot);
+      }
+
+      const todaySchedule = getDayScheduleForDate(todayIso, doc.workingSchedule);
+      const tomorrowSchedule = getDayScheduleForDate(tomorrowIso, doc.workingSchedule);
+      const todayClosed = !todaySchedule?.enabled;
+      const tomorrowClosed = !tomorrowSchedule?.enabled;
+
+      const takenToday = takenByDate.get(todayIso);
+      const takenTomorrow = takenByDate.get(tomorrowIso);
+
+      const todayOpen = getSlotsForDate(todayIso, doc.workingSchedule).filter(
+        (slot) => !takenToday?.has(slot)
       );
-      const takenTomorrow = new Set(
-        bookings
-          .filter(
-            (b) => b.doctorName === doc.fullLabel && b.date === tomorrowIso && b.status !== 'ملغي'
-          )
-          .map((b) => b.timeSlot)
+      const tomorrowOpen = getSlotsForDate(tomorrowIso, doc.workingSchedule).filter(
+        (slot) => !takenTomorrow?.has(slot)
       );
 
-      const todayOpen = VISITOR_TIME_SLOTS.filter((slot) => !takenToday.has(slot));
-      const tomorrowOpen = VISITOR_TIME_SLOTS.filter((slot) => !takenTomorrow.has(slot));
+      const upcomingDays = getUpcomingWorkingDays(
+        todayIso,
+        tomorrowIso,
+        doc.workingSchedule,
+        14,
+        14
+      );
 
-      let nextLabel = 'تواصل لتحديد الموعد';
-      let nextDate = todayIso;
-      let nextSlot = '16:00';
+      let nextLabel = 'لا توجد مواعيد متاحة حالياً';
+      let nextDate = upcomingDays[0]?.iso || todayIso;
+      let nextSlot = upcomingDays[0]?.slots[0] || '';
+      let nextOpenSlots: string[] = [];
+      let nextOpenDate = nextDate;
+      let nextOpenDayLabel = upcomingDays[0]?.displayLabel || '';
+      let hasAvailableWithinWindow = false;
 
-      if (todayOpen.length > 0) {
-        nextSlot = todayOpen[0];
-        nextDate = todayIso;
-        nextLabel = `اليوم الساعة ${nextSlot}`;
-      } else if (tomorrowOpen.length > 0) {
-        nextSlot = tomorrowOpen[0];
-        nextDate = tomorrowIso;
-        nextLabel = `غداً الساعة ${nextSlot}`;
+      for (const day of upcomingDays) {
+        const takenSet = takenByDate.get(day.iso);
+        const openSlots = day.slots.filter((slot) => !takenSet?.has(slot));
+        if (openSlots.length > 0) {
+          nextDate = day.iso;
+          nextSlot = openSlots[0];
+          nextOpenSlots = openSlots;
+          nextOpenDate = day.iso;
+          nextOpenDayLabel = day.displayLabel;
+          nextLabel =
+            day.iso === todayIso
+              ? `اليوم الساعة ${nextSlot}`
+              : day.iso === tomorrowIso
+                ? `غداً الساعة ${nextSlot}`
+                : `${day.dayLabel} ${day.shortDate} الساعة ${nextSlot}`;
+          hasAvailableWithinWindow = true;
+          break;
+        }
       }
 
       map.set(doc.fullLabel, {
         todayOpen,
         tomorrowOpen,
+        todayClosed,
+        tomorrowClosed,
         nextLabel,
         nextDate,
         nextSlot,
+        nextOpenSlots,
+        nextOpenDate,
+        nextOpenDayLabel,
+        hasAvailableWithinWindow,
       });
     }
 
@@ -700,10 +729,8 @@ export function DoctorSearchHome({
                   const portraitUrl = DOCTOR_PORTRAITS[doc.id];
                   const portraitFailed = Boolean(failedPortraits[doc.id]);
                   const avail = doctorAvailability.get(doc.fullLabel);
-                  const quickSlots = (
-                    avail?.todayOpen.length ? avail.todayOpen : avail?.tomorrowOpen ?? []
-                  ).slice(0, 3);
-                  const quickDate = avail?.todayOpen.length ? todayIso : tomorrowIso;
+                  const quickSlots = (avail?.nextOpenSlots ?? []).slice(0, 3);
+                  const quickDate = avail?.nextOpenDate || todayIso;
 
                   return (
                     <article
@@ -757,25 +784,31 @@ export function DoctorSearchHome({
 
                       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {quickSlots.map((slot) => (
-                            <button
-                              key={`feat-slot-${doc.id}-${slot}`}
-                              type="button"
-                              onClick={() =>
-                                onBookDoctor({
-                                  doctorName: doc.fullLabel,
-                                  date: quickDate,
-                                  timeSlot: slot,
-                                  chairNumber: doc.chairNumber,
-                                  consultationFee: doc.consultationFee,
-                                  clinicProfile: doc,
-                                })
-                              }
-                              className="rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1 font-mono text-xs font-semibold tabular-nums text-blue-900 transition-colors hover:border-blue-700 hover:bg-blue-700 hover:text-white whitespace-nowrap"
-                            >
-                              {slot}
-                            </button>
-                          ))}
+                          {quickSlots.length > 0 ? (
+                            quickSlots.map((slot) => (
+                              <button
+                                key={`feat-slot-${doc.id}-${slot}`}
+                                type="button"
+                                onClick={() =>
+                                  onBookDoctor({
+                                    doctorName: doc.fullLabel,
+                                    date: quickDate,
+                                    timeSlot: slot,
+                                    chairNumber: doc.chairNumber,
+                                    consultationFee: doc.consultationFee,
+                                    clinicProfile: doc,
+                                  })
+                                }
+                                className="rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1 font-mono text-xs font-semibold tabular-nums text-blue-900 transition-colors hover:border-blue-700 hover:bg-blue-700 hover:text-white whitespace-nowrap"
+                              >
+                                {slot}
+                              </button>
+                            ))
+                          ) : (
+                            <span className="text-[11px] text-slate-500">
+                              لا توجد مواعيد متاحة حالياً ضمن جدول العمل
+                            </span>
+                          )}
                         </div>
                         <button
                           type="button"
@@ -783,7 +816,7 @@ export function DoctorSearchHome({
                             onBookDoctor({
                               doctorName: doc.fullLabel,
                               date: avail?.nextDate || todayIso,
-                              timeSlot: avail?.nextSlot,
+                              timeSlot: avail?.nextSlot || undefined,
                               chairNumber: doc.chairNumber,
                               consultationFee: doc.consultationFee,
                               clinicProfile: doc,
@@ -884,11 +917,30 @@ export function DoctorSearchHome({
               const todayQuickSlots = avail?.todayOpen.slice(0, 4) ?? [];
               const tomorrowQuickSlots =
                 todayQuickSlots.length === 0 ? (avail?.tomorrowOpen.slice(0, 4) ?? []) : [];
+              const fallbackQuickSlots =
+                todayQuickSlots.length === 0 && tomorrowQuickSlots.length === 0
+                  ? (avail?.nextOpenSlots.slice(0, 4) ?? [])
+                  : [];
               const displaySlots =
-                todayQuickSlots.length > 0 ? todayQuickSlots : tomorrowQuickSlots;
-              const displaySlotsDate = todayQuickSlots.length > 0 ? todayIso : tomorrowIso;
+                todayQuickSlots.length > 0
+                  ? todayQuickSlots
+                  : tomorrowQuickSlots.length > 0
+                    ? tomorrowQuickSlots
+                    : fallbackQuickSlots;
+              const displaySlotsDate =
+                todayQuickSlots.length > 0
+                  ? todayIso
+                  : tomorrowQuickSlots.length > 0
+                    ? tomorrowIso
+                    : avail?.nextOpenDate || todayIso;
               const displaySlotsLabel =
-                todayQuickSlots.length > 0 ? 'مواعيد اليوم' : 'مواعيد الغد';
+                todayQuickSlots.length > 0
+                  ? 'مواعيد اليوم'
+                  : tomorrowQuickSlots.length > 0
+                    ? 'مواعيد الغد'
+                    : avail?.nextOpenDayLabel
+                      ? `مواعيد ${avail.nextOpenDayLabel}`
+                      : 'المواعيد المتاحة';
 
               return (
                 <article
@@ -968,7 +1020,7 @@ export function DoctorSearchHome({
                     </div>
 
                     {/* Interactive Open Slots */}
-                    {displaySlots.length > 0 && (
+                    {displaySlots.length > 0 ? (
                       <div className="mt-3.5 border-t border-slate-100 pt-3.5">
                         <div className="mb-2 flex items-center justify-between text-[11px] text-slate-500">
                           <span>{displaySlotsLabel} — اختر ساعة للحجز الفوري:</span>
@@ -996,6 +1048,10 @@ export function DoctorSearchHome({
                           ))}
                         </div>
                       </div>
+                    ) : (
+                      <div className="mt-3.5 border-t border-slate-100 pt-3.5 text-xs text-slate-500">
+                        لا توجد مواعيد متاحة حالياً ضمن جدول عمل العيادة
+                      </div>
                     )}
                   </div>
 
@@ -1016,7 +1072,7 @@ export function DoctorSearchHome({
                         onBookDoctor({
                           doctorName: doc.fullLabel,
                           date: avail?.nextDate || todayIso,
-                          timeSlot: avail?.nextSlot,
+                          timeSlot: avail?.nextSlot || undefined,
                           chairNumber: doc.chairNumber,
                           consultationFee: doc.consultationFee,
                           clinicProfile: doc,
@@ -1140,11 +1196,67 @@ export function DoctorSearchHome({
                 </div>
               </div>
 
-              {/* Today & Tomorrow Slots */}
+              {/* Weekly Working Schedule Table */}
+              {(() => {
+                const effectiveSchedule = getEffectiveSchedule(activeDoctorProfile.workingSchedule);
+                return (
+                  <div className="space-y-2 border-t border-slate-200 pt-4">
+                    <h3 className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                      <Clock className="h-3.5 w-3.5 text-blue-700" />
+                      <span>جدول مواعيد العمل الأسبوعي</span>
+                    </h3>
+                    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                      <table className="w-full text-right text-xs">
+                        <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
+                          <tr>
+                            <th className="px-3.5 py-2">اليوم</th>
+                            <th className="px-3.5 py-2">الحالة</th>
+                            <th className="px-3.5 py-2">ساعات العمل</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {WEEKDAYS_META.map((day) => {
+                            const row = effectiveSchedule[day.key];
+                            return (
+                              <tr key={day.key} className={row.enabled ? '' : 'bg-slate-50/60'}>
+                                <td className="px-3.5 py-2 font-semibold text-slate-800">
+                                  {day.label}
+                                </td>
+                                <td className="px-3.5 py-2">
+                                  <span
+                                    className={`font-semibold ${
+                                      row.enabled ? 'text-sky-700' : 'text-slate-400'
+                                    }`}
+                                  >
+                                    {row.enabled ? 'يوم عمل' : 'إجازة'}
+                                  </span>
+                                </td>
+                                <td className="px-3.5 py-2 font-mono tabular-nums text-slate-700">
+                                  {row.enabled
+                                    ? `${formatTimeArabic12h(row.start)} — ${formatTimeArabic12h(row.end)}`
+                                    : '—'}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Today, Tomorrow & Next Available Working Day Slots */}
               {(() => {
                 const avail = doctorAvailability.get(activeDoctorProfile.fullLabel);
                 const todaySlots = avail?.todayOpen ?? [];
                 const tomorrowSlots = avail?.tomorrowOpen ?? [];
+                const showNextWorkingDay =
+                  todaySlots.length === 0 &&
+                  tomorrowSlots.length === 0 &&
+                  (avail?.nextOpenSlots.length ?? 0) > 0 &&
+                  avail?.nextOpenDate !== todayIso &&
+                  avail?.nextOpenDate !== tomorrowIso;
                 return (
                   <div className="space-y-4 border-t border-slate-200 pt-4">
                     <div>
@@ -1152,13 +1264,15 @@ export function DoctorSearchHome({
                         <CheckCircle2 className="h-3.5 w-3.5 text-blue-700" />
                         <span>المواعيد المتاحة اليوم ({todayIso})</span>
                       </p>
-                      {todaySlots.length === 0 ? (
+                      {avail?.todayClosed ? (
+                        <p className="text-xs text-amber-800">اليوم إجازة رسمية للعيادة.</p>
+                      ) : todaySlots.length === 0 ? (
                         <p className="text-xs text-slate-500">
-                          لا توجد ساعات متاحة اليوم — يمكنك اختيار موعد غداً.
+                          لا توجد ساعات متاحة اليوم — يمكنك اختيار موعد في يوم عمل آخر.
                         </p>
                       ) : (
                         <div className="flex flex-wrap gap-2">
-                          {todaySlots.slice(0, 10).map((slot) => (
+                          {todaySlots.slice(0, 12).map((slot) => (
                             <button
                               key={`today-${slot}`}
                               type="button"
@@ -1188,11 +1302,13 @@ export function DoctorSearchHome({
                         <CalendarClock className="h-3.5 w-3.5 text-blue-700" />
                         <span>المواعيد المتاحة غداً ({tomorrowIso})</span>
                       </p>
-                      {tomorrowSlots.length === 0 ? (
+                      {avail?.tomorrowClosed ? (
+                        <p className="text-xs text-amber-800">غداً إجازة رسمية للعيادة.</p>
+                      ) : tomorrowSlots.length === 0 ? (
                         <p className="text-xs text-slate-500">لا توجد ساعات متاحة غداً.</p>
                       ) : (
                         <div className="flex flex-wrap gap-2">
-                          {tomorrowSlots.slice(0, 10).map((slot) => (
+                          {tomorrowSlots.slice(0, 12).map((slot) => (
                             <button
                               key={`tomorrow-${slot}`}
                               type="button"
@@ -1216,6 +1332,40 @@ export function DoctorSearchHome({
                         </div>
                       )}
                     </div>
+
+                    {showNextWorkingDay && avail && (
+                      <div>
+                        <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                          <CalendarClock className="h-3.5 w-3.5 text-blue-700" />
+                          <span>
+                            أقرب يوم عمل متاح: {avail.nextOpenDayLabel} ({avail.nextOpenDate})
+                          </span>
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {avail.nextOpenSlots.slice(0, 12).map((slot) => (
+                            <button
+                              key={`next-${slot}`}
+                              type="button"
+                              onClick={() => {
+                                const doc = activeDoctorProfile;
+                                setActiveDoctorProfile(null);
+                                onBookDoctor({
+                                  doctorName: doc.fullLabel,
+                                  date: avail.nextOpenDate,
+                                  timeSlot: slot,
+                                  chairNumber: doc.chairNumber,
+                                  consultationFee: doc.consultationFee,
+                                  clinicProfile: doc,
+                                });
+                              }}
+                              className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-1.5 font-mono text-xs font-semibold tabular-nums text-blue-900 transition-colors duration-150 hover:border-blue-700 hover:bg-blue-700 hover:text-white whitespace-nowrap shrink-0"
+                            >
+                              {slot}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })()}

@@ -45,6 +45,20 @@
           "maxLength": 100,
           "description": "Clinic working hours (e.g. 10:00 ص — 08:00 م)"
         },
+        "workingSchedule": {
+          "type": "object",
+          "description": "Per-day clinic working schedule keyed by weekday (sat..fri) with enabled flag and 24h start/end times",
+          "properties": {
+            "sat": { "$ref": "#/entities/DaySchedule" },
+            "sun": { "$ref": "#/entities/DaySchedule" },
+            "mon": { "$ref": "#/entities/DaySchedule" },
+            "tue": { "$ref": "#/entities/DaySchedule" },
+            "wed": { "$ref": "#/entities/DaySchedule" },
+            "thu": { "$ref": "#/entities/DaySchedule" },
+            "fri": { "$ref": "#/entities/DaySchedule" }
+          },
+          "required": ["sat", "sun", "mon", "tue", "wed", "thu", "fri"]
+        },
         "role": {
           "type": "string",
           "enum": ["doctor", "supplier", "lab", "maintenance", "company", "admin"]
@@ -1457,6 +1471,20 @@
           "minLength": 1,
           "maxLength": 100
         },
+        "workingSchedule": {
+          "type": "object",
+          "description": "Public per-day clinic working schedule used to show patients only available days and hours",
+          "properties": {
+            "sat": { "$ref": "#/entities/DaySchedule" },
+            "sun": { "$ref": "#/entities/DaySchedule" },
+            "mon": { "$ref": "#/entities/DaySchedule" },
+            "tue": { "$ref": "#/entities/DaySchedule" },
+            "wed": { "$ref": "#/entities/DaySchedule" },
+            "thu": { "$ref": "#/entities/DaySchedule" },
+            "fri": { "$ref": "#/entities/DaySchedule" }
+          },
+          "required": ["sat", "sun", "mon", "tue", "wed", "thu", "fri"]
+        },
         "qualifications": {
           "type": "string",
           "minLength": 1,
@@ -1502,6 +1530,17 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "DaySchedule": {
+      "title": "DaySchedule",
+      "description": "Single weekday clinic working status and start/end time in 24h HH:MM format",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "start": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^[0-2][0-9]:[0-5][0-9]$" },
+        "end": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^[0-2][0-9]:[0-5][0-9]$" }
+      },
+      "required": ["enabled", "start", "end"]
     }
   },
   "firestore": {

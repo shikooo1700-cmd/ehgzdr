@@ -59,6 +59,11 @@ import type {
   WorkspaceData,
   XrayImageItem,
 } from '../types/dental.ts';
+import {
+  areWorkingSchedulesEqual,
+  normalizeWorkingSchedule,
+  type WeeklyWorkingSchedule,
+} from '../utils/workingSchedule.ts';
 
 export const USER_BOOKINGS_PAGE_SIZE = 150;
 export const USER_ORDERS_PAGE_SIZE = 100;
@@ -285,6 +290,8 @@ function mapDocToAuthUser(d: QueryDocumentSnapshot<DocumentData>): AuthUser {
     role === 'doctor' && typeof data.workingHours === 'string' && data.workingHours.trim()
       ? data.workingHours.trim()
       : undefined;
+  const workingSchedule =
+    role === 'doctor' ? normalizeWorkingSchedule(data.workingSchedule) : undefined;
   return {
     id: String(data.uid || d.id),
     role,
@@ -302,6 +309,7 @@ function mapDocToAuthUser(d: QueryDocumentSnapshot<DocumentData>): AuthUser {
     consultationFee,
     workingDays,
     workingHours,
+    workingSchedule,
     approvalStatus: (data.approvalStatus as AccountApprovalStatus) || 'pending',
     rejectionReason: typeof data.rejectionReason === 'string' ? data.rejectionReason : undefined,
     createdAt: toIsoTimestamp(data.createdAt),
@@ -347,6 +355,7 @@ export interface FirestoreApprovalResult {
   consultationFee?: number;
   workingDays?: string;
   workingHours?: string;
+  workingSchedule?: WeeklyWorkingSchedule;
   rejectionReason?: string;
   workspaceSeeded?: boolean;
 }
@@ -445,6 +454,7 @@ export async function ensureUserProfiles(
   let resolvedConsultationFee: number | undefined;
   let resolvedWorkingDays: string | undefined;
   let resolvedWorkingHours: string | undefined;
+  let resolvedWorkingSchedule: WeeklyWorkingSchedule | undefined;
   let resolvedInvitedClinicOwnerId: string | undefined;
   let resolvedInvitedClinicName: string | undefined;
   let rejectionReason: string | undefined;
@@ -540,6 +550,8 @@ export async function ensureUserProfiles(
         resolvedRole === 'doctor' && typeof data.workingHours === 'string' && data.workingHours.trim()
           ? data.workingHours.trim()
           : undefined;
+      resolvedWorkingSchedule =
+        resolvedRole === 'doctor' ? normalizeWorkingSchedule(data.workingSchedule) : undefined;
       resolvedInvitedClinicOwnerId =
         resolvedRole === 'doctor' &&
         typeof data.invitedClinicOwnerId === 'string' &&
@@ -752,6 +764,7 @@ export async function ensureUserProfiles(
     consultationFee: resolvedConsultationFee,
     workingDays: resolvedWorkingDays,
     workingHours: resolvedWorkingHours,
+    workingSchedule: resolvedWorkingSchedule,
     rejectionReason,
     workspaceSeeded,
   };
@@ -938,6 +951,7 @@ export async function updateFirestoreUserProfile(
     consultationFee?: number;
     workingDays?: string;
     workingHours?: string;
+    workingSchedule?: WeeklyWorkingSchedule;
     clinicType?: ClinicType;
     specialty?: string;
     targetSpecialty?: string;
@@ -951,6 +965,7 @@ export async function updateFirestoreUserProfile(
   consultationFee?: number;
   workingDays?: string;
   workingHours?: string;
+  workingSchedule?: WeeklyWorkingSchedule;
   clinicType?: ClinicType;
   specialty?: string;
   targetSpecialty?: string;
@@ -969,6 +984,7 @@ export async function updateFirestoreUserProfile(
     consultationFee?: number;
     workingDays?: string;
     workingHours?: string;
+    workingSchedule?: WeeklyWorkingSchedule;
     clinicType?: ClinicType;
     specialty?: string;
     targetSpecialty?: string;
@@ -1013,6 +1029,13 @@ export async function updateFirestoreUserProfile(
     const cleanHours = clip(updates.workingHours, 100, '');
     payload.workingHours = cleanHours;
     result.workingHours = cleanHours;
+  }
+  if ((!updates.role || updates.role === 'doctor') && updates.workingSchedule) {
+    const cleanSchedule = normalizeWorkingSchedule(updates.workingSchedule);
+    if (cleanSchedule) {
+      payload.workingSchedule = cleanSchedule;
+      result.workingSchedule = cleanSchedule;
+    }
   }
   if (
     (!updates.role || updates.role === 'doctor') &&
@@ -2901,6 +2924,7 @@ function mapDocToPublicDoctor(d: QueryDocumentSnapshot<DocumentData>): DoctorPro
       : undefined;
   const clinicPhone =
     typeof data.clinicPhone === 'string' ? data.clinicPhone.trim() : '';
+  const workingSchedule = normalizeWorkingSchedule(data.workingSchedule);
   return {
     id: String(data.id || d.id),
     ownerId: typeof data.ownerId === 'string' ? data.ownerId : undefined,
@@ -2919,6 +2943,7 @@ function mapDocToPublicDoctor(d: QueryDocumentSnapshot<DocumentData>): DoctorPro
     reviewCount: typeof data.reviewCount === 'number' ? data.reviewCount : 0,
     workingDays: String(data.workingDays || 'السبت — الخميس'),
     workingHours: String(data.workingHours || '10:00 ص — 08:00 م'),
+    workingSchedule,
     languages: ['العربية', 'الإنجليزية'],
     qualifications: String(data.qualifications || 'بكالوريوس الطب والجراحة'),
     bio: String(data.bio || 'رعاية طبية تشخيصية وعلاجية وفق أحدث المعايير المعتمدة.'),
@@ -2954,6 +2979,7 @@ export interface ClinicPublicDefaults {
   consultationFee?: number;
   workingDays?: string;
   workingHours?: string;
+  workingSchedule?: WeeklyWorkingSchedule;
 }
 
 function normalizeClinicPublicDefaults(input?: ClinicPublicDefaults): {
@@ -2962,6 +2988,7 @@ function normalizeClinicPublicDefaults(input?: ClinicPublicDefaults): {
   consultationFee?: number;
   workingDays?: string;
   workingHours?: string;
+  workingSchedule?: WeeklyWorkingSchedule;
 } {
   if (!input) return {};
   return {
@@ -2981,6 +3008,9 @@ function normalizeClinicPublicDefaults(input?: ClinicPublicDefaults): {
       input.workingHours !== undefined && input.workingHours.trim()
         ? clip(input.workingHours, 100)
         : undefined,
+    workingSchedule: input.workingSchedule
+      ? normalizeWorkingSchedule(input.workingSchedule)
+      : undefined,
   };
 }
 
@@ -2995,6 +3025,7 @@ export async function ensureFirestorePublicDoctorEntry(
     consultationFee?: number;
     workingDays?: string;
     workingHours?: string;
+    workingSchedule?: WeeklyWorkingSchedule;
     syncExisting?: boolean;
   }
 ): Promise<void> {
@@ -3039,9 +3070,13 @@ export async function ensureFirestorePublicDoctorEntry(
       if (clinicMeta.clinicPhone !== undefined) {
         payload.clinicPhone = clinicMeta.clinicPhone;
       }
+      if (clinicMeta.workingSchedule) {
+        payload.workingSchedule = clinicMeta.workingSchedule;
+      }
       await setDoc(docRef, payload);
     } else {
       const prev = existingSnap.data();
+      const prevSchedule = normalizeWorkingSchedule(prev?.workingSchedule);
       const nextArea = clip(
         clinicMeta.clinicAddress !== undefined
           ? clinicMeta.clinicAddress || fields.clinicName
@@ -3057,7 +3092,9 @@ export async function ensureFirestorePublicDoctorEntry(
         (clinicMeta.consultationFee !== undefined &&
           prev?.consultationFee !== clinicMeta.consultationFee) ||
         (clinicMeta.workingDays !== undefined && prev?.workingDays !== clinicMeta.workingDays) ||
-        (clinicMeta.workingHours !== undefined && prev?.workingHours !== clinicMeta.workingHours);
+        (clinicMeta.workingHours !== undefined && prev?.workingHours !== clinicMeta.workingHours) ||
+        (clinicMeta.workingSchedule !== undefined &&
+          !areWorkingSchedulesEqual(prevSchedule, clinicMeta.workingSchedule));
       const needsSync =
         options.syncExisting ||
         prev?.verified !== true ||
@@ -3093,6 +3130,9 @@ export async function ensureFirestorePublicDoctorEntry(
         }
         if (clinicMeta.workingHours !== undefined) {
           updatePayload.workingHours = clinicMeta.workingHours;
+        }
+        if (clinicMeta.workingSchedule) {
+          updatePayload.workingSchedule = clinicMeta.workingSchedule;
         }
         await updateDoc(docRef, updatePayload);
       }
@@ -3150,9 +3190,13 @@ export async function syncClinicDoctorToPublicDirectory(
       if (clinicMeta.clinicPhone !== undefined) {
         payload.clinicPhone = clinicMeta.clinicPhone;
       }
+      if (clinicMeta.workingSchedule) {
+        payload.workingSchedule = clinicMeta.workingSchedule;
+      }
       await setDoc(docRef, payload);
     } else {
       const prev = existingSnap.data();
+      const prevSchedule = normalizeWorkingSchedule(prev?.workingSchedule);
       const nextArea = clip(
         clinicMeta.clinicAddress !== undefined
           ? clinicMeta.clinicAddress || fields.clinicName
@@ -3168,7 +3212,9 @@ export async function syncClinicDoctorToPublicDirectory(
         (clinicMeta.consultationFee !== undefined &&
           prev?.consultationFee !== clinicMeta.consultationFee) ||
         (clinicMeta.workingDays !== undefined && prev?.workingDays !== clinicMeta.workingDays) ||
-        (clinicMeta.workingHours !== undefined && prev?.workingHours !== clinicMeta.workingHours);
+        (clinicMeta.workingHours !== undefined && prev?.workingHours !== clinicMeta.workingHours) ||
+        (clinicMeta.workingSchedule !== undefined &&
+          !areWorkingSchedulesEqual(prevSchedule, clinicMeta.workingSchedule));
       const needsSync =
         prev?.verified !== true ||
         prev?.name !== fields.name ||
@@ -3205,6 +3251,9 @@ export async function syncClinicDoctorToPublicDirectory(
         }
         if (clinicMeta.workingHours !== undefined) {
           updatePayload.workingHours = clinicMeta.workingHours;
+        }
+        if (clinicMeta.workingSchedule) {
+          updatePayload.workingSchedule = clinicMeta.workingSchedule;
         }
         await updateDoc(docRef, updatePayload);
       }
