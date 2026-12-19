@@ -462,6 +462,8 @@ export function PatientOverview({
   const [confirmDeleteToothTreatmentId, setConfirmDeleteToothTreatmentId] = useState<string | null>(null);
 
   const [uploadingBookingId, setUploadingBookingId] = useState<string | null>(null);
+  const [uploadProgressText, setUploadProgressText] = useState('');
+  const [dragOverZoneKey, setDragOverZoneKey] = useState<string | null>(null);
   const [deletingXrayId, setDeletingXrayId] = useState<string | null>(null);
   const [xrayError, setXrayError] = useState('');
   const [failedImageKeys, setFailedImageKeys] = useState<Record<string, boolean>>({});
@@ -1390,48 +1392,98 @@ export function PatientOverview({
     });
   }
 
-  async function handleXrayUpload(visit: PatientBooking, file: File) {
-    setXrayError('');
+  function isAllowedXrayFile(file: File): boolean {
     const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
-    if (!allowedTypes.includes(file.type.toLowerCase())) {
-      setXrayError('يُسمح فقط برفع صور الأشعة بصيغة JPG أو PNG أو WebP.');
-      return;
+    const mime = file.type.toLowerCase();
+    if (allowedTypes.includes(mime)) return true;
+    if (!mime) {
+      return /\.(jpe?g|png|webp)$/i.test(file.name);
     }
-    if (file.size > 5 * 1024 * 1024) {
-      setXrayError('الحد الأقصى لحجم صورة الأشعة هو 5 ميجابايت.');
-      return;
-    }
+    return false;
+  }
+
+  async function handleXrayUpload(visit: PatientBooking, input: File | FileList | File[]) {
+    setXrayError('');
+    const files =
+      input instanceof File
+        ? [input]
+        : Array.from(input);
+    if (files.length === 0) return;
+
     const existingXrays = visit.xrayImages ?? [];
-    if (existingXrays.length >= 10) {
+    const remainingSlots = 10 - existingXrays.length;
+    if (remainingSlots <= 0) {
       setXrayError('تم بلوغ الحد الأقصى (10 صور أشعة) لهذه الزيارة.');
       return;
     }
 
-    setUploadingBookingId(visit.id);
-    try {
-      const dataUrl = await readFileAsDataUrl(file);
-      const uploadRes = await fetch('/api/uploads/xray', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dataUrl }),
-      });
-      if (!uploadRes.ok) {
-        const errBody = (await uploadRes.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(errBody?.error || 'تعذر رفع صورة الأشعة.');
+    const errors: string[] = [];
+    const validFiles: File[] = [];
+    for (const file of files) {
+      if (!isAllowedXrayFile(file)) {
+        errors.push(`«${file.name}»: صيغة غير مدعومة (JPG / PNG / WebP فقط).`);
+        continue;
       }
-      const { url } = (await uploadRes.json()) as { url: string };
-      const cleanName = file.name.replace(/\.[^.]+$/, '').trim();
-      const newItem: XrayImageItem = {
-        id: `xray-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        title: (cleanName || 'صورة أشعة').slice(0, 80),
-        url,
-        uploadedAt: new Date().toISOString(),
-      };
-      await onUpdateBookingXrays(visit.id, [...existingXrays, newItem]);
+      if (file.size > 5 * 1024 * 1024) {
+        errors.push(`«${file.name}»: يتجاوز الحد الأقصى (5 ميجابايت).`);
+        continue;
+      }
+      validFiles.push(file);
+    }
+
+    const batch = validFiles.slice(0, remainingSlots);
+    if (validFiles.length > remainingSlots) {
+      errors.push(`تم اختيار ${batch.length} صور فقط لأن الحد الأقصى 10 صور للزيارة.`);
+    }
+
+    if (batch.length === 0) {
+      if (errors.length > 0) setXrayError(errors[0]);
+      return;
+    }
+
+    setUploadingBookingId(visit.id);
+    const uploadedItems: XrayImageItem[] = [];
+    try {
+      for (let i = 0; i < batch.length; i++) {
+        const file = batch[i];
+        setUploadProgressText(batch.length > 1 ? `${i + 1}/${batch.length}` : '');
+        try {
+          const dataUrl = await readFileAsDataUrl(file);
+          const uploadRes = await fetch('/api/uploads/xray', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ dataUrl }),
+          });
+          if (!uploadRes.ok) {
+            const errBody = (await uploadRes.json().catch(() => null)) as { error?: string } | null;
+            throw new Error(errBody?.error || 'تعذر رفع صورة الأشعة.');
+          }
+          const { url } = (await uploadRes.json()) as { url: string };
+          const cleanName = file.name.replace(/\.[^.]+$/, '').trim();
+          uploadedItems.push({
+            id: `xray-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+            title: (cleanName || 'صورة أشعة').slice(0, 80),
+            url,
+            uploadedAt: new Date().toISOString(),
+          });
+        } catch (fileErr) {
+          errors.push(
+            fileErr instanceof Error ? fileErr.message : `تعذر رفع «${file.name}».`
+          );
+        }
+      }
+
+      if (uploadedItems.length > 0) {
+        await onUpdateBookingXrays(visit.id, [...existingXrays, ...uploadedItems]);
+      }
+      if (errors.length > 0) {
+        setXrayError(errors[0]);
+      }
     } catch (err) {
       setXrayError(err instanceof Error ? err.message : 'تعذر رفع صورة الأشعة.');
     } finally {
       setUploadingBookingId(null);
+      setUploadProgressText('');
     }
   }
 
@@ -1670,77 +1722,131 @@ export function PatientOverview({
                     <div className="mt-0.5 text-[11px] text-slate-500">{visit.chairNumber}</div>
                   </td>
                   <td className="px-4 py-4 align-top">
-                    <div className="flex min-w-[132px] flex-wrap items-center gap-1.5">
-                      {xrays.map((img, idx) => {
-                        const isBroken = Boolean(failedImageKeys[img.id]);
-                        return (
-                          <button
-                            key={img.id}
-                            type="button"
-                            title={img.title}
-                            onClick={() =>
-                              setLightboxState({
-                                visitId: visit.id,
-                                index: idx,
-                                inverted: false,
-                                zoomed: false,
-                              })
+                    {(() => {
+                      const zoneKey = `table-${visit.id}`;
+                      const isDragActive = dragOverZoneKey === zoneKey;
+                      return (
+                        <div
+                          onDragEnter={(e) => {
+                            if (!canUpload || isUploading) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setDragOverZoneKey(zoneKey);
+                          }}
+                          onDragOver={(e) => {
+                            if (!canUpload || isUploading) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            e.dataTransfer.dropEffect = 'copy';
+                            if (dragOverZoneKey !== zoneKey) {
+                              setDragOverZoneKey(zoneKey);
                             }
-                            className="group relative h-11 w-14 overflow-hidden rounded-lg border border-slate-300 bg-slate-950 shadow-xs transition-all hover:border-blue-600 hover:ring-2 hover:ring-blue-600/20"
-                          >
-                            {isBroken ? (
-                              <div className="flex h-full w-full items-center justify-center bg-slate-900 text-blue-400">
-                                <Scan className="h-4 w-4" />
-                              </div>
-                            ) : (
-                              <img
-                                src={resolveXrayUrl(img.url)}
-                                alt={img.title}
-                                referrerPolicy="no-referrer"
-                                onError={() =>
-                                  setFailedImageKeys((prev) => ({
-                                    ...prev,
-                                    [img.id]: true,
-                                  }))
-                                }
-                                className="h-full w-full object-cover opacity-90 transition-transform duration-150 group-hover:scale-105 group-hover:opacity-100"
-                              />
-                            )}
-                            <span className="sr-only">{img.title}</span>
-                          </button>
-                        );
-                      })}
-
-                      {canUpload ? (
-                        <label
-                          className={`inline-flex h-11 cursor-pointer items-center gap-1 rounded-lg border border-dashed border-slate-300 bg-slate-50/80 px-2.5 text-[11px] font-medium text-slate-700 transition-colors hover:border-blue-600 hover:bg-blue-50/70 hover:text-blue-800 whitespace-nowrap ${
-                            isUploading ? 'pointer-events-none opacity-60' : ''
+                          }}
+                          onDragLeave={(e) => {
+                            if (!canUpload) return;
+                            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                              setDragOverZoneKey((prev) => (prev === zoneKey ? null : prev));
+                            }
+                          }}
+                          onDrop={(e) => {
+                            if (!canUpload || isUploading) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setDragOverZoneKey(null);
+                            if (e.dataTransfer.files?.length) {
+                              void handleXrayUpload(visit, e.dataTransfer.files);
+                            }
+                          }}
+                          className={`flex min-w-[148px] flex-wrap items-center gap-1.5 rounded-xl p-1 -m-1 transition-all ${
+                            isDragActive
+                              ? 'border-2 border-dashed border-blue-600 bg-blue-50/90 ring-2 ring-blue-600/15'
+                              : 'border-2 border-transparent'
                           }`}
                         >
-                          <ImagePlus className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                          <span>
-                            {isUploading ? 'جاري الرفع...' : xrays.length === 0 ? 'رفع أشعة' : 'إضافة'}
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/jpeg,image/png,image/webp"
-                            disabled={isUploading}
-                            className="sr-only"
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              e.target.value = '';
-                              if (file) {
-                                void handleXrayUpload(visit, file);
-                              }
-                            }}
-                          />
-                        </label>
-                      ) : (
-                        xrays.length === 0 && (
-                          <span className="text-[11px] text-slate-400">لا توجد أشعة</span>
-                        )
-                      )}
-                    </div>
+                          {xrays.map((img, idx) => {
+                            const isBroken = Boolean(failedImageKeys[img.id]);
+                            return (
+                              <button
+                                key={img.id}
+                                type="button"
+                                title={img.title}
+                                onClick={() =>
+                                  setLightboxState({
+                                    visitId: visit.id,
+                                    index: idx,
+                                    inverted: false,
+                                    zoomed: false,
+                                  })
+                                }
+                                className="group relative h-11 w-14 overflow-hidden rounded-lg border border-slate-300 bg-slate-950 shadow-xs transition-all hover:border-blue-600 hover:ring-2 hover:ring-blue-600/20"
+                              >
+                                {isBroken ? (
+                                  <div className="flex h-full w-full items-center justify-center bg-slate-900 text-blue-400">
+                                    <Scan className="h-4 w-4" />
+                                  </div>
+                                ) : (
+                                  <img
+                                    src={resolveXrayUrl(img.url)}
+                                    alt={img.title}
+                                    referrerPolicy="no-referrer"
+                                    onError={() =>
+                                      setFailedImageKeys((prev) => ({
+                                        ...prev,
+                                        [img.id]: true,
+                                      }))
+                                    }
+                                    className="h-full w-full object-cover opacity-90 transition-transform duration-150 group-hover:scale-105 group-hover:opacity-100"
+                                  />
+                                )}
+                                <span className="sr-only">{img.title}</span>
+                              </button>
+                            );
+                          })}
+
+                          {canUpload ? (
+                            <label
+                              title="اضغط لاختيار الصور أو اسحبها وأفلتها هنا"
+                              className={`inline-flex h-11 cursor-pointer items-center gap-1 rounded-lg border border-dashed px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                                isDragActive
+                                  ? 'border-blue-600 bg-white text-blue-800'
+                                  : 'border-slate-300 bg-slate-50/80 text-slate-700 hover:border-blue-600 hover:bg-blue-50/70 hover:text-blue-800'
+                              } ${isUploading ? 'pointer-events-none opacity-60' : ''}`}
+                            >
+                              <ImagePlus className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                              <span>
+                                {isUploading
+                                  ? uploadProgressText
+                                    ? `رفع ${uploadProgressText}...`
+                                    : 'جاري الرفع...'
+                                  : isDragActive
+                                    ? 'أفلت هنا'
+                                    : xrays.length === 0
+                                      ? 'رفع أو سحب'
+                                      : 'إضافة'}
+                              </span>
+                              <input
+                                type="file"
+                                multiple
+                                accept="image/jpeg,image/png,image/webp"
+                                disabled={isUploading}
+                                className="sr-only"
+                                onChange={(e) => {
+                                  const files = e.target.files;
+                                  if (files?.length) {
+                                    void handleXrayUpload(visit, files);
+                                  }
+                                  e.target.value = '';
+                                }}
+                              />
+                            </label>
+                          ) : (
+                            xrays.length === 0 && (
+                              <span className="text-[11px] text-slate-400">لا توجد أشعة</span>
+                            )
+                          )}
+                        </div>
+                      );
+                    })()}
                   </td>
                   <td className="px-4 py-3.5 align-top whitespace-nowrap">
                     <div className="flex flex-col items-start gap-1.5">
@@ -3639,96 +3745,196 @@ export function PatientOverview({
                                       </div>
 
                                       {/* X-Ray Gallery for This Tooth Treatment */}
-                                      <div className="border-t border-slate-200/70 pt-3">
-                                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                                            <Scan className="h-3.5 w-3.5 text-sky-700" />
-                                            <span>
-                                              صور الأشعة ({xrays.length})
-                                            </span>
-                                          </span>
-
-                                          {canUpload && (
-                                            <label
-                                              className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border border-dashed border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-blue-800 transition-colors hover:border-blue-600 hover:bg-blue-50 ${
-                                                isUploading ? 'pointer-events-none opacity-60' : ''
-                                              }`}
-                                            >
-                                              <ImagePlus className="h-3.5 w-3.5" />
-                                              <span>
-                                                {isUploading
-                                                  ? 'جاري الرفع...'
-                                                  : 'رفع صورة أشعة'}
+                                      {(() => {
+                                        const zoneKey = `tooth-${visit.id}`;
+                                        const isDragActive = dragOverZoneKey === zoneKey;
+                                        return (
+                                          <div
+                                            onDragEnter={(e) => {
+                                              if (!canUpload || isUploading) return;
+                                              e.preventDefault();
+                                              e.stopPropagation();
+                                              setDragOverZoneKey(zoneKey);
+                                            }}
+                                            onDragOver={(e) => {
+                                              if (!canUpload || isUploading) return;
+                                              e.preventDefault();
+                                              e.stopPropagation();
+                                              e.dataTransfer.dropEffect = 'copy';
+                                              if (dragOverZoneKey !== zoneKey) {
+                                                setDragOverZoneKey(zoneKey);
+                                              }
+                                            }}
+                                            onDragLeave={(e) => {
+                                              if (!canUpload) return;
+                                              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                                                setDragOverZoneKey((prev) =>
+                                                  prev === zoneKey ? null : prev
+                                                );
+                                              }
+                                            }}
+                                            onDrop={(e) => {
+                                              if (!canUpload || isUploading) return;
+                                              e.preventDefault();
+                                              e.stopPropagation();
+                                              setDragOverZoneKey(null);
+                                              if (e.dataTransfer.files?.length) {
+                                                void handleXrayUpload(visit, e.dataTransfer.files);
+                                              }
+                                            }}
+                                            className={`border-t border-slate-200/70 pt-3 rounded-xl transition-all ${
+                                              isDragActive
+                                                ? 'bg-blue-50/75 ring-2 ring-blue-500/30 px-3 pb-3 -mx-1'
+                                                : ''
+                                            }`}
+                                          >
+                                            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                                              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                                                <Scan className="h-3.5 w-3.5 text-sky-700" />
+                                                <span>
+                                                  صور الأشعة ({xrays.length})
+                                                </span>
                                               </span>
-                                              <input
-                                                type="file"
-                                                accept="image/jpeg,image/png,image/webp"
-                                                disabled={isUploading}
-                                                className="sr-only"
-                                                onChange={(e) => {
-                                                  const file = e.target.files?.[0];
-                                                  e.target.value = '';
-                                                  if (file) {
-                                                    void handleXrayUpload(visit, file);
-                                                  }
-                                                }}
-                                              />
-                                            </label>
-                                          )}
-                                        </div>
 
-                                        {xrays.length === 0 ? (
-                                          <p className="text-[11px] text-slate-400">
-                                            لا توجد صور أشعة مرفقة لهذه الجلسة حتى الآن.
-                                          </p>
-                                        ) : (
-                                          <div className="flex flex-wrap items-center gap-2.5">
-                                            {xrays.map((img, idx) => {
-                                              const isBroken = Boolean(failedImageKeys[img.id]);
-                                              return (
-                                                <button
-                                                  key={img.id}
-                                                  type="button"
-                                                  onClick={() =>
-                                                    setLightboxState({
-                                                      visitId: visit.id,
-                                                      index: idx,
-                                                      inverted: false,
-                                                      zoomed: false,
-                                                    })
-                                                  }
-                                                  title={`${img.title} — اضغط للتكبير`}
-                                                  className="group relative flex flex-col overflow-hidden rounded-xl border border-slate-300 bg-slate-950 text-right shadow-xs transition-all hover:border-blue-600 hover:ring-2 hover:ring-blue-600/20"
+                                              {canUpload && (
+                                                <label
+                                                  className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border border-dashed border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-blue-800 transition-colors hover:border-blue-600 hover:bg-blue-50 ${
+                                                    isUploading ? 'pointer-events-none opacity-60' : ''
+                                                  }`}
                                                 >
-                                                  <div className="h-20 w-28 overflow-hidden bg-slate-900">
-                                                    {isBroken ? (
-                                                      <div className="flex h-full w-full items-center justify-center text-blue-400">
-                                                        <Scan className="h-5 w-5" />
-                                                      </div>
-                                                    ) : (
-                                                      <img
-                                                        src={resolveXrayUrl(img.url)}
-                                                        alt={img.title}
-                                                        referrerPolicy="no-referrer"
-                                                        onError={() =>
-                                                          setFailedImageKeys((prev) => ({
-                                                            ...prev,
-                                                            [img.id]: true,
-                                                          }))
-                                                        }
-                                                        className="h-full w-full object-cover opacity-90 transition-transform duration-150 group-hover:scale-105 group-hover:opacity-100"
-                                                      />
-                                                    )}
-                                                  </div>
-                                                  <span className="max-w-28 truncate px-2 py-1 text-[10px] font-medium text-slate-200">
-                                                    {img.title}
+                                                  <ImagePlus className="h-3.5 w-3.5" />
+                                                  <span>
+                                                    {isUploading
+                                                      ? uploadProgressText
+                                                        ? `جاري الرفع ${uploadProgressText}...`
+                                                        : 'جاري الرفع...'
+                                                      : 'رفع صورة أشعة'}
                                                   </span>
-                                                </button>
-                                              );
-                                            })}
+                                                  <input
+                                                    type="file"
+                                                    multiple
+                                                    accept="image/jpeg,image/png,image/webp"
+                                                    disabled={isUploading}
+                                                    className="sr-only"
+                                                    onChange={(e) => {
+                                                      const files = e.target.files;
+                                                      if (files?.length) {
+                                                        void handleXrayUpload(visit, files);
+                                                      }
+                                                      e.target.value = '';
+                                                    }}
+                                                  />
+                                                </label>
+                                              )}
+                                            </div>
+
+                                            {xrays.length === 0 ? (
+                                              canUpload ? (
+                                                <label
+                                                  className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed px-4 py-4 text-center transition-colors ${
+                                                    isDragActive
+                                                      ? 'border-blue-600 bg-white text-blue-900'
+                                                      : 'border-slate-300 bg-slate-50/70 text-slate-600 hover:border-blue-500 hover:bg-blue-50/50'
+                                                  } ${isUploading ? 'pointer-events-none opacity-60' : ''}`}
+                                                >
+                                                  <ImagePlus className="h-5 w-5 text-blue-700" />
+                                                  <span className="text-xs font-semibold">
+                                                    {isUploading
+                                                      ? uploadProgressText
+                                                        ? `جاري رفع الصور (${uploadProgressText})...`
+                                                        : 'جاري رفع صورة الأشعة...'
+                                                      : isDragActive
+                                                        ? 'أفلت صور الأشعة هنا للرفع الفوري'
+                                                        : 'اسحب وأفلت صور الأشعة هنا أو اضغط للاختيار'}
+                                                  </span>
+                                                  <span className="text-[10px] text-slate-500">
+                                                    JPG · PNG · WebP — حتى 5 ميجابايت للصورة (بحد أقصى 10 صور)
+                                                  </span>
+                                                  <input
+                                                    type="file"
+                                                    multiple
+                                                    accept="image/jpeg,image/png,image/webp"
+                                                    disabled={isUploading}
+                                                    className="sr-only"
+                                                    onChange={(e) => {
+                                                      const files = e.target.files;
+                                                      if (files?.length) {
+                                                        void handleXrayUpload(visit, files);
+                                                      }
+                                                      e.target.value = '';
+                                                    }}
+                                                  />
+                                                </label>
+                                              ) : (
+                                                <p className="text-[11px] text-slate-400">
+                                                  لا توجد صور أشعة مرفقة لهذه الجلسة حتى الآن.
+                                                </p>
+                                              )
+                                            ) : (
+                                              <div className="space-y-2.5">
+                                                <div className="flex flex-wrap items-center gap-2.5">
+                                                  {xrays.map((img, idx) => {
+                                                    const isBroken = Boolean(failedImageKeys[img.id]);
+                                                    return (
+                                                      <button
+                                                        key={img.id}
+                                                        type="button"
+                                                        onClick={() =>
+                                                          setLightboxState({
+                                                            visitId: visit.id,
+                                                            index: idx,
+                                                            inverted: false,
+                                                            zoomed: false,
+                                                          })
+                                                        }
+                                                        title={`${img.title} — اضغط للتكبير`}
+                                                        className="group relative flex flex-col overflow-hidden rounded-xl border border-slate-300 bg-slate-950 text-right shadow-xs transition-all hover:border-blue-600 hover:ring-2 hover:ring-blue-600/20"
+                                                      >
+                                                        <div className="h-20 w-28 overflow-hidden bg-slate-900">
+                                                          {isBroken ? (
+                                                            <div className="flex h-full w-full items-center justify-center text-blue-400">
+                                                              <Scan className="h-5 w-5" />
+                                                            </div>
+                                                          ) : (
+                                                            <img
+                                                              src={resolveXrayUrl(img.url)}
+                                                              alt={img.title}
+                                                              referrerPolicy="no-referrer"
+                                                              onError={() =>
+                                                                setFailedImageKeys((prev) => ({
+                                                                  ...prev,
+                                                                  [img.id]: true,
+                                                                }))
+                                                              }
+                                                              className="h-full w-full object-cover opacity-90 transition-transform duration-150 group-hover:scale-105 group-hover:opacity-100"
+                                                            />
+                                                          )}
+                                                        </div>
+                                                        <span className="max-w-28 truncate px-2 py-1 text-[10px] font-medium text-slate-200">
+                                                          {img.title}
+                                                        </span>
+                                                      </button>
+                                                    );
+                                                  })}
+                                                </div>
+                                                {canUpload && (
+                                                  <div
+                                                    className={`rounded-lg border border-dashed px-3 py-1.5 text-center text-[11px] font-medium transition-colors ${
+                                                      isDragActive
+                                                        ? 'border-blue-600 bg-white text-blue-800'
+                                                        : 'border-slate-300/90 bg-slate-50/50 text-slate-500'
+                                                    }`}
+                                                  >
+                                                    {isDragActive
+                                                      ? 'أفلت صور الأشعة هنا لإضافتها'
+                                                      : 'يمكنك سحب وإفلات صور أشعة إضافية هنا مباشرة'}
+                                                  </div>
+                                                )}
+                                              </div>
+                                            )}
                                           </div>
-                                        )}
-                                      </div>
+                                        );
+                                      })()}
                                     </div>
                                   );
                                 })}

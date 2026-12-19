@@ -656,10 +656,14 @@ service cloud.firestore {
             'workingDays', 'workingHours', 'workingSchedule', 'clinicType', 'specialty',
             'targetSpecialty', 'companyType', 'invitedClinicOwnerId', 'invitedClinicName', 'updatedAt'
           ])
-          && (!('invitedClinicOwnerId' in incoming()) || (
-            incoming().role == 'doctor'
-            && exists(/databases/$(database)/documents/clinicMemberships/$(incoming().invitedClinicOwnerId + '_' + userId))
-          ))
+          && (
+            !incoming().diff(existing()).affectedKeys().hasAny(['invitedClinicOwnerId'])
+            || !('invitedClinicOwnerId' in incoming())
+            || (
+              incoming().role == 'doctor'
+              && exists(/databases/$(database)/documents/clinicMemberships/$(incoming().invitedClinicOwnerId + '_' + userId))
+            )
+          )
           && incoming().role == existing().role
           && incoming().approvalStatus == existing().approvalStatus
         ))
