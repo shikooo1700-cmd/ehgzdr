@@ -142,6 +142,7 @@ export function DoctorProfileAndUpgradeModal({
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [copiedError, setCopiedError] = useState(false);
   const [savedMessage, setSavedMessage] = useState('');
 
   // Clinic doctors roster form states
@@ -540,7 +541,7 @@ export function DoctorProfileAndUpgradeModal({
 
         <div className="max-h-[76vh] overflow-y-auto p-5 sm:p-6">
           {error && (
-            <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800">
+            <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium leading-relaxed text-rose-800 break-words [overflow-wrap:anywhere] select-text">
               {error}
             </div>
           )}
@@ -1277,8 +1278,22 @@ export function DoctorProfileAndUpgradeModal({
                 )}
 
                 {error && (
-                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800">
-                    {error}
+                  <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium leading-relaxed text-rose-800 break-words [overflow-wrap:anywhere] select-text">
+                    <p>{error}</p>
+                    {error.length > 90 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(error).then(() => {
+                            setCopiedError(true);
+                            window.setTimeout(() => setCopiedError(false), 2000);
+                          });
+                        }}
+                        className="rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 transition-colors hover:bg-rose-100"
+                      >
+                        {copiedError ? 'تم نسخ الرسالة' : 'نسخ نص الخطأ'}
+                      </button>
+                    )}
                   </div>
                 )}
                 {savedMessage && (
