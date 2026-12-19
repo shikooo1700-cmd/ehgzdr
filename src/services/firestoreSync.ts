@@ -1088,12 +1088,15 @@ export async function updateFirestoreUserProfile(
 
   if (result.displayName) {
     try {
-      await updateDoc(privateDocRef, {
-        displayName: result.displayName,
-        updatedAt: serverTimestamp(),
-      });
+      const privateSnap = await getDoc(privateDocRef);
+      if (privateSnap.exists() && privateSnap.data()?.displayName !== result.displayName) {
+        await updateDoc(privateDocRef, {
+          displayName: result.displayName,
+          updatedAt: serverTimestamp(),
+        });
+      }
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${uid}/private/profile`);
+      console.warn('users private profile displayName sync warning:', err);
     }
   }
 
@@ -3048,7 +3051,15 @@ export async function ensureFirestorePublicDoctorEntry(
 
   let existingSnap;
   try {
-    existingSnap = await getDoc(docRef);
+    if (options.syncExisting || options.throwOnError) {
+      try {
+        existingSnap = await getDocFromServer(docRef);
+      } catch {
+        existingSnap = await getDoc(docRef);
+      }
+    } else {
+      existingSnap = await getDoc(docRef);
+    }
   } catch (err) {
     if (options.throwOnError) {
       handleFirestoreError(err, OperationType.GET, `publicDoctors/${docId}`);
@@ -3086,6 +3097,16 @@ export async function ensureFirestorePublicDoctorEntry(
       await setDoc(docRef, payload);
     } else {
       const prev = existingSnap.data();
+      if (prev?.ownerId && String(prev.ownerId) !== safeUid) {
+        const mismatchErr = new Error(
+          `Missing or insufficient permissions. Public doctor entry belongs to a different owner (${String(prev.ownerId)}).`
+        );
+        if (options.throwOnError) {
+          handleFirestoreError(mismatchErr, OperationType.UPDATE, `publicDoctors/${docId}`);
+        }
+        console.warn('ensureFirestorePublicDoctorEntry owner mismatch:', docId, prev.ownerId, safeUid);
+        return;
+      }
       const prevSchedule = normalizeWorkingSchedule(prev?.workingSchedule);
       const nextArea = clip(
         clinicMeta.clinicAddress !== undefined
@@ -3178,8 +3199,19 @@ export async function syncClinicDoctorToPublicDirectory(
 
   let existingSnap;
   try {
-    existingSnap = await getDoc(docRef);
-  } catch {
+    if (options?.throwOnError) {
+      try {
+        existingSnap = await getDocFromServer(docRef);
+      } catch {
+        existingSnap = await getDoc(docRef);
+      }
+    } else {
+      existingSnap = await getDoc(docRef);
+    }
+  } catch (err) {
+    if (options?.throwOnError) {
+      handleFirestoreError(err, OperationType.GET, `publicDoctors/${docId}`);
+    }
     return;
   }
 
@@ -3214,6 +3246,16 @@ export async function syncClinicDoctorToPublicDirectory(
       await setDoc(docRef, payload);
     } else {
       const prev = existingSnap.data();
+      if (prev?.ownerId && String(prev.ownerId) !== safeOwnerId) {
+        const mismatchErr = new Error(
+          `Missing or insufficient permissions. Public doctor entry belongs to a different owner (${String(prev.ownerId)}).`
+        );
+        if (options?.throwOnError) {
+          handleFirestoreError(mismatchErr, OperationType.UPDATE, `publicDoctors/${docId}`);
+        }
+        console.warn('syncClinicDoctorToPublicDirectory owner mismatch:', docId, prev.ownerId, safeOwnerId);
+        return;
+      }
       const prevSchedule = normalizeWorkingSchedule(prev?.workingSchedule);
       const nextArea = clip(
         clinicMeta.clinicAddress !== undefined

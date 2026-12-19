@@ -1855,78 +1855,6 @@ export default function App() {
       role: authUser.role,
       ...updates,
     });
-    if (authUser.role === 'supplier' && updates.targetSpecialty && workspace) {
-      const ownSup = workspace.suppliers.find(
-        (s) => s.ownerId === authUser.id || s.id === `sup_${authUser.id}`
-      );
-      if (ownSup) {
-        const cleanPrimary = updates.targetSpecialty.trim().slice(0, 80);
-        const nextSpecialties = [
-          cleanPrimary,
-          ...ownSup.specialties.filter((s) => s.trim() && s.trim() !== cleanPrimary),
-        ].slice(0, 10);
-        await handleSaveSupplierCompany({
-          id: ownSup.id,
-          name: updates.entityName || ownSup.name,
-          city: ownSup.city,
-          area: ownSup.area,
-          phone: updates.phone || ownSup.phone,
-          deliverySpeed: ownSup.deliverySpeed,
-          minOrder: ownSup.minOrder,
-          description: ownSup.description,
-          specialties: nextSpecialties,
-          catalog: ownSup.catalog,
-        }).catch(() => undefined);
-      } else {
-        await ensureFirestoreCompanyDirectoryEntry(firebaseUser.uid, {
-          role: authUser.role,
-          companyType: authUser.companyType,
-          entityName: updates.entityName,
-          phone: updates.phone,
-          targetSpecialty: updates.targetSpecialty ?? authUser.targetSpecialty,
-          syncExisting: true,
-        }).catch(() => undefined);
-      }
-    } else if (authUser.role === 'doctor') {
-      if (!authUser.invitedClinicOwnerId && authUser.approvalStatus === 'approved') {
-        const nextClinicDefaults = {
-          clinicAddress: savedProfile.clinicAddress ?? updates.clinicAddress ?? authUser.clinicAddress,
-          clinicPhone: savedProfile.phone ?? updates.phone,
-          consultationFee:
-            savedProfile.consultationFee ?? updates.consultationFee ?? authUser.consultationFee,
-          workingDays: savedProfile.workingDays ?? updates.workingDays ?? authUser.workingDays,
-          workingHours: savedProfile.workingHours ?? updates.workingHours ?? authUser.workingHours,
-          workingSchedule:
-            savedProfile.workingSchedule ?? updates.workingSchedule ?? authUser.workingSchedule,
-        };
-        await ensureFirestorePublicDoctorEntry(firebaseUser.uid, {
-          fullName: savedProfile.displayName ?? updates.displayName,
-          entityName: savedProfile.entityName ?? updates.entityName,
-          specialty: savedProfile.specialty ?? updates.specialty ?? authUser.specialty,
-          ...nextClinicDefaults,
-          syncExisting: true,
-          throwOnError: true,
-        });
-        await Promise.all(
-          clinicDoctors.map((member) =>
-            syncClinicDoctorToPublicDirectory(
-              { ...member, clinicName: updates.entityName || member.clinicName },
-              nextClinicDefaults,
-              { throwOnError: true }
-            )
-          )
-        );
-      }
-    } else if (authUser.role !== 'admin') {
-      await ensureFirestoreCompanyDirectoryEntry(firebaseUser.uid, {
-        role: authUser.role,
-        companyType: authUser.companyType,
-        entityName: updates.entityName,
-        phone: updates.phone,
-        targetSpecialty: updates.targetSpecialty ?? authUser.targetSpecialty,
-        syncExisting: true,
-      }).catch(() => undefined);
-    }
     setAuthUser((prev) =>
       prev
         ? {
@@ -1979,6 +1907,88 @@ export default function App() {
           }
         : prev
     );
+    if (authUser.role === 'supplier' && updates.targetSpecialty && workspace) {
+      const ownSup = workspace.suppliers.find(
+        (s) => s.ownerId === authUser.id || s.id === `sup_${authUser.id}`
+      );
+      if (ownSup) {
+        const cleanPrimary = updates.targetSpecialty.trim().slice(0, 80);
+        const nextSpecialties = [
+          cleanPrimary,
+          ...ownSup.specialties.filter((s) => s.trim() && s.trim() !== cleanPrimary),
+        ].slice(0, 10);
+        await handleSaveSupplierCompany({
+          id: ownSup.id,
+          name: updates.entityName || ownSup.name,
+          city: ownSup.city,
+          area: ownSup.area,
+          phone: updates.phone || ownSup.phone,
+          deliverySpeed: ownSup.deliverySpeed,
+          minOrder: ownSup.minOrder,
+          description: ownSup.description,
+          specialties: nextSpecialties,
+          catalog: ownSup.catalog,
+        }).catch(() => undefined);
+      } else {
+        await ensureFirestoreCompanyDirectoryEntry(firebaseUser.uid, {
+          role: authUser.role,
+          companyType: authUser.companyType,
+          entityName: updates.entityName,
+          phone: updates.phone,
+          targetSpecialty: updates.targetSpecialty ?? authUser.targetSpecialty,
+          syncExisting: true,
+        }).catch(() => undefined);
+      }
+    } else if (authUser.role === 'doctor') {
+      if (!authUser.invitedClinicOwnerId && authUser.approvalStatus === 'approved') {
+        const nextClinicDefaults = {
+          clinicAddress: savedProfile.clinicAddress ?? updates.clinicAddress ?? authUser.clinicAddress,
+          clinicPhone: savedProfile.phone ?? updates.phone,
+          consultationFee:
+            savedProfile.consultationFee ?? updates.consultationFee ?? authUser.consultationFee,
+          workingDays: savedProfile.workingDays ?? updates.workingDays ?? authUser.workingDays,
+          workingHours: savedProfile.workingHours ?? updates.workingHours ?? authUser.workingHours,
+          workingSchedule:
+            savedProfile.workingSchedule ?? updates.workingSchedule ?? authUser.workingSchedule,
+        };
+        await ensureFirestorePublicDoctorEntry(firebaseUser.uid, {
+          fullName: savedProfile.displayName ?? updates.displayName,
+          entityName: savedProfile.entityName ?? updates.entityName,
+          specialty: savedProfile.specialty ?? updates.specialty ?? authUser.specialty,
+          ...nextClinicDefaults,
+          syncExisting: true,
+          throwOnError: true,
+        });
+        const ownMembers = clinicDoctors.filter(
+          (member) => member.clinicOwnerId === firebaseUser.uid
+        );
+        if (ownMembers.length > 0) {
+          const results = await Promise.allSettled(
+            ownMembers.map((member) =>
+              syncClinicDoctorToPublicDirectory(
+                { ...member, clinicName: updates.entityName || member.clinicName },
+                nextClinicDefaults,
+                { throwOnError: true }
+              )
+            )
+          );
+          for (const res of results) {
+            if (res.status === 'rejected') {
+              console.warn('clinicDoctor public directory sync warning:', res.reason);
+            }
+          }
+        }
+      }
+    } else if (authUser.role !== 'admin') {
+      await ensureFirestoreCompanyDirectoryEntry(firebaseUser.uid, {
+        role: authUser.role,
+        companyType: authUser.companyType,
+        entityName: updates.entityName,
+        phone: updates.phone,
+        targetSpecialty: updates.targetSpecialty ?? authUser.targetSpecialty,
+        syncExisting: true,
+      }).catch(() => undefined);
+    }
   }
 
   async function handleSaveClinicDoctor(payload: {

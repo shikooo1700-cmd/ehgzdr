@@ -388,8 +388,31 @@ export function DoctorProfileAndUpgradeModal({
       setSavedMessage('تم حفظ بيانات ملف العيادة وجدول مواعيد العمل بشكل دائم.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
-      if (msg.startsWith('{') && msg.includes('Missing or insufficient permissions')) {
-        setError('تعذر حفظ مواعيد العمل بسبب نقص الصلاحيات في قاعدة البيانات. تأكد من تسجيل الدخول بحساب مالك العيادة المعتمد.');
+      if (msg.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(msg) as {
+            error?: string;
+            operationType?: string;
+            path?: string | null;
+          };
+          const failPath = parsed.path || 'غير معروف';
+          const failOp = parsed.operationType || 'غير معروف';
+          if (failPath.startsWith('publicDoctors/')) {
+            setError(
+              `تم حفظ مواعيد العمل في حساب العيادة، لكن تعذر تحديث دليل الحجز العام للمرضى بسبب الصلاحيات (المسار: ${failPath} · العملية: ${failOp}).`
+            );
+          } else if ((parsed.error || '').includes('Missing or insufficient permissions')) {
+            setError(
+              `تعذر حفظ مواعيد العمل بسبب نقص الصلاحيات في قاعدة البيانات (المسار: ${failPath} · العملية: ${failOp}). تأكد من تسجيل الدخول بحساب مالك العيادة المعتمد.`
+            );
+          } else {
+            setError(
+              `${parsed.error || 'تعذر حفظ التعديلات.'} (المسار: ${failPath} · العملية: ${failOp})`
+            );
+          }
+        } catch {
+          setError(msg || 'تعذر حفظ التعديلات.');
+        }
       } else {
         setError(msg || 'تعذر حفظ التعديلات.');
       }
