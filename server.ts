@@ -416,7 +416,14 @@ ensureAuthStore();
 ensureDb();
 
 const app = express();
-  app.use(express.json({ limit: '8mb' }));
+  app.use(express.json({ limit: '12mb' }));
+  app.use((err: { type?: string; status?: number }, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (err && (err.type === 'entity.too.large' || err.status === 413)) {
+      res.status(413).json({ error: 'حجم الصورة كبير جداً. يرجى اختيار صورة أصغر (حتى 5 ميجابايت).' });
+      return;
+    }
+    next(err);
+  });
   app.use(
     '/uploads/xrays',
     express.static(XRAYS_DIR, {
@@ -424,6 +431,9 @@ const app = express();
       immutable: true,
     })
   );
+  app.use('/uploads/xrays', (_req, res) => {
+    res.status(404).json({ error: 'ملف الأشعة غير موجود على الخادم.' });
+  });
   app.use(
     '/uploads/products',
     express.static(PRODUCTS_DIR, {
@@ -431,6 +441,9 @@ const app = express();
       immutable: true,
     })
   );
+  app.use('/uploads/products', (_req, res) => {
+    res.status(404).json({ error: 'ملف الصورة غير موجود على الخادم.' });
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -607,24 +620,75 @@ const app = express();
     } satisfies WorkspaceData);
   });
 
+  function detectImageExtFromBuffer(buffer: Buffer): 'jpg' | 'png' | 'webp' | null {
+    if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+      return 'jpg';
+    }
+    if (
+      buffer.length >= 8 &&
+      buffer[0] === 0x89 &&
+      buffer[1] === 0x50 &&
+      buffer[2] === 0x4e &&
+      buffer[3] === 0x47
+    ) {
+      return 'png';
+    }
+    if (
+      buffer.length >= 12 &&
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+    ) {
+      return 'webp';
+    }
+    return null;
+  }
+
   app.post('/api/uploads/xray', async (req, res) => {
     const body = req.body as { dataUrl?: string };
-    const dataUrl = body.dataUrl?.trim() || '';
-    const match = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+    const dataUrl = typeof body?.dataUrl === 'string' ? body.dataUrl.trim() : '';
+    const match = /^data:([^;,]*);base64,([\s\S]+)$/.exec(dataUrl);
     if (!match) {
-      res.status(400).json({ error: 'صيغة الصورة غير مدعومة. يرجى رفع صورة JPG أو PNG أو WebP.' });
+      res.status(400).json({ error: 'صيغة الصورة غير صالحة. يرجى رفع صورة JPG أو PNG أو WebP.' });
       return;
     }
-    const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
-    const buffer = Buffer.from(match[2], 'base64');
-    if (buffer.length === 0 || buffer.length > 5 * 1024 * 1024) {
+    const rawMime = match[1].trim().toLowerCase();
+    const base64Payload = match[2].replace(/\s+/g, '');
+    const buffer = Buffer.from(base64Payload, 'base64');
+    if (buffer.length === 0) {
+      res.status(400).json({ error: 'ملف الصورة فارغ أو تالف.' });
+      return;
+    }
+    if (buffer.length > 5 * 1024 * 1024) {
       res.status(400).json({ error: 'حجم صورة الأشعة يجب ألا يتجاوز 5 ميجابايت.' });
       return;
     }
-    ensureDataDirsSync();
-    const filename = `xray-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
-    await fs.promises.writeFile(path.join(XRAYS_DIR, filename), buffer);
-    res.status(201).json({ url: `/uploads/xrays/${filename}` });
+
+    const mimeExtMap: Record<string, 'jpg' | 'png' | 'webp'> = {
+      'image/jpeg': 'jpg',
+      'image/jpg': 'jpg',
+      'image/pjpeg': 'jpg',
+      'image/png': 'png',
+      'image/x-png': 'png',
+      'image/webp': 'webp',
+    };
+    const detectedExt = detectImageExtFromBuffer(buffer);
+    const ext =
+      mimeExtMap[rawMime] ||
+      ((!rawMime || rawMime === 'application/octet-stream') ? detectedExt : null);
+    if (!ext || !detectedExt) {
+      res.status(400).json({ error: 'صيغة الصورة غير مدعومة. يرجى رفع صورة JPG أو PNG أو WebP صالحة.' });
+      return;
+    }
+
+    try {
+      ensureDataDirsSync();
+      const filename = `xray-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${detectedExt}`;
+      await fs.promises.writeFile(path.join(XRAYS_DIR, filename), buffer);
+      res.status(201).json({ url: `/uploads/xrays/${filename}` });
+    } catch (err) {
+      console.error('Failed to save uploaded xray:', err);
+      res.status(500).json({ error: 'تعذر حفظ صورة الأشعة على الخادم. يرجى المحاولة مرة أخرى.' });
+    }
   });
 
   app.post('/api/uploads/product-image', async (req, res) => {

@@ -26,6 +26,13 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { resolveXrayUrl } from '../assets/media.ts';
+import {
+  XRAY_ASSET_PREFIX,
+  deleteFirestoreXrayAsset,
+  getCachedXrayAssetDataUrl,
+  getFirestoreXrayAssetDataUrl,
+  saveFirestoreXrayAsset,
+} from '../services/firestoreSync.ts';
 import { MEDICAL_SPECIALTIES } from '../data/seedData.ts';
 import { useCurrentDateIso } from '../utils/dateSync.ts';
 import {
@@ -266,6 +273,8 @@ interface PatientOverviewProps {
   clinicDoctors?: ClinicDoctorMember[];
   currentDoctorName?: string;
   currentDoctorSpecialty?: string;
+  isFirebaseSession?: boolean;
+  clinicOwnerId?: string;
   searchQuery?: string;
   initialPatientKey?: string | null;
   onBookFollowUp: (prefill: {
@@ -342,6 +351,73 @@ export function buildPatientKey(
   return phone || booking.patientName.trim();
 }
 
+function XrayImage({
+  url,
+  alt,
+  className,
+  onClick,
+  onError,
+}: {
+  url: string;
+  alt: string;
+  className?: string;
+  onClick?: () => void;
+  onError?: () => void;
+}) {
+  const assetId = url.startsWith(XRAY_ASSET_PREFIX) ? url.slice(XRAY_ASSET_PREFIX.length) : '';
+  const initialSrc = assetId ? getCachedXrayAssetDataUrl(assetId) ?? '' : resolveXrayUrl(url);
+  const [src, setSrc] = useState<string>(initialSrc);
+  const [loading, setLoading] = useState<boolean>(Boolean(assetId && !initialSrc));
+
+  useEffect(() => {
+    if (!assetId) {
+      setSrc(resolveXrayUrl(url));
+      setLoading(false);
+      return;
+    }
+    const cached = getCachedXrayAssetDataUrl(assetId);
+    if (cached) {
+      setSrc(cached);
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    void getFirestoreXrayAssetDataUrl(assetId).then((loaded) => {
+      if (cancelled) return;
+      if (loaded) {
+        setSrc(loaded);
+        setLoading(false);
+      } else {
+        setLoading(false);
+        onError?.();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [url, assetId]);
+
+  if (loading || !src) {
+    return (
+      <div className="flex h-full w-full items-center justify-center bg-slate-900/90 text-blue-400">
+        <Scan className="h-4 w-4 animate-pulse opacity-70" />
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      onClick={onClick}
+      onError={onError}
+      className={className}
+    />
+  );
+}
+
 export function PatientOverview({
   bookings,
   labOrders,
@@ -350,6 +426,8 @@ export function PatientOverview({
   clinicDoctors = [],
   currentDoctorName = '',
   currentDoctorSpecialty = '',
+  isFirebaseSession = false,
+  clinicOwnerId = '',
   searchQuery = '',
   initialPatientKey,
   onBookFollowUp,
@@ -1393,13 +1471,96 @@ export function PatientOverview({
   }
 
   function isAllowedXrayFile(file: File): boolean {
-    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    const allowedTypes = [
+      'image/jpeg',
+      'image/jpg',
+      'image/pjpeg',
+      'image/png',
+      'image/x-png',
+      'image/webp',
+      'image/bmp',
+    ];
     const mime = file.type.toLowerCase();
     if (allowedTypes.includes(mime)) return true;
-    if (!mime) {
-      return /\.(jpe?g|png|webp)$/i.test(file.name);
+    if (!mime || mime === 'application/octet-stream') {
+      return /\.(jpe?g|png|webp|bmp)$/i.test(file.name);
     }
     return false;
+  }
+
+  function formatXrayError(err: unknown, fallback: string): string {
+    if (!(err instanceof Error)) return fallback;
+    const msg = err.message || '';
+    if (msg.startsWith('{') && msg.includes('Missing or insufficient permissions')) {
+      return 'لا توجد صلاحية لحفظ صور الأشعة على هذه الزيارة. تأكد من تسجيل الدخول بحساب طبيب معتمد أو من أن الزيارة غير ملغاة.';
+    }
+    if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
+      return 'تعذر الاتصال بالخادم أثناء رفع صورة الأشعة. يرجى التحقق من الإنترنت والمحاولة مرة أخرى.';
+    }
+    return msg || fallback;
+  }
+
+  async function normalizeXrayDataUrl(
+    file: File,
+    opts?: { maxDim?: number; maxDecodedBytes?: number }
+  ): Promise<string> {
+    const maxDim = opts?.maxDim ?? 1600;
+    const maxDecodedBytes = opts?.maxDecodedBytes ?? 500 * 1024;
+    const standardMimes = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+    const mime = file.type.toLowerCase();
+    const rawDataUrl = await readFileAsDataUrl(file);
+    const hasValidHeader = /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(rawDataUrl);
+
+    if (standardMimes.has(mime) && hasValidHeader && file.size <= maxDecodedBytes) {
+      return rawDataUrl;
+    }
+
+    // Re-encode large or non-standard MIME images (e.g., dragged OS files, x-png, pjpeg, bmp)
+    // so the saved image is sharp, valid, and fits within persistent storage limits.
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () =>
+        reject(new Error('تعذر قراءة بيانات الصورة. تأكد أنها صورة JPG أو PNG أو WebP غير تالفة.'));
+      el.src = rawDataUrl;
+    });
+
+    const dimensionSteps = [maxDim, Math.min(maxDim, 1280), 960];
+    const qualitySteps = [0.82, 0.72, 0.6];
+
+    for (const dim of dimensionSteps) {
+      const scale = Math.min(1, dim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+      const width = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+      const height = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        return rawDataUrl;
+      }
+      ctx.drawImage(img, 0, 0, width, height);
+
+      for (const q of qualitySteps) {
+        const encoded = canvas.toDataURL('image/jpeg', q);
+        const base64Len = encoded.length - encoded.indexOf(',') - 1;
+        if (base64Len * 0.75 <= maxDecodedBytes) {
+          return encoded;
+        }
+      }
+    }
+
+    const fallbackCanvas = document.createElement('canvas');
+    const fbScale = Math.min(1, 800 / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    fallbackCanvas.width = Math.max(1, Math.round((img.naturalWidth || 1) * fbScale));
+    fallbackCanvas.height = Math.max(1, Math.round((img.naturalHeight || 1) * fbScale));
+    const fbCtx = fallbackCanvas.getContext('2d');
+    if (fbCtx) {
+      fbCtx.drawImage(img, 0, 0, fallbackCanvas.width, fallbackCanvas.height);
+      return fallbackCanvas.toDataURL('image/jpeg', 0.52);
+    }
+    return rawDataUrl;
   }
 
   async function handleXrayUpload(visit: PatientBooking, input: File | FileList | File[]) {
@@ -1421,11 +1582,11 @@ export function PatientOverview({
     const validFiles: File[] = [];
     for (const file of files) {
       if (!isAllowedXrayFile(file)) {
-        errors.push(`«${file.name}»: صيغة غير مدعومة (JPG / PNG / WebP فقط).`);
+        errors.push(`«${file.name}»: صيغة غير مدعومة (JPG / PNG / WebP / BMP فقط).`);
         continue;
       }
-      if (file.size > 5 * 1024 * 1024) {
-        errors.push(`«${file.name}»: يتجاوز الحد الأقصى (5 ميجابايت).`);
+      if (file.size > 10 * 1024 * 1024) {
+        errors.push(`«${file.name}»: حجم الملف كبير جداً (الحد الأقصى 10 ميجابايت قبل الضغط).`);
         continue;
       }
       validFiles.push(file);
@@ -1444,32 +1605,62 @@ export function PatientOverview({
     setUploadingBookingId(visit.id);
     const uploadedItems: XrayImageItem[] = [];
     try {
+      const targetOwnerId = visit.ownerId || clinicOwnerId;
       for (let i = 0; i < batch.length; i++) {
         const file = batch[i];
         setUploadProgressText(batch.length > 1 ? `${i + 1}/${batch.length}` : '');
         try {
-          const dataUrl = await readFileAsDataUrl(file);
-          const uploadRes = await fetch('/api/uploads/xray', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ dataUrl }),
-          });
-          if (!uploadRes.ok) {
-            const errBody = (await uploadRes.json().catch(() => null)) as { error?: string } | null;
-            throw new Error(errBody?.error || 'تعذر رفع صورة الأشعة.');
+          const cleanName = (file.name.replace(/\.[^.]+$/, '').trim() || 'صورة أشعة').slice(0, 80);
+          const xrayId = `xray-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`;
+          let url = '';
+
+          if (isFirebaseSession && targetOwnerId) {
+            const dataUrl = await normalizeXrayDataUrl(file, {
+              maxDim: 1600,
+              maxDecodedBytes: 500 * 1024,
+            });
+            url = await saveFirestoreXrayAsset({
+              id: xrayId,
+              ownerId: targetOwnerId,
+              bookingId: visit.id,
+              title: cleanName,
+              dataUrl,
+            });
+          } else {
+            const dataUrl = await normalizeXrayDataUrl(file, {
+              maxDim: 2200,
+              maxDecodedBytes: 3 * 1024 * 1024,
+            });
+            const uploadRes = await fetch('/api/uploads/xray', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ dataUrl }),
+            });
+            if (!uploadRes.ok) {
+              const errBody = (await uploadRes.json().catch(() => null)) as { error?: string } | null;
+              if (errBody?.error) {
+                throw new Error(errBody.error);
+              }
+              if (uploadRes.status === 413) {
+                throw new Error('حجم الصورة كبير جداً على الخادم. يرجى اختيار صورة أصغر.');
+              }
+              if (uploadRes.status === 404) {
+                throw new Error('خدمة رفع صور الأشعة غير متاحة على هذا الرابط حالياً.');
+              }
+              throw new Error(`تعذر رفع صورة الأشعة (رمز الخطأ ${uploadRes.status}).`);
+            }
+            const resJson = (await uploadRes.json()) as { url: string };
+            url = resJson.url;
           }
-          const { url } = (await uploadRes.json()) as { url: string };
-          const cleanName = file.name.replace(/\.[^.]+$/, '').trim();
+
           uploadedItems.push({
-            id: `xray-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
-            title: (cleanName || 'صورة أشعة').slice(0, 80),
+            id: xrayId,
+            title: cleanName,
             url,
             uploadedAt: new Date().toISOString(),
           });
         } catch (fileErr) {
-          errors.push(
-            fileErr instanceof Error ? fileErr.message : `تعذر رفع «${file.name}».`
-          );
+          errors.push(formatXrayError(fileErr, `تعذر رفع «${file.name}».`));
         }
       }
 
@@ -1480,7 +1671,7 @@ export function PatientOverview({
         setXrayError(errors[0]);
       }
     } catch (err) {
-      setXrayError(err instanceof Error ? err.message : 'تعذر رفع صورة الأشعة.');
+      setXrayError(formatXrayError(err, 'تعذر حفظ صورة الأشعة في ملف المريض.'));
     } finally {
       setUploadingBookingId(null);
       setUploadProgressText('');
@@ -1492,8 +1683,18 @@ export function PatientOverview({
     setDeletingXrayId(xrayId);
     try {
       const currentXrays = visit.xrayImages ?? [];
+      const removed = currentXrays.find((item) => item.id === xrayId);
       const nextXrays = currentXrays.filter((item) => item.id !== xrayId);
       await onUpdateBookingXrays(visit.id, nextXrays);
+      if (removed?.url?.startsWith(XRAY_ASSET_PREFIX)) {
+        void deleteFirestoreXrayAsset(removed.url.slice(XRAY_ASSET_PREFIX.length));
+      }
+      setFailedImageKeys((prev) => {
+        if (!prev[xrayId]) return prev;
+        const copy = { ...prev };
+        delete copy[xrayId];
+        return copy;
+      });
       setLightboxState((prev) => {
         if (!prev || prev.visitId !== visit.id) return prev;
         if (nextXrays.length === 0) return null;
@@ -1503,7 +1704,7 @@ export function PatientOverview({
         };
       });
     } catch (err) {
-      setXrayError(err instanceof Error ? err.message : 'تعذر حذف صورة الأشعة.');
+      setXrayError(formatXrayError(err, 'تعذر حذف صورة الأشعة.'));
     } finally {
       setDeletingXrayId(null);
     }
@@ -1785,10 +1986,9 @@ export function PatientOverview({
                                     <Scan className="h-4 w-4" />
                                   </div>
                                 ) : (
-                                  <img
-                                    src={resolveXrayUrl(img.url)}
+                                  <XrayImage
+                                    url={img.url}
                                     alt={img.title}
-                                    referrerPolicy="no-referrer"
                                     onError={() =>
                                       setFailedImageKeys((prev) => ({
                                         ...prev,
@@ -1827,7 +2027,7 @@ export function PatientOverview({
                               <input
                                 type="file"
                                 multiple
-                                accept="image/jpeg,image/png,image/webp"
+                                accept="image/jpeg,image/png,image/webp,image/bmp,.jpg,.jpeg,.png,.webp,.bmp"
                                 disabled={isUploading}
                                 className="sr-only"
                                 onChange={(e) => {
@@ -3813,7 +4013,7 @@ export function PatientOverview({
                                                   <input
                                                     type="file"
                                                     multiple
-                                                    accept="image/jpeg,image/png,image/webp"
+                                                    accept="image/jpeg,image/png,image/webp,image/bmp,.jpg,.jpeg,.png,.webp,.bmp"
                                                     disabled={isUploading}
                                                     className="sr-only"
                                                     onChange={(e) => {
@@ -3827,6 +4027,20 @@ export function PatientOverview({
                                                 </label>
                                               )}
                                             </div>
+
+                                            {xrayError && (
+                                              <div className="mb-2.5 flex items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-800">
+                                                <span>{xrayError}</span>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => setXrayError('')}
+                                                  aria-label="إغلاق التنبيه"
+                                                  className="rounded p-0.5 text-rose-600 hover:bg-rose-100"
+                                                >
+                                                  <X className="h-3.5 w-3.5" />
+                                                </button>
+                                              </div>
+                                            )}
 
                                             {xrays.length === 0 ? (
                                               canUpload ? (
@@ -3848,12 +4062,12 @@ export function PatientOverview({
                                                         : 'اسحب وأفلت صور الأشعة هنا أو اضغط للاختيار'}
                                                   </span>
                                                   <span className="text-[10px] text-slate-500">
-                                                    JPG · PNG · WebP — حتى 5 ميجابايت للصورة (بحد أقصى 10 صور)
+                                                    JPG · PNG · WebP · BMP — يتم الضغط تلقائياً للصور الكبيرة (حتى 10 صور)
                                                   </span>
                                                   <input
                                                     type="file"
                                                     multiple
-                                                    accept="image/jpeg,image/png,image/webp"
+                                                    accept="image/jpeg,image/png,image/webp,image/bmp,.jpg,.jpeg,.png,.webp,.bmp"
                                                     disabled={isUploading}
                                                     className="sr-only"
                                                     onChange={(e) => {
@@ -3896,10 +4110,9 @@ export function PatientOverview({
                                                               <Scan className="h-5 w-5" />
                                                             </div>
                                                           ) : (
-                                                            <img
-                                                              src={resolveXrayUrl(img.url)}
+                                                            <XrayImage
+                                                              url={img.url}
                                                               alt={img.title}
-                                                              referrerPolicy="no-referrer"
                                                               onError={() =>
                                                                 setFailedImageKeys((prev) => ({
                                                                   ...prev,
@@ -5178,15 +5391,19 @@ export function PatientOverview({
               )}
 
               {failedImageKeys[currentLightboxXray.id] ? (
-                <div className="flex flex-col items-center justify-center gap-2 py-12 text-slate-400">
+                <div className="flex max-w-sm flex-col items-center justify-center gap-2 py-12 text-center text-slate-300">
                   <Scan className="h-10 w-10 text-blue-400" />
-                  <p className="text-xs">تعذر تحميل ملف الأشعة للعرض المباشر.</p>
+                  <p className="text-xs font-medium">تعذر تحميل ملف الأشعة للعرض المباشر.</p>
+                  {currentLightboxXray.url.startsWith('/uploads/xrays/') && (
+                    <p className="text-[11px] leading-relaxed text-slate-400">
+                      هذا الملف رُفع سابقاً على تخزين مؤقت ولم يعد متوفراً على الخادم؛ يرجى حذفه وإعادة رفعه ليُحفظ بشكل دائم.
+                    </p>
+                  )}
                 </div>
               ) : (
-                <img
-                  src={resolveXrayUrl(currentLightboxXray.url)}
+                <XrayImage
+                  url={currentLightboxXray.url}
                   alt={currentLightboxXray.title}
-                  referrerPolicy="no-referrer"
                   onError={() =>
                     setFailedImageKeys((prev) => ({
                       ...prev,
@@ -5226,10 +5443,15 @@ export function PatientOverview({
                           <Scan className="h-4 w-4" />
                         </div>
                       ) : (
-                        <img
-                          src={resolveXrayUrl(item.url)}
+                        <XrayImage
+                          url={item.url}
                           alt={item.title}
-                          referrerPolicy="no-referrer"
+                          onError={() =>
+                            setFailedImageKeys((prev) => ({
+                              ...prev,
+                              [item.id]: true,
+                            }))
+                          }
                           className="h-full w-full object-cover"
                         />
                       )}

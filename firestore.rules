@@ -254,6 +254,30 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidXrayAsset(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'bookingId', 'title', 'dataUrl', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'bookingId', 'title', 'dataUrl', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && isValidId(data.bookingId)
+        && data.title is string && data.title.size() <= 120
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 30
+        && data.dataUrl.size() <= 750000
+        && (
+          data.dataUrl[0:23] == 'data:image/jpeg;base64,' ||
+          data.dataUrl[0:22] == 'data:image/jpg;base64,' ||
+          data.dataUrl[0:22] == 'data:image/png;base64,' ||
+          data.dataUrl[0:23] == 'data:image/webp;base64,'
+        )
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidSupplier(data) {
       return data.keys().hasAll([
           'id', 'ownerId', 'name', 'city', 'area', 'specialties',
@@ -1200,6 +1224,26 @@ service cloud.firestore {
       allow delete: if isApprovedDoctorOrAdmin()
         && isValidId(doctorId)
         && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Persistent Private Diagnostic X-Ray Assets Collection (Scoped by Clinic Membership)
+    match /xrayAssets/{xrayId} {
+      allow get: if isVerifiedUser()
+        && isValidId(xrayId)
+        && (resource == null || isClinicMember(existing().ownerId) || isAdmin());
+      allow list: if isVerifiedUser()
+        && (isClinicMember(existing().ownerId) || isBootstrappedAdmin());
+      allow create: if isApprovedDoctorOrAdmin()
+        && isValidId(xrayId)
+        && isValidXrayAsset(incoming())
+        && incoming().id == xrayId
+        && (isClinicMember(incoming().ownerId) || isBootstrappedAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if false;
+      allow delete: if isApprovedDoctorOrAdmin()
+        && isValidId(xrayId)
+        && (isClinicMember(existing().ownerId) || isAdmin());
     }
   }
 }

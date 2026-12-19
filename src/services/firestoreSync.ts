@@ -3733,3 +3733,96 @@ export async function deleteFirestorePatientSpecialtyFile(fileId: string): Promi
   }
 }
 
+export const XRAY_ASSET_PREFIX = 'firestore-xray:';
+const xrayAssetCache = new Map<string, string>();
+const xrayAssetInFlight = new Map<string, Promise<string | null>>();
+
+export function primeXrayAssetCache(xrayId: string, dataUrl: string): void {
+  const safeId = sanitizeId(xrayId);
+  if (safeId && dataUrl) {
+    xrayAssetCache.set(safeId, dataUrl);
+  }
+}
+
+export function getCachedXrayAssetDataUrl(xrayId: string): string | undefined {
+  const safeId = sanitizeId(xrayId);
+  return xrayAssetCache.get(safeId);
+}
+
+export async function saveFirestoreXrayAsset(payload: {
+  id: string;
+  ownerId: string;
+  bookingId: string;
+  title: string;
+  dataUrl: string;
+}): Promise<string> {
+  const safeId = sanitizeId(payload.id);
+  const safeOwnerId = sanitizeId(payload.ownerId);
+  const safeBookingId = sanitizeId(payload.bookingId);
+  const safeTitle = clip(payload.title, 120, 'صورة أشعة');
+  const cleanDataUrl = payload.dataUrl.trim();
+  if (!safeId || !safeOwnerId || !safeBookingId) {
+    throw new Error('تعذر حفظ صورة الأشعة بسبب نقص بيانات الزيارة.');
+  }
+  if (cleanDataUrl.length < 30 || cleanDataUrl.length > 750000) {
+    throw new Error('حجم صورة الأشعة بعد الضغط يتجاوز الحد المسموح به للحفظ الدائم.');
+  }
+  try {
+    await setDoc(doc(db, 'xrayAssets', safeId), {
+      id: safeId,
+      ownerId: safeOwnerId,
+      bookingId: safeBookingId,
+      title: safeTitle,
+      dataUrl: cleanDataUrl,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    xrayAssetCache.set(safeId, cleanDataUrl);
+    return `${XRAY_ASSET_PREFIX}${safeId}`;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `xrayAssets/${safeId}`);
+  }
+}
+
+export async function getFirestoreXrayAssetDataUrl(xrayId: string): Promise<string | null> {
+  const safeId = sanitizeId(xrayId);
+  if (!safeId) return null;
+  const cached = xrayAssetCache.get(safeId);
+  if (cached) return cached;
+
+  const existingPromise = xrayAssetInFlight.get(safeId);
+  if (existingPromise) return existingPromise;
+
+  const promise = (async () => {
+    try {
+      const snap = await getDoc(doc(db, 'xrayAssets', safeId));
+      if (!snap.exists()) return null;
+      const dataUrl = snap.data()?.dataUrl;
+      if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
+        xrayAssetCache.set(safeId, dataUrl);
+        return dataUrl;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      xrayAssetInFlight.delete(safeId);
+    }
+  })();
+
+  xrayAssetInFlight.set(safeId, promise);
+  return promise;
+}
+
+export async function deleteFirestoreXrayAsset(xrayId: string): Promise<void> {
+  const safeId = sanitizeId(xrayId);
+  if (!safeId) return;
+  xrayAssetCache.delete(safeId);
+  try {
+    await deleteDoc(doc(db, 'xrayAssets', safeId));
+  } catch {
+    // Ignore cleanup errors if the asset was already removed
+  }
+}
+
+

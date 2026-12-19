@@ -1541,6 +1541,49 @@
         "end": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^[0-2][0-9]:[0-5][0-9]$" }
       },
       "required": ["enabled", "start", "end"]
+    },
+    "XrayAsset": {
+      "title": "XrayAsset",
+      "description": "Persistent private diagnostic X-ray image payload stored separately from booking documents, scoped by clinic ownerId",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookingId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 750000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "bookingId", "title", "dataUrl", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1611,6 +1654,10 @@
     "/serviceReviews/{reviewId}": {
       "schema": { "$ref": "#/entities/ServiceReview" },
       "description": "Doctor ratings and experience reviews for suppliers, labs, and maintenance companies"
+    },
+    "/xrayAssets/{xrayId}": {
+      "schema": { "$ref": "#/entities/XrayAsset" },
+      "description": "Persistent private diagnostic X-ray image assets scoped by clinic ownerId"
     }
   }
 }

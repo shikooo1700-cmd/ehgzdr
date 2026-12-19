@@ -2909,6 +2909,8 @@ export default function App() {
                       clinicDoctors={clinicDoctors}
                       currentDoctorName={authUser?.fullName}
                       currentDoctorSpecialty={authUser?.specialty}
+                      isFirebaseSession={Boolean(firebaseUser)}
+                      clinicOwnerId={effectiveClinicOwnerId || firebaseUser?.uid}
                       searchQuery={globalSearch}
                       initialPatientKey={selectedPatientKey}
                       onBookFollowUp={(prefill) => {
