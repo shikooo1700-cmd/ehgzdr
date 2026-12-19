@@ -22,7 +22,7 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { INITIAL_WORKSPACE_DATA } from '../data/seedData.ts';
-import { db, handleFirestoreError, OperationType } from '../firebase.ts';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase.ts';
 import type {
   AccountApprovalStatus,
   AuthUser,
@@ -1291,13 +1291,106 @@ export async function updateFirestoreUserProfile(
         }
 
         if (existingData) {
+          const currentAuth = auth.currentUser;
+          const payloadIssues: string[] = [];
+          const checkStr = (k: string, min: number, max: number) => {
+            if (!(k in payload)) return;
+            const v = payload[k];
+            if (typeof v !== 'string') payloadIssues.push(`${k}:notStr`);
+            else if (v.length < min || v.length > max) payloadIssues.push(`${k}:len=${v.length}`);
+          };
+          checkStr('displayName', 1, 120);
+          checkStr('entityName', 0, 140);
+          checkStr('phone', 0, 30);
+          checkStr('clinicAddress', 0, 200);
+          checkStr('workingDays', 0, 100);
+          checkStr('workingHours', 0, 100);
+          checkStr('specialty', 1, 100);
+          if ('consultationFee' in payload) {
+            const fee = payload.consultationFee;
+            if (typeof fee !== 'number' || !Number.isFinite(fee) || fee < 0 || fee > 100000) {
+              payloadIssues.push(`consultationFee:${String(fee)}`);
+            }
+          }
+          if ('clinicType' in payload && payload.clinicType !== 'single' && payload.clinicType !== 'polyclinic') {
+            payloadIssues.push(`clinicType:${String(payload.clinicType)}`);
+          }
+          let schedDiag = '';
+          if ('workingSchedule' in payload) {
+            const ws = payload.workingSchedule as Record<string, Record<string, unknown>> | undefined;
+            const expectedDays = ['sat', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri'];
+            if (!ws || typeof ws !== 'object') {
+              payloadIssues.push('workingSchedule:notObj');
+            } else {
+              const wsKeys = Object.keys(ws);
+              if (wsKeys.length !== 7 || !expectedDays.every((d) => wsKeys.includes(d))) {
+                payloadIssues.push(`workingSchedule:keys=[${wsKeys.join(',')}]`);
+              }
+              const parts: string[] = [];
+              for (const d of expectedDays) {
+                const day = ws[d];
+                if (!day || typeof day !== 'object') {
+                  payloadIssues.push(`ws.${d}:notObj`);
+                  continue;
+                }
+                const dk = Object.keys(day);
+                const s = day.start;
+                const e = day.end;
+                if (dk.length !== 3 || !dk.includes('enabled') || !dk.includes('start') || !dk.includes('end')) {
+                  payloadIssues.push(`ws.${d}:keys=[${dk.join(',')}]`);
+                }
+                if (typeof day.enabled !== 'boolean') payloadIssues.push(`ws.${d}.enabled`);
+                if (typeof s !== 'string' || !/^[0-2][0-9]:[0-5][0-9]$/.test(s)) {
+                  payloadIssues.push(`ws.${d}.start=${String(s)}`);
+                }
+                if (typeof e !== 'string' || !/^[0-2][0-9]:[0-5][0-9]$/.test(e)) {
+                  payloadIssues.push(`ws.${d}.end=${String(e)}`);
+                }
+                parts.push(`${d}:${day.enabled ? '1' : '0'}/${String(s)}-${String(e)}`);
+              }
+              schedDiag = `sched=[${parts.join(',')}]`;
+            }
+          }
+
+          let minWrite = 'skip';
+          if (currentAuth?.uid === uid && currentAuth.emailVerified) {
+            try {
+              await updateDoc(userDocRef, { updatedAt: serverTimestamp() });
+              minWrite = 'OK';
+            } catch {
+              minWrite = 'FAIL';
+            }
+          }
+
+          const lengths = [
+            'displayName' in payload ? `dn=${String(payload.displayName).length}` : '',
+            'entityName' in payload ? `en=${String(payload.entityName).length}` : '',
+            'phone' in payload ? `ph=${String(payload.phone).length}` : '',
+            'clinicAddress' in payload ? `ca=${String(payload.clinicAddress).length}` : '',
+            'workingDays' in payload ? `wd=${String(payload.workingDays).length}` : '',
+            'workingHours' in payload ? `wh=${String(payload.workingHours).length}` : '',
+            'specialty' in payload ? `sp=${String(payload.specialty).length}` : '',
+            'consultationFee' in payload ? `fee=${String(payload.consultationFee)}` : '',
+            'clinicType' in payload ? `ct=${String(payload.clinicType)}` : '',
+          ]
+            .filter(Boolean)
+            .join(',');
+
           const detail = [
             `role=${String(existingRole)}`,
             `status=${String(existingData.approvalStatus)}`,
+            `authMatch=${currentAuth?.uid === uid}`,
+            `verified=${Boolean(currentAuth?.emailVerified)}`,
+            `docUidMatch=${existingData.uid === uid}`,
+            `hasInv=${'invitedClinicOwnerId' in existingData}`,
+            `minWrite=${minWrite}`,
+            lengths ? `vals=[${lengths}]` : '',
+            schedDiag,
             extraKeys.length ? `extra=[${extraKeys.join(',')}]` : '',
             missingKeys.length ? `missing=[${missingKeys.join(',')}]` : '',
             invalidFields.length ? `invalid=[${invalidFields.join(',')}]` : '',
-            `sent=[${Object.keys(payload).join(',')}]`,
+            payloadIssues.length ? `pBad=[${payloadIssues.join(',')}]` : '',
+            `existingKeys=[${Object.keys(existingData).sort().join(',')}]`,
           ]
             .filter(Boolean)
             .join(' ');
