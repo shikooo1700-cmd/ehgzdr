@@ -20,6 +20,7 @@ import { CHAIRS_LIST, MEDICAL_SPECIALTIES } from '../data/seedData.ts';
 import type { AuthUser, ClinicDoctorMember, ClinicType } from '../types/dental.ts';
 import { parseNumericValue, sanitizeDecimalInput } from '../utils/numericInput.ts';
 import {
+  areWorkingSchedulesEqual,
   cloneSchedule,
   DEFAULT_WORKING_SCHEDULE,
   generateSlotsForRange,
@@ -1249,21 +1250,46 @@ export function DoctorProfileAndUpgradeModal({
                   </>
                 )}
 
-                <div className="flex items-center justify-end gap-2.5 pt-2">
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                  >
-                    إغلاق
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={saving}
-                    className="rounded-xl bg-blue-700 px-5 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap shrink-0"
-                  >
-                    {saving ? 'جاري الحفظ...' : 'حفظ بيانات العيادة'}
-                  </button>
+                {error && (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800">
+                    {error}
+                  </div>
+                )}
+                {savedMessage && (
+                  <div className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs font-semibold text-sky-800">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>{savedMessage}</span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2">
+                  <div className="text-[11px] font-medium text-slate-500">
+                    {!isInvitedMember &&
+                      !areWorkingSchedulesEqual(
+                        workingSchedule,
+                        currentUser.workingSchedule ?? DEFAULT_WORKING_SCHEDULE
+                      ) && (
+                        <span className="font-semibold text-amber-700">
+                          توجد تعديلات غير محفوظة على جدول مواعيد العمل
+                        </span>
+                      )}
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    >
+                      إغلاق
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="rounded-xl bg-blue-700 px-5 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap shrink-0"
+                    >
+                      {saving ? 'جاري الحفظ...' : 'حفظ بيانات العيادة'}
+                    </button>
+                  </div>
                 </div>
               </form>
             </div>

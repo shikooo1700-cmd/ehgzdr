@@ -1931,34 +1931,40 @@ export default function App() {
       prev
         ? {
             ...prev,
-            fullName: updates.displayName,
-            entityName: updates.entityName,
-            phone: updates.phone,
+            fullName: savedProfile.displayName ?? updates.displayName,
+            entityName: savedProfile.entityName ?? updates.entityName,
+            phone: savedProfile.phone ?? updates.phone,
             clinicAddress:
               prev.role === 'doctor' && !prev.invitedClinicOwnerId
-                ? (updates.clinicAddress !== undefined
-                    ? updates.clinicAddress || undefined
-                    : prev.clinicAddress)
+                ? (savedProfile.clinicAddress !== undefined
+                    ? savedProfile.clinicAddress || undefined
+                    : updates.clinicAddress !== undefined
+                      ? updates.clinicAddress || undefined
+                      : prev.clinicAddress)
                 : prev.clinicAddress,
             consultationFee:
               prev.role === 'doctor' && !prev.invitedClinicOwnerId
-                ? (updates.consultationFee ?? prev.consultationFee)
+                ? (savedProfile.consultationFee ?? updates.consultationFee ?? prev.consultationFee)
                 : prev.consultationFee,
             workingDays:
               prev.role === 'doctor' && !prev.invitedClinicOwnerId
-                ? (updates.workingDays !== undefined
-                    ? updates.workingDays || undefined
-                    : prev.workingDays)
+                ? (savedProfile.workingDays !== undefined
+                    ? savedProfile.workingDays || undefined
+                    : updates.workingDays !== undefined
+                      ? updates.workingDays || undefined
+                      : prev.workingDays)
                 : prev.workingDays,
             workingHours:
               prev.role === 'doctor' && !prev.invitedClinicOwnerId
-                ? (updates.workingHours !== undefined
-                    ? updates.workingHours || undefined
-                    : prev.workingHours)
+                ? (savedProfile.workingHours !== undefined
+                    ? savedProfile.workingHours || undefined
+                    : updates.workingHours !== undefined
+                      ? updates.workingHours || undefined
+                      : prev.workingHours)
                 : prev.workingHours,
             workingSchedule:
               prev.role === 'doctor' && !prev.invitedClinicOwnerId
-                ? (updates.workingSchedule ?? prev.workingSchedule)
+                ? (savedProfile.workingSchedule ?? updates.workingSchedule ?? prev.workingSchedule)
                 : prev.workingSchedule,
             clinicType:
               prev.role === 'doctor' ? (updates.clinicType ?? prev.clinicType) : prev.clinicType,

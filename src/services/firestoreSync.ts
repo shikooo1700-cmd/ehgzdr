@@ -5,6 +5,7 @@ import {
   doc,
   getCountFromServer,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   onSnapshot,
@@ -461,7 +462,12 @@ export async function ensureUserProfiles(
   let workspaceSeeded = isBootstrapAdmin;
 
   try {
-    const existingUser = await getDoc(userDocRef);
+    let existingUser;
+    try {
+      existingUser = await getDocFromServer(userDocRef);
+    } catch {
+      existingUser = await getDoc(userDocRef);
+    }
     if (!existingUser.exists()) {
       const payload: Record<string, unknown> = {
         uid: user.uid,
