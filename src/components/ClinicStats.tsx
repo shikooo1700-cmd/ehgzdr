@@ -21,6 +21,7 @@ import {
   YAxis,
 } from 'recharts';
 import { useCurrentDateIso } from '../utils/dateSync.ts';
+import { parseNumericValue, sanitizeDecimalInput } from '../utils/numericInput.ts';
 import type {
   AuthUser,
   ClinicExpense,
@@ -332,8 +333,8 @@ export function ClinicStats({
 
   async function handleAddExpense(e: FormEvent) {
     e.preventDefault();
-    const parsedAmount = Number(expenseAmount);
-    if (!expenseTitle.trim() || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+    const parsedAmount = parseNumericValue(expenseAmount);
+    if (!expenseTitle.trim() || parsedAmount === undefined || parsedAmount <= 0) {
       return;
     }
     const targetDate = expenseDate || `${selectedMonthIso}-01`;
@@ -508,14 +509,15 @@ export function ClinicStats({
                 المبلغ (ج.م)
               </label>
               <input
-                type="number"
+                type="text"
+                inputMode="decimal"
+                dir="ltr"
+                autoComplete="off"
                 required
-                min={1}
-                step="any"
                 value={expenseAmount}
-                onChange={(e) => setExpenseAmount(e.target.value)}
+                onChange={(e) => setExpenseAmount(sanitizeDecimalInput(e.target.value))}
                 placeholder="0"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
               />
             </div>
 

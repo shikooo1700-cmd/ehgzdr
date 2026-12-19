@@ -126,12 +126,16 @@ service cloud.firestore {
     // Validation Blueprints (Static only: no existing(), diff(), get(), or exists())
     function isValidUserDoc(data) {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'approvalStatus', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'entityName', 'phone', 'role', 'clinicType', 'specialty', 'targetSpecialty', 'companyType', 'invitedClinicOwnerId', 'invitedClinicName', 'approvalStatus', 'rejectionReason', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'entityName', 'phone', 'clinicAddress', 'consultationFee', 'workingDays', 'workingHours', 'role', 'clinicType', 'specialty', 'targetSpecialty', 'companyType', 'invitedClinicOwnerId', 'invitedClinicName', 'approvalStatus', 'rejectionReason', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && (data.uid == request.auth.uid || isBootstrappedAdmin())
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && (!('entityName' in data) || (data.entityName is string && data.entityName.size() <= 140))
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && (!('clinicAddress' in data) || (data.role == 'doctor' && data.clinicAddress is string && data.clinicAddress.size() <= 200))
+        && (!('consultationFee' in data) || (data.role == 'doctor' && data.consultationFee is number && data.consultationFee >= 0 && data.consultationFee <= 100000))
+        && (!('workingDays' in data) || (data.role == 'doctor' && data.workingDays is string && data.workingDays.size() <= 100))
+        && (!('workingHours' in data) || (data.role == 'doctor' && data.workingHours is string && data.workingHours.size() <= 100))
         && data.role in ['doctor', 'supplier', 'lab', 'maintenance', 'company', 'admin']
         && (!('clinicType' in data) || (data.role == 'doctor' && data.clinicType in ['single', 'polyclinic']))
         && (!('specialty' in data) || (data.role == 'doctor' && data.specialty is string && data.specialty.size() >= 1 && data.specialty.size() <= 100))
@@ -567,9 +571,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'clinicDoctorId', 'fullLabel', 'name', 'title', 'specialty',
-          'clinicName', 'city', 'area', 'chairNumber', 'experienceYears', 'consultationFee',
-          'rating', 'reviewCount', 'workingDays', 'workingHours', 'qualifications',
-          'bio', 'verified', 'createdAt', 'updatedAt'
+          'clinicName', 'city', 'area', 'clinicAddress', 'clinicPhone', 'chairNumber',
+          'experienceYears', 'consultationFee', 'rating', 'reviewCount', 'workingDays',
+          'workingHours', 'qualifications', 'bio', 'verified', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.ownerId)
@@ -581,6 +585,8 @@ service cloud.firestore {
         && data.clinicName is string && data.clinicName.size() >= 1 && data.clinicName.size() <= 140
         && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
         && data.area is string && data.area.size() >= 1 && data.area.size() <= 80
+        && (!('clinicAddress' in data) || (data.clinicAddress is string && data.clinicAddress.size() <= 200))
+        && (!('clinicPhone' in data) || (data.clinicPhone is string && data.clinicPhone.size() <= 30))
         && data.chairNumber is string && data.chairNumber.size() >= 1 && data.chairNumber.size() <= 60
         && data.experienceYears is number && data.experienceYears >= 0 && data.experienceYears <= 70
         && data.consultationFee is number && data.consultationFee >= 0 && data.consultationFee <= 100000
@@ -622,8 +628,9 @@ service cloud.firestore {
         && (isAdmin() || (
           request.auth.uid == userId
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'displayName', 'entityName', 'phone', 'clinicType', 'specialty',
-            'targetSpecialty', 'companyType', 'invitedClinicOwnerId', 'invitedClinicName', 'updatedAt'
+            'displayName', 'entityName', 'phone', 'clinicAddress', 'consultationFee',
+            'workingDays', 'workingHours', 'clinicType', 'specialty', 'targetSpecialty',
+            'companyType', 'invitedClinicOwnerId', 'invitedClinicName', 'updatedAt'
           ])
           && (!('invitedClinicOwnerId' in incoming()) || (
             incoming().role == 'doctor'
@@ -1153,8 +1160,9 @@ service cloud.firestore {
           isOwner(existing().ownerId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'fullLabel', 'name', 'title', 'specialty', 'clinicName', 'city', 'area',
-            'chairNumber', 'experienceYears', 'consultationFee', 'workingDays',
-            'workingHours', 'qualifications', 'bio', 'verified', 'updatedAt'
+            'clinicAddress', 'clinicPhone', 'chairNumber', 'experienceYears',
+            'consultationFee', 'workingDays', 'workingHours', 'qualifications', 'bio',
+            'verified', 'updatedAt'
           ])
         ))
         && incoming().id == existing().id

@@ -28,6 +28,11 @@ import {
 import { resolveXrayUrl } from '../assets/media.ts';
 import { MEDICAL_SPECIALTIES } from '../data/seedData.ts';
 import { useCurrentDateIso } from '../utils/dateSync.ts';
+import {
+  parseNumericValue,
+  sanitizeDecimalInput,
+  sanitizeIntegerInput,
+} from '../utils/numericInput.ts';
 import type {
   BloodType,
   BookingStatus,
@@ -1024,10 +1029,10 @@ export function PatientOverview({
       setGeneralProfileError('يُرجى إدخال اسم المريض ورقم الهاتف.');
       return;
     }
-    const parsedAge = gpAge.trim() ? Number(gpAge.trim()) : undefined;
+    const parsedAge = gpAge.trim() ? parseNumericValue(gpAge) : undefined;
     if (
-      parsedAge !== undefined &&
-      (Number.isNaN(parsedAge) || parsedAge < 0 || parsedAge > 120)
+      gpAge.trim() &&
+      (parsedAge === undefined || parsedAge < 0 || parsedAge > 120)
     ) {
       setGeneralProfileError('يُرجى إدخال عمر صحيح بين 0 و 120 سنة.');
       return;
@@ -1093,10 +1098,10 @@ export function PatientOverview({
       setNpError('يُرجى إدخال اسم المريض ورقم الهاتف.');
       return;
     }
-    const parsedAge = npAge.trim() ? Number(npAge.trim()) : undefined;
+    const parsedAge = npAge.trim() ? parseNumericValue(npAge) : undefined;
     if (
-      parsedAge !== undefined &&
-      (Number.isNaN(parsedAge) || parsedAge < 0 || parsedAge > 120)
+      npAge.trim() &&
+      (parsedAge === undefined || parsedAge < 0 || parsedAge > 120)
     ) {
       setNpError('يُرجى إدخال عمر صحيح بين 0 و 120 سنة.');
       return;
@@ -1335,8 +1340,8 @@ export function PatientOverview({
   }
 
   async function savePaymentEdit(booking: PatientBooking) {
-    const parsedCost = Math.max(0, Number(costInput) || 0);
-    const parsedPaid = Math.max(0, Math.min(parsedCost, Number(paymentInput) || 0));
+    const parsedCost = Math.max(0, parseNumericValue(costInput) ?? 0);
+    const parsedPaid = Math.max(0, Math.min(parsedCost, parseNumericValue(paymentInput) ?? 0));
     setSavingPayment(true);
     try {
       await onUpdateBookingPayment(booking.id, {
@@ -2442,11 +2447,12 @@ export function PatientOverview({
                             السن (سنة)
                           </label>
                           <input
-                            type="number"
-                            min={0}
-                            max={120}
+                            type="text"
+                            inputMode="numeric"
+                            dir="ltr"
+                            autoComplete="off"
                             value={gpAge}
-                            onChange={(e) => setGpAge(e.target.value)}
+                            onChange={(e) => setGpAge(sanitizeIntegerInput(e.target.value))}
                             placeholder="مثال: 34"
                             className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
                           />
@@ -4240,12 +4246,14 @@ export function PatientOverview({
                                 <td className="px-4 py-3 font-mono tabular-nums text-slate-900 whitespace-nowrap">
                                   {isEditing ? (
                                     <input
-                                      type="number"
-                                      min={0}
+                                      type="text"
+                                      inputMode="decimal"
+                                      dir="ltr"
+                                      autoComplete="off"
                                       value={costInput}
-                                      onChange={(e) => setCostInput(e.target.value)}
+                                      onChange={(e) => setCostInput(sanitizeDecimalInput(e.target.value))}
                                       aria-label="تعديل تكلفة العلاج"
-                                      className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-right font-mono text-xs tabular-nums outline-none focus:border-blue-600"
+                                      className="w-24 rounded-lg border border-slate-300 px-2 py-1 text-right font-mono text-xs tabular-nums outline-none focus:border-blue-600"
                                     />
                                   ) : (
                                     formatEgp(item.status === 'ملغي' ? 0 : cost)
@@ -4254,12 +4262,14 @@ export function PatientOverview({
                                 <td className="px-4 py-3 font-mono tabular-nums text-sky-700 whitespace-nowrap">
                                   {isEditing ? (
                                     <input
-                                      type="number"
-                                      min={0}
+                                      type="text"
+                                      inputMode="decimal"
+                                      dir="ltr"
+                                      autoComplete="off"
                                       value={paymentInput}
-                                      onChange={(e) => setPaymentInput(e.target.value)}
+                                      onChange={(e) => setPaymentInput(sanitizeDecimalInput(e.target.value))}
                                       aria-label="تعديل المبلغ المدفوع"
-                                      className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-right font-mono text-xs tabular-nums outline-none focus:border-blue-600"
+                                      className="w-24 rounded-lg border border-slate-300 px-2 py-1 text-right font-mono text-xs tabular-nums outline-none focus:border-blue-600"
                                     />
                                   ) : (
                                     formatEgp(item.status === 'ملغي' ? 0 : paid)
@@ -4421,11 +4431,12 @@ export function PatientOverview({
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">السن</label>
                   <input
-                    type="number"
-                    min={0}
-                    max={120}
+                    type="text"
+                    inputMode="numeric"
+                    dir="ltr"
+                    autoComplete="off"
                     value={npAge}
-                    onChange={(e) => setNpAge(e.target.value)}
+                    onChange={(e) => setNpAge(sanitizeIntegerInput(e.target.value))}
                     placeholder="مثال: 32"
                     className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
                   />

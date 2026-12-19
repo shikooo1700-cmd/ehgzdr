@@ -24,6 +24,27 @@
           "type": "string",
           "maxLength": 30
         },
+        "clinicAddress": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Public clinic street address entered by the clinic owner"
+        },
+        "consultationFee": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000,
+          "description": "Clinic consultation fee in EGP"
+        },
+        "workingDays": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Clinic working days (e.g. السبت — الخميس)"
+        },
+        "workingHours": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Clinic working hours (e.g. 10:00 ص — 08:00 م)"
+        },
         "role": {
           "type": "string",
           "enum": ["doctor", "supplier", "lab", "maintenance", "company", "admin"]
@@ -1391,6 +1412,16 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 80
+        },
+        "clinicAddress": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Public clinic street address for patient visits"
+        },
+        "clinicPhone": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Public clinic reception phone number for patient inquiries and booking"
         },
         "chairNumber": {
           "type": "string",

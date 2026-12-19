@@ -294,6 +294,10 @@ export interface AuthUser {
   entityName: string;
   email: string;
   phone: string;
+  clinicAddress?: string;
+  consultationFee?: number;
+  workingDays?: string;
+  workingHours?: string;
   clinicType?: ClinicType;
   specialty?: string;
   targetSpecialty?: string;
@@ -330,6 +334,7 @@ export interface DoctorProfile {
   clinicName?: string;
   city: string;
   area: string;
+  clinicAddress?: string;
   chairNumber: string;
   experienceYears: number;
   consultationFee: number;

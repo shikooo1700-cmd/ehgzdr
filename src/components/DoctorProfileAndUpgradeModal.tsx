@@ -1,8 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
+  Banknote,
   Building2,
   CheckCircle2,
+  Clock,
   Mail,
+  MapPin,
   Pencil,
   Phone,
   Plus,
@@ -15,6 +18,7 @@ import {
 } from 'lucide-react';
 import { CHAIRS_LIST, MEDICAL_SPECIALTIES } from '../data/seedData.ts';
 import type { AuthUser, ClinicDoctorMember, ClinicType } from '../types/dental.ts';
+import { parseNumericValue, sanitizeDecimalInput } from '../utils/numericInput.ts';
 
 export type ProfileOrUpgradeMode = 'profile' | 'upgrade';
 
@@ -35,6 +39,10 @@ interface DoctorProfileAndUpgradeModalProps {
     displayName: string;
     entityName: string;
     phone: string;
+    clinicAddress?: string;
+    consultationFee?: number;
+    workingDays?: string;
+    workingHours?: string;
     clinicType?: ClinicType;
     specialty?: string;
   }) => Promise<void>;
@@ -96,6 +104,12 @@ export function DoctorProfileAndUpgradeModal({
   const [fullName, setFullName] = useState(currentUser.fullName);
   const [entityName, setEntityName] = useState(currentUser.entityName);
   const [phone, setPhone] = useState(currentUser.phone);
+  const [clinicAddress, setClinicAddress] = useState(currentUser.clinicAddress || '');
+  const [consultationFee, setConsultationFee] = useState(
+    currentUser.consultationFee !== undefined ? String(currentUser.consultationFee) : ''
+  );
+  const [workingDays, setWorkingDays] = useState(currentUser.workingDays || '');
+  const [workingHours, setWorkingHours] = useState(currentUser.workingHours || '');
   const [clinicType, setClinicType] = useState<ClinicType>(
     currentUser.clinicType || 'single'
   );
@@ -134,6 +148,12 @@ export function DoctorProfileAndUpgradeModal({
       setFullName(currentUser.fullName);
       setEntityName(currentUser.entityName);
       setPhone(currentUser.phone);
+      setClinicAddress(currentUser.clinicAddress || '');
+      setConsultationFee(
+        currentUser.consultationFee !== undefined ? String(currentUser.consultationFee) : ''
+      );
+      setWorkingDays(currentUser.workingDays || '');
+      setWorkingHours(currentUser.workingHours || '');
       setClinicType(currentUser.clinicType || 'single');
       if (!currentUser.specialty) {
         setSpecialtyChoice(MEDICAL_SPECIALTIES[0]);
@@ -300,6 +320,15 @@ export function DoctorProfileAndUpgradeModal({
       setError('يرجى تحديد التخصص الطبي أو كتابته.');
       return;
     }
+    let parsedFee: number | undefined;
+    if (!isInvitedMember && consultationFee.trim() !== '') {
+      const candidate = parseNumericValue(consultationFee);
+      if (candidate === undefined || candidate < 0 || candidate > 100000) {
+        setError('يرجى إدخال سعر كشف صحيح بين 0 و 100,000 ج.م.');
+        return;
+      }
+      parsedFee = Math.round(candidate * 100) / 100;
+    }
     setError('');
     setSavedMessage('');
     setSaving(true);
@@ -308,10 +337,18 @@ export function DoctorProfileAndUpgradeModal({
         displayName: fullName.trim(),
         entityName: isInvitedMember ? currentUser.entityName : entityName.trim(),
         phone: phone.trim(),
-        ...(isInvitedMember ? {} : { clinicType }),
+        ...(isInvitedMember
+          ? {}
+          : {
+              clinicType,
+              clinicAddress: clinicAddress.trim(),
+              ...(parsedFee !== undefined ? { consultationFee: parsedFee } : {}),
+              workingDays: workingDays.trim(),
+              workingHours: workingHours.trim(),
+            }),
         specialty: resolvedSpecialty,
       });
-      setSavedMessage('تم حفظ بيانات ملف العيادة والتخصص بنجاح.');
+      setSavedMessage('تم حفظ بيانات ملف العيادة بنجاح.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر حفظ التعديلات.');
     } finally {
@@ -481,6 +518,34 @@ export function DoctorProfileAndUpgradeModal({
                     {clinicDoctors.length > 0
                       ? `${totalDoctorsCount} أطباء (مدير العيادة + ${clinicDoctors.length} مضافين)`
                       : 'طبيب واحد حتى الآن'}
+                  </span>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2">
+                  <span>عنوان العيادة</span>
+                  <span className="font-medium text-slate-800">
+                    {currentUser.clinicAddress || 'غير محدد'}
+                  </span>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2">
+                  <span>رقم هاتف العيادة</span>
+                  <span className="font-mono font-semibold tabular-nums text-slate-800" dir="ltr">
+                    {currentUser.phone || '—'}
+                  </span>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2">
+                  <span>سعر الكشف</span>
+                  <span className="font-mono font-semibold tabular-nums text-blue-800">
+                    {currentUser.consultationFee !== undefined
+                      ? `${currentUser.consultationFee} ج.م`
+                      : 'غير محدد'}
+                  </span>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2">
+                  <span>مواعيد العمل</span>
+                  <span className="font-medium text-slate-800">
+                    {currentUser.workingDays || currentUser.workingHours
+                      ? [currentUser.workingDays, currentUser.workingHours].filter(Boolean).join(' · ')
+                      : 'غير محددة'}
                   </span>
                 </div>
               </div>
@@ -931,6 +996,95 @@ export function DoctorProfileAndUpgradeModal({
                     />
                   </div>
                 </div>
+
+                {!isInvitedMember && (
+                  <>
+                    <div>
+                      <label
+                        htmlFor="profile-clinic-address"
+                        className="mb-1.5 block text-xs font-semibold text-slate-700"
+                      >
+                        عنوان العيادة
+                      </label>
+                      <div className="relative">
+                        <MapPin className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                        <input
+                          id="profile-clinic-address"
+                          type="text"
+                          value={clinicAddress}
+                          onChange={(e) => setClinicAddress(e.target.value)}
+                          maxLength={200}
+                          placeholder="مثال: 15 شارع التحرير، الدور الثالث، وسط البلد، القاهرة"
+                          className="w-full rounded-xl border border-slate-300 py-2.5 pr-10 pl-3.5 text-sm text-slate-900 outline-none focus:border-blue-600"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor="profile-consultation-fee"
+                          className="mb-1.5 block text-xs font-semibold text-slate-700"
+                        >
+                          سعر الكشف (ج.م)
+                        </label>
+                        <div className="relative">
+                          <Banknote className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                          <input
+                            id="profile-consultation-fee"
+                            type="text"
+                            inputMode="decimal"
+                            dir="ltr"
+                            autoComplete="off"
+                            value={consultationFee}
+                            onChange={(e) => setConsultationFee(sanitizeDecimalInput(e.target.value))}
+                            placeholder="مثال: 350"
+                            className="w-full rounded-xl border border-slate-300 py-2.5 pr-10 pl-3.5 text-right font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="profile-working-days"
+                          className="mb-1.5 block text-xs font-semibold text-slate-700"
+                        >
+                          أيام العمل
+                        </label>
+                        <input
+                          id="profile-working-days"
+                          type="text"
+                          value={workingDays}
+                          onChange={(e) => setWorkingDays(e.target.value)}
+                          maxLength={100}
+                          placeholder="مثال: السبت — الخميس"
+                          className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-600"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="profile-working-hours"
+                        className="mb-1.5 block text-xs font-semibold text-slate-700"
+                      >
+                        مواعيد / ساعات العمل
+                      </label>
+                      <div className="relative">
+                        <Clock className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                        <input
+                          id="profile-working-hours"
+                          type="text"
+                          value={workingHours}
+                          onChange={(e) => setWorkingHours(e.target.value)}
+                          maxLength={100}
+                          placeholder="مثال: 10:00 ص — 08:00 م"
+                          className="w-full rounded-xl border border-slate-300 py-2.5 pr-10 pl-3.5 text-sm text-slate-900 outline-none focus:border-blue-600"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
 
                 <div className="flex items-center justify-end gap-2.5 pt-2">
                   <button

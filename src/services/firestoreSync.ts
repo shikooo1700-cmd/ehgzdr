@@ -267,6 +267,24 @@ function mapDocToAuthUser(d: QueryDocumentSnapshot<DocumentData>): AuthUser {
     data.invitedClinicName.trim()
       ? data.invitedClinicName.trim()
       : undefined;
+  const clinicAddress =
+    role === 'doctor' && typeof data.clinicAddress === 'string' && data.clinicAddress.trim()
+      ? data.clinicAddress.trim()
+      : undefined;
+  const consultationFee =
+    role === 'doctor' &&
+    typeof data.consultationFee === 'number' &&
+    Number.isFinite(data.consultationFee)
+      ? Math.max(0, Math.min(100000, data.consultationFee))
+      : undefined;
+  const workingDays =
+    role === 'doctor' && typeof data.workingDays === 'string' && data.workingDays.trim()
+      ? data.workingDays.trim()
+      : undefined;
+  const workingHours =
+    role === 'doctor' && typeof data.workingHours === 'string' && data.workingHours.trim()
+      ? data.workingHours.trim()
+      : undefined;
   return {
     id: String(data.uid || d.id),
     role,
@@ -280,6 +298,10 @@ function mapDocToAuthUser(d: QueryDocumentSnapshot<DocumentData>): AuthUser {
     entityName: String(data.entityName || 'عيادة مسجلة عبر Google'),
     email: '',
     phone: String(data.phone || ''),
+    clinicAddress,
+    consultationFee,
+    workingDays,
+    workingHours,
     approvalStatus: (data.approvalStatus as AccountApprovalStatus) || 'pending',
     rejectionReason: typeof data.rejectionReason === 'string' ? data.rejectionReason : undefined,
     createdAt: toIsoTimestamp(data.createdAt),
@@ -321,6 +343,10 @@ export interface FirestoreApprovalResult {
   invitedClinicName?: string;
   entityName?: string;
   phone?: string;
+  clinicAddress?: string;
+  consultationFee?: number;
+  workingDays?: string;
+  workingHours?: string;
   rejectionReason?: string;
   workspaceSeeded?: boolean;
 }
@@ -415,6 +441,10 @@ export async function ensureUserProfiles(
   let resolvedDisplayName = fallbackDisplayName;
   let resolvedEntityName = isBootstrapAdmin ? 'إدارة منصة احجز' : requestedEntity;
   let resolvedPhone = requestedPhone;
+  let resolvedClinicAddress: string | undefined;
+  let resolvedConsultationFee: number | undefined;
+  let resolvedWorkingDays: string | undefined;
+  let resolvedWorkingHours: string | undefined;
   let resolvedInvitedClinicOwnerId: string | undefined;
   let resolvedInvitedClinicName: string | undefined;
   let rejectionReason: string | undefined;
@@ -492,6 +522,24 @@ export async function ensureUserProfiles(
           : resolvedEntityName;
       resolvedPhone =
         typeof data.phone === 'string' && data.phone.trim() ? data.phone.trim() : resolvedPhone;
+      resolvedClinicAddress =
+        resolvedRole === 'doctor' && typeof data.clinicAddress === 'string' && data.clinicAddress.trim()
+          ? data.clinicAddress.trim()
+          : undefined;
+      resolvedConsultationFee =
+        resolvedRole === 'doctor' &&
+        typeof data.consultationFee === 'number' &&
+        Number.isFinite(data.consultationFee)
+          ? Math.max(0, Math.min(100000, data.consultationFee))
+          : undefined;
+      resolvedWorkingDays =
+        resolvedRole === 'doctor' && typeof data.workingDays === 'string' && data.workingDays.trim()
+          ? data.workingDays.trim()
+          : undefined;
+      resolvedWorkingHours =
+        resolvedRole === 'doctor' && typeof data.workingHours === 'string' && data.workingHours.trim()
+          ? data.workingHours.trim()
+          : undefined;
       resolvedInvitedClinicOwnerId =
         resolvedRole === 'doctor' &&
         typeof data.invitedClinicOwnerId === 'string' &&
@@ -700,6 +748,10 @@ export async function ensureUserProfiles(
     invitedClinicName: resolvedInvitedClinicName,
     entityName: resolvedEntityName,
     phone: resolvedPhone,
+    clinicAddress: resolvedClinicAddress,
+    consultationFee: resolvedConsultationFee,
+    workingDays: resolvedWorkingDays,
+    workingHours: resolvedWorkingHours,
     rejectionReason,
     workspaceSeeded,
   };
@@ -882,6 +934,10 @@ export async function updateFirestoreUserProfile(
     displayName?: string;
     entityName?: string;
     phone?: string;
+    clinicAddress?: string;
+    consultationFee?: number;
+    workingDays?: string;
+    workingHours?: string;
     clinicType?: ClinicType;
     specialty?: string;
     targetSpecialty?: string;
@@ -891,6 +947,10 @@ export async function updateFirestoreUserProfile(
   displayName?: string;
   entityName?: string;
   phone?: string;
+  clinicAddress?: string;
+  consultationFee?: number;
+  workingDays?: string;
+  workingHours?: string;
   clinicType?: ClinicType;
   specialty?: string;
   targetSpecialty?: string;
@@ -905,6 +965,10 @@ export async function updateFirestoreUserProfile(
     displayName?: string;
     entityName?: string;
     phone?: string;
+    clinicAddress?: string;
+    consultationFee?: number;
+    workingDays?: string;
+    workingHours?: string;
     clinicType?: ClinicType;
     specialty?: string;
     targetSpecialty?: string;
@@ -925,6 +989,30 @@ export async function updateFirestoreUserProfile(
     const cleanPhone = clip(updates.phone, 30, '');
     payload.phone = cleanPhone;
     result.phone = cleanPhone;
+  }
+  if ((!updates.role || updates.role === 'doctor') && typeof updates.clinicAddress === 'string') {
+    const cleanAddress = clip(updates.clinicAddress, 200, '');
+    payload.clinicAddress = cleanAddress;
+    result.clinicAddress = cleanAddress;
+  }
+  if (
+    (!updates.role || updates.role === 'doctor') &&
+    typeof updates.consultationFee === 'number' &&
+    Number.isFinite(updates.consultationFee)
+  ) {
+    const cleanFee = Math.max(0, Math.min(100000, Math.round(updates.consultationFee * 100) / 100));
+    payload.consultationFee = cleanFee;
+    result.consultationFee = cleanFee;
+  }
+  if ((!updates.role || updates.role === 'doctor') && typeof updates.workingDays === 'string') {
+    const cleanDays = clip(updates.workingDays, 100, '');
+    payload.workingDays = cleanDays;
+    result.workingDays = cleanDays;
+  }
+  if ((!updates.role || updates.role === 'doctor') && typeof updates.workingHours === 'string') {
+    const cleanHours = clip(updates.workingHours, 100, '');
+    payload.workingHours = cleanHours;
+    result.workingHours = cleanHours;
   }
   if (
     (!updates.role || updates.role === 'doctor') &&
@@ -2807,6 +2895,12 @@ function mapDocToPublicDoctor(d: QueryDocumentSnapshot<DocumentData>): DoctorPro
   const specialty = String(data.specialty || 'أسنان');
   const clinicName =
     typeof data.clinicName === 'string' && data.clinicName.trim() ? data.clinicName.trim() : undefined;
+  const clinicAddress =
+    typeof data.clinicAddress === 'string' && data.clinicAddress.trim()
+      ? data.clinicAddress.trim()
+      : undefined;
+  const clinicPhone =
+    typeof data.clinicPhone === 'string' ? data.clinicPhone.trim() : '';
   return {
     id: String(data.id || d.id),
     ownerId: typeof data.ownerId === 'string' ? data.ownerId : undefined,
@@ -2817,6 +2911,7 @@ function mapDocToPublicDoctor(d: QueryDocumentSnapshot<DocumentData>): DoctorPro
     clinicName,
     city: String(data.city || 'القاهرة'),
     area: String(data.area || clinicName || 'العيادة الرئيسية'),
+    clinicAddress,
     chairNumber: String(data.chairNumber || 'عيادة 1'),
     experienceYears: typeof data.experienceYears === 'number' ? data.experienceYears : 5,
     consultationFee: typeof data.consultationFee === 'number' ? data.consultationFee : 350,
@@ -2827,7 +2922,7 @@ function mapDocToPublicDoctor(d: QueryDocumentSnapshot<DocumentData>): DoctorPro
     languages: ['العربية', 'الإنجليزية'],
     qualifications: String(data.qualifications || 'بكالوريوس الطب والجراحة'),
     bio: String(data.bio || 'رعاية طبية تشخيصية وعلاجية وفق أحدث المعايير المعتمدة.'),
-    phone: '',
+    phone: clinicPhone,
   };
 }
 
@@ -2853,12 +2948,53 @@ export function subscribePublicDoctors(
   );
 }
 
+export interface ClinicPublicDefaults {
+  clinicAddress?: string;
+  clinicPhone?: string;
+  consultationFee?: number;
+  workingDays?: string;
+  workingHours?: string;
+}
+
+function normalizeClinicPublicDefaults(input?: ClinicPublicDefaults): {
+  clinicAddress?: string;
+  clinicPhone?: string;
+  consultationFee?: number;
+  workingDays?: string;
+  workingHours?: string;
+} {
+  if (!input) return {};
+  return {
+    clinicAddress:
+      input.clinicAddress !== undefined ? clip(input.clinicAddress, 200, '') : undefined,
+    clinicPhone:
+      input.clinicPhone !== undefined ? clip(input.clinicPhone, 30, '') : undefined,
+    consultationFee:
+      typeof input.consultationFee === 'number' && Number.isFinite(input.consultationFee)
+        ? Math.max(0, Math.min(100000, Math.round(input.consultationFee * 100) / 100))
+        : undefined,
+    workingDays:
+      input.workingDays !== undefined && input.workingDays.trim()
+        ? clip(input.workingDays, 100)
+        : undefined,
+    workingHours:
+      input.workingHours !== undefined && input.workingHours.trim()
+        ? clip(input.workingHours, 100)
+        : undefined,
+  };
+}
+
 export async function ensureFirestorePublicDoctorEntry(
   uid: string,
   options: {
     fullName?: string;
     entityName?: string;
     specialty?: string;
+    clinicAddress?: string;
+    clinicPhone?: string;
+    consultationFee?: number;
+    workingDays?: string;
+    workingHours?: string;
     syncExisting?: boolean;
   }
 ): Promise<void> {
@@ -2870,6 +3006,7 @@ export async function ensureFirestorePublicDoctorEntry(
     specialty: options.specialty,
     clinicName: options.entityName,
   });
+  const clinicMeta = normalizeClinicPublicDefaults(options);
 
   let existingSnap;
   try {
@@ -2880,43 +3017,84 @@ export async function ensureFirestorePublicDoctorEntry(
 
   try {
     if (!existingSnap.exists()) {
-      await setDoc(docRef, {
+      const payload: Record<string, unknown> = {
         id: docId,
         ownerId: safeUid,
         ...fields,
         city: 'القاهرة',
-        area: clip(fields.clinicName, 80, 'العيادة الرئيسية'),
+        area: clip(clinicMeta.clinicAddress || fields.clinicName, 80, 'العيادة الرئيسية'),
         experienceYears: 5,
-        consultationFee: 350,
+        consultationFee: clinicMeta.consultationFee ?? 350,
         rating: 5,
         reviewCount: 0,
-        workingDays: 'السبت — الخميس',
-        workingHours: '10:00 ص — 08:00 م',
+        workingDays: clinicMeta.workingDays ?? 'السبت — الخميس',
+        workingHours: clinicMeta.workingHours ?? '10:00 ص — 08:00 م',
         verified: true,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (clinicMeta.clinicAddress !== undefined) {
+        payload.clinicAddress = clinicMeta.clinicAddress;
+      }
+      if (clinicMeta.clinicPhone !== undefined) {
+        payload.clinicPhone = clinicMeta.clinicPhone;
+      }
+      await setDoc(docRef, payload);
     } else {
       const prev = existingSnap.data();
+      const nextArea = clip(
+        clinicMeta.clinicAddress !== undefined
+          ? clinicMeta.clinicAddress || fields.clinicName
+          : String(prev?.clinicAddress || fields.clinicName),
+        80,
+        String(prev?.area || 'العيادة الرئيسية')
+      );
+      const needsClinicMetaSync =
+        (clinicMeta.clinicAddress !== undefined &&
+          (prev?.clinicAddress || '') !== clinicMeta.clinicAddress) ||
+        (clinicMeta.clinicPhone !== undefined &&
+          (prev?.clinicPhone || '') !== clinicMeta.clinicPhone) ||
+        (clinicMeta.consultationFee !== undefined &&
+          prev?.consultationFee !== clinicMeta.consultationFee) ||
+        (clinicMeta.workingDays !== undefined && prev?.workingDays !== clinicMeta.workingDays) ||
+        (clinicMeta.workingHours !== undefined && prev?.workingHours !== clinicMeta.workingHours);
       const needsSync =
         options.syncExisting ||
         prev?.verified !== true ||
         prev?.name !== fields.name ||
         prev?.specialty !== fields.specialty ||
-        prev?.clinicName !== fields.clinicName;
+        prev?.clinicName !== fields.clinicName ||
+        prev?.area !== nextArea ||
+        needsClinicMetaSync;
       if (needsSync) {
-        await updateDoc(docRef, {
+        const updatePayload: Record<string, unknown> = {
           fullLabel: fields.fullLabel,
           name: fields.name,
           title: fields.title,
           specialty: fields.specialty,
           clinicName: fields.clinicName,
-          area: clip(fields.clinicName, 80, String(prev?.area || 'العيادة الرئيسية')),
+          area: nextArea,
           qualifications: fields.qualifications,
           bio: fields.bio,
           verified: true,
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (clinicMeta.clinicAddress !== undefined) {
+          updatePayload.clinicAddress = clinicMeta.clinicAddress;
+        }
+        if (clinicMeta.clinicPhone !== undefined) {
+          updatePayload.clinicPhone = clinicMeta.clinicPhone;
+        }
+        if (clinicMeta.consultationFee !== undefined) {
+          updatePayload.consultationFee = clinicMeta.consultationFee;
+        }
+        if (clinicMeta.workingDays !== undefined) {
+          updatePayload.workingDays = clinicMeta.workingDays;
+        }
+        if (clinicMeta.workingHours !== undefined) {
+          updatePayload.workingHours = clinicMeta.workingHours;
+        }
+        await updateDoc(docRef, updatePayload);
       }
     }
   } catch {
@@ -2925,7 +3103,8 @@ export async function ensureFirestorePublicDoctorEntry(
 }
 
 export async function syncClinicDoctorToPublicDirectory(
-  member: Pick<ClinicDoctorMember, 'id' | 'clinicOwnerId' | 'clinicName' | 'name' | 'specialty' | 'chairNumber'>
+  member: Pick<ClinicDoctorMember, 'id' | 'clinicOwnerId' | 'clinicName' | 'name' | 'specialty' | 'chairNumber'>,
+  clinicDefaults?: ClinicPublicDefaults
 ): Promise<void> {
   const safeMemberId = sanitizeId(member.id);
   const safeOwnerId = sanitizeId(member.clinicOwnerId);
@@ -2937,6 +3116,7 @@ export async function syncClinicDoctorToPublicDirectory(
     clinicName: member.clinicName,
     chairNumber: member.chairNumber,
   });
+  const clinicMeta = normalizeClinicPublicDefaults(clinicDefaults);
 
   let existingSnap;
   try {
@@ -2947,45 +3127,86 @@ export async function syncClinicDoctorToPublicDirectory(
 
   try {
     if (!existingSnap.exists()) {
-      await setDoc(docRef, {
+      const payload: Record<string, unknown> = {
         id: docId,
         ownerId: safeOwnerId,
         clinicDoctorId: safeMemberId,
         ...fields,
         city: 'القاهرة',
-        area: clip(fields.clinicName, 80, 'العيادة الرئيسية'),
+        area: clip(clinicMeta.clinicAddress || fields.clinicName, 80, 'العيادة الرئيسية'),
         experienceYears: 5,
-        consultationFee: 350,
+        consultationFee: clinicMeta.consultationFee ?? 350,
         rating: 5,
         reviewCount: 0,
-        workingDays: 'السبت — الخميس',
-        workingHours: '10:00 ص — 08:00 م',
+        workingDays: clinicMeta.workingDays ?? 'السبت — الخميس',
+        workingHours: clinicMeta.workingHours ?? '10:00 ص — 08:00 م',
         verified: true,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (clinicMeta.clinicAddress !== undefined) {
+        payload.clinicAddress = clinicMeta.clinicAddress;
+      }
+      if (clinicMeta.clinicPhone !== undefined) {
+        payload.clinicPhone = clinicMeta.clinicPhone;
+      }
+      await setDoc(docRef, payload);
     } else {
       const prev = existingSnap.data();
+      const nextArea = clip(
+        clinicMeta.clinicAddress !== undefined
+          ? clinicMeta.clinicAddress || fields.clinicName
+          : String(prev?.clinicAddress || fields.clinicName),
+        80,
+        String(prev?.area || 'العيادة الرئيسية')
+      );
+      const needsClinicMetaSync =
+        (clinicMeta.clinicAddress !== undefined &&
+          (prev?.clinicAddress || '') !== clinicMeta.clinicAddress) ||
+        (clinicMeta.clinicPhone !== undefined &&
+          (prev?.clinicPhone || '') !== clinicMeta.clinicPhone) ||
+        (clinicMeta.consultationFee !== undefined &&
+          prev?.consultationFee !== clinicMeta.consultationFee) ||
+        (clinicMeta.workingDays !== undefined && prev?.workingDays !== clinicMeta.workingDays) ||
+        (clinicMeta.workingHours !== undefined && prev?.workingHours !== clinicMeta.workingHours);
       const needsSync =
         prev?.verified !== true ||
         prev?.name !== fields.name ||
         prev?.specialty !== fields.specialty ||
         prev?.clinicName !== fields.clinicName ||
-        prev?.chairNumber !== fields.chairNumber;
+        prev?.chairNumber !== fields.chairNumber ||
+        prev?.area !== nextArea ||
+        needsClinicMetaSync;
       if (needsSync) {
-        await updateDoc(docRef, {
+        const updatePayload: Record<string, unknown> = {
           fullLabel: fields.fullLabel,
           name: fields.name,
           title: fields.title,
           specialty: fields.specialty,
           clinicName: fields.clinicName,
-          area: clip(fields.clinicName, 80, String(prev?.area || 'العيادة الرئيسية')),
+          area: nextArea,
           chairNumber: fields.chairNumber,
           qualifications: fields.qualifications,
           bio: fields.bio,
           verified: true,
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (clinicMeta.clinicAddress !== undefined) {
+          updatePayload.clinicAddress = clinicMeta.clinicAddress;
+        }
+        if (clinicMeta.clinicPhone !== undefined) {
+          updatePayload.clinicPhone = clinicMeta.clinicPhone;
+        }
+        if (clinicMeta.consultationFee !== undefined) {
+          updatePayload.consultationFee = clinicMeta.consultationFee;
+        }
+        if (clinicMeta.workingDays !== undefined) {
+          updatePayload.workingDays = clinicMeta.workingDays;
+        }
+        if (clinicMeta.workingHours !== undefined) {
+          updatePayload.workingHours = clinicMeta.workingHours;
+        }
+        await updateDoc(docRef, updatePayload);
       }
     }
   } catch {

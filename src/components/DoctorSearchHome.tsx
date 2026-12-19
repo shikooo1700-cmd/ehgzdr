@@ -940,7 +940,7 @@ export function DoctorSearchHome({
                           <span aria-hidden="true">·</span>
                           <span className="inline-flex items-center gap-1">
                             <MapPin className="h-3.5 w-3.5 text-slate-400" />
-                            {doc.area}، {doc.city}
+                            {doc.clinicAddress || `${doc.area}، ${doc.city}`}
                           </span>
                           <span aria-hidden="true">·</span>
                           <span className="font-mono tabular-nums">
@@ -1109,7 +1109,7 @@ export function DoctorSearchHome({
                 <div className="px-4 py-3">
                   <p className="text-[11px] text-slate-500">موقع العيادة</p>
                   <p className="mt-1 text-xs font-semibold text-slate-900">
-                    {activeDoctorProfile.area} · {activeDoctorProfile.chairNumber}
+                    {activeDoctorProfile.clinicAddress || `${activeDoctorProfile.area} · ${activeDoctorProfile.chairNumber}`}
                   </p>
                 </div>
               </div>

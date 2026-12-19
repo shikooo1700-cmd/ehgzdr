@@ -426,24 +426,35 @@ export default function App() {
           specialty: cleanSpec,
           clinicName: m.clinicName,
           city: 'القاهرة',
-          area: m.clinicName || 'العيادة الرئيسية',
+          area: authUser.clinicAddress || m.clinicName || 'العيادة الرئيسية',
+          clinicAddress: authUser.clinicAddress,
           chairNumber: m.chairNumber || 'عيادة 1',
           experienceYears: 5,
-          consultationFee: 350,
+          consultationFee: authUser.consultationFee ?? 350,
           rating: 5,
           reviewCount: 0,
-          workingDays: 'السبت — الخميس',
-          workingHours: '10:00 ص — 08:00 م',
+          workingDays: authUser.workingDays || 'السبت — الخميس',
+          workingHours: authUser.workingHours || '10:00 ص — 08:00 م',
           languages: ['العربية', 'الإنجليزية'],
           qualifications: `${cleanSpec} · ${m.clinicName}`,
           bio: `رعاية طبية تشخيصية وعلاجية في تخصص ${cleanSpec} ضمن ${m.clinicName}.`,
-          phone: '',
+          phone: authUser.phone || '',
         });
       }
     }
 
     return merged;
-  }, [publicDoctors, workspace?.registeredDoctors, authUser?.role, clinicDoctors]);
+  }, [
+    publicDoctors,
+    workspace?.registeredDoctors,
+    authUser?.role,
+    authUser?.clinicAddress,
+    authUser?.consultationFee,
+    authUser?.workingDays,
+    authUser?.workingHours,
+    authUser?.phone,
+    clinicDoctors,
+  ]);
 
   const effectiveClinicOwnerId = useMemo(() => {
     if (!firebaseUser) return '';
@@ -722,16 +733,33 @@ export default function App() {
     return subscribeClinicDoctors(effectiveClinicOwnerId, (members) => {
       setClinicDoctors(members);
       if (!authUser.invitedClinicOwnerId) {
+        const clinicDefaults = {
+          clinicAddress: authUser.clinicAddress,
+          clinicPhone: authUser.phone,
+          consultationFee: authUser.consultationFee,
+          workingDays: authUser.workingDays,
+          workingHours: authUser.workingHours,
+        };
         for (const member of members) {
-          const syncKey = `${member.id}:${member.name}:${member.specialty}:${member.clinicName}:${member.chairNumber || ''}`;
+          const syncKey = `${member.id}:${member.name}:${member.specialty}:${member.clinicName}:${member.chairNumber || ''}:${clinicDefaults.clinicAddress || ''}:${clinicDefaults.clinicPhone || ''}:${clinicDefaults.consultationFee ?? ''}:${clinicDefaults.workingDays || ''}:${clinicDefaults.workingHours || ''}`;
           if (!syncedClinicDoctorsRef.current.has(syncKey)) {
             syncedClinicDoctorsRef.current.add(syncKey);
-            void syncClinicDoctorToPublicDirectory(member).catch(() => undefined);
+            void syncClinicDoctorToPublicDirectory(member, clinicDefaults).catch(() => undefined);
           }
         }
       }
     });
-  }, [firebaseUser, authUser?.role, authUser?.invitedClinicOwnerId, effectiveClinicOwnerId]);
+  }, [
+    firebaseUser,
+    authUser?.role,
+    authUser?.invitedClinicOwnerId,
+    authUser?.clinicAddress,
+    authUser?.phone,
+    authUser?.consultationFee,
+    authUser?.workingDays,
+    authUser?.workingHours,
+    effectiveClinicOwnerId,
+  ]);
 
   useEffect(() => {
     if (!firebaseUser || authUser?.role !== 'admin') {
@@ -741,7 +769,7 @@ export default function App() {
     for (const u of registrations) {
       if (u.role !== 'doctor') continue;
       const status = u.approvalStatus || 'approved';
-      const syncKey = `${u.id}:${status}:${u.fullName}:${u.entityName}:${u.specialty || ''}:${u.invitedClinicOwnerId || ''}`;
+      const syncKey = `${u.id}:${status}:${u.fullName}:${u.entityName}:${u.specialty || ''}:${u.invitedClinicOwnerId || ''}:${u.clinicAddress || ''}:${u.phone || ''}:${u.consultationFee ?? ''}:${u.workingDays || ''}:${u.workingHours || ''}`;
       if (syncedAdminDoctorsRef.current.has(syncKey)) continue;
       syncedAdminDoctorsRef.current.add(syncKey);
       if (status === 'approved' && !u.invitedClinicOwnerId) {
@@ -749,6 +777,11 @@ export default function App() {
           fullName: u.fullName,
           entityName: u.entityName,
           specialty: u.specialty,
+          clinicAddress: u.clinicAddress,
+          clinicPhone: u.phone,
+          consultationFee: u.consultationFee,
+          workingDays: u.workingDays,
+          workingHours: u.workingHours,
           syncExisting: false,
         }).catch(() => undefined);
       } else if (status === 'rejected') {
@@ -839,6 +872,10 @@ export default function App() {
                 : `عيادة ${user.displayName || user.email?.split('@')[0] || 'الطبيب'}`),
             email: user.email || '',
             phone: approval.phone || user.phoneNumber || '',
+            clinicAddress: approval.clinicAddress,
+            consultationFee: approval.consultationFee,
+            workingDays: approval.workingDays,
+            workingHours: approval.workingHours,
             approvalStatus: 'approved',
             createdAt: new Date().toISOString(),
           });
@@ -863,6 +900,11 @@ export default function App() {
                   fullName: approval.fullName,
                   entityName: approval.entityName,
                   specialty: approval.specialty,
+                  clinicAddress: approval.clinicAddress,
+                  clinicPhone: approval.phone || user.phoneNumber || '',
+                  consultationFee: approval.consultationFee,
+                  workingDays: approval.workingDays,
+                  workingHours: approval.workingHours,
                   syncExisting: false,
                 }).catch(() => undefined);
               }
@@ -1050,6 +1092,11 @@ export default function App() {
               fullName: approvedTarget.fullName,
               entityName: approvedTarget.entityName,
               specialty: approvedTarget.specialty,
+              clinicAddress: approvedTarget.clinicAddress,
+              clinicPhone: approvedTarget.phone,
+              consultationFee: approvedTarget.consultationFee,
+              workingDays: approvedTarget.workingDays,
+              workingHours: approvedTarget.workingHours,
               syncExisting: true,
             }).catch(() => undefined);
           }
@@ -1777,6 +1824,10 @@ export default function App() {
     displayName: string;
     entityName: string;
     phone: string;
+    clinicAddress?: string;
+    consultationFee?: number;
+    workingDays?: string;
+    workingHours?: string;
     clinicType?: ClinicType;
     specialty?: string;
     targetSpecialty?: string;
@@ -1822,12 +1873,26 @@ export default function App() {
         }
       } else if (authUser.role === 'doctor') {
         if (!authUser.invitedClinicOwnerId && authUser.approvalStatus === 'approved') {
+          const nextClinicDefaults = {
+            clinicAddress: updates.clinicAddress ?? authUser.clinicAddress,
+            clinicPhone: updates.phone,
+            consultationFee: updates.consultationFee ?? authUser.consultationFee,
+            workingDays: updates.workingDays ?? authUser.workingDays,
+            workingHours: updates.workingHours ?? authUser.workingHours,
+          };
           void ensureFirestorePublicDoctorEntry(firebaseUser.uid, {
             fullName: updates.displayName,
             entityName: updates.entityName,
             specialty: updates.specialty ?? authUser.specialty,
+            ...nextClinicDefaults,
             syncExisting: true,
           }).catch(() => undefined);
+          for (const member of clinicDoctors) {
+            void syncClinicDoctorToPublicDirectory(
+              { ...member, clinicName: updates.entityName || member.clinicName },
+              nextClinicDefaults
+            ).catch(() => undefined);
+          }
         }
       } else if (authUser.role !== 'admin') {
         await ensureFirestoreCompanyDirectoryEntry(firebaseUser.uid, {
@@ -1847,6 +1912,28 @@ export default function App() {
             fullName: updates.displayName,
             entityName: updates.entityName,
             phone: updates.phone,
+            clinicAddress:
+              prev.role === 'doctor' && !prev.invitedClinicOwnerId
+                ? (updates.clinicAddress !== undefined
+                    ? updates.clinicAddress || undefined
+                    : prev.clinicAddress)
+                : prev.clinicAddress,
+            consultationFee:
+              prev.role === 'doctor' && !prev.invitedClinicOwnerId
+                ? (updates.consultationFee ?? prev.consultationFee)
+                : prev.consultationFee,
+            workingDays:
+              prev.role === 'doctor' && !prev.invitedClinicOwnerId
+                ? (updates.workingDays !== undefined
+                    ? updates.workingDays || undefined
+                    : prev.workingDays)
+                : prev.workingDays,
+            workingHours:
+              prev.role === 'doctor' && !prev.invitedClinicOwnerId
+                ? (updates.workingHours !== undefined
+                    ? updates.workingHours || undefined
+                    : prev.workingHours)
+                : prev.workingHours,
             clinicType:
               prev.role === 'doctor' ? (updates.clinicType ?? prev.clinicType) : prev.clinicType,
             specialty:

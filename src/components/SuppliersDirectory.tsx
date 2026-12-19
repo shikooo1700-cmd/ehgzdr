@@ -28,6 +28,7 @@ import {
   SUPPLIER_IMAGES,
 } from '../assets/media.ts';
 import { COMPANY_TARGET_SPECIALTIES, MEDICAL_SPECIALTIES } from '../data/seedData.ts';
+import { parseNumericValue, sanitizeDecimalInput } from '../utils/numericInput.ts';
 import type {
   AuthUser,
   DentalLab,
@@ -862,7 +863,7 @@ export function SuppliersDirectory({
       area: companyArea.trim() || ownSupplier?.area || 'مدينة نصر',
       phone: companyPhone.trim() || ownSupplier?.phone || currentUser?.phone || '01000000000',
       deliverySpeed: companySpeed.trim() || ownSupplier?.deliverySpeed || 'خلال 24 ساعة',
-      minOrder: Math.max(0, Number(companyMinOrder) || 0),
+      minOrder: Math.max(0, parseNumericValue(companyMinOrder) ?? 0),
       description:
         companyDescription.trim() ||
         ownSupplier?.description ||
@@ -970,12 +971,12 @@ export function SuppliersDirectory({
     setCatalogNotice('');
 
     const cleanName = prodName.trim();
-    const numericPrice = Number(prodPrice);
+    const numericPrice = parseNumericValue(prodPrice);
     if (!cleanName) {
       setCatalogError('يرجى كتابة اسم الخامة أو المنتج.');
       return;
     }
-    if (Number.isNaN(numericPrice) || numericPrice < 0) {
+    if (numericPrice === undefined || numericPrice < 0) {
       setCatalogError('يرجى إدخال سعر صحيح للمنتج.');
       return;
     }
@@ -1882,11 +1883,13 @@ export function SuppliersDirectory({
                       الحد الأدنى للطلب (ج.م)
                     </label>
                     <input
-                      type="number"
-                      min={0}
+                      type="text"
+                      inputMode="decimal"
+                      dir="ltr"
+                      autoComplete="off"
                       value={companyMinOrder}
-                      onChange={(e) => setCompanyMinOrder(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none focus:border-blue-600"
+                      onChange={(e) => setCompanyMinOrder(sanitizeDecimalInput(e.target.value))}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
                     />
                   </div>
                   <div>
@@ -2036,14 +2039,15 @@ export function SuppliersDirectory({
                       السعر (ج.م) *
                     </label>
                     <input
-                      type="number"
+                      type="text"
+                      inputMode="decimal"
+                      dir="ltr"
+                      autoComplete="off"
                       required
-                      min={0}
-                      step="0.01"
                       value={prodPrice}
-                      onChange={(e) => setProdPrice(e.target.value)}
+                      onChange={(e) => setProdPrice(sanitizeDecimalInput(e.target.value))}
                       placeholder="450"
-                      className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs text-slate-900 outline-none focus:border-blue-600"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
                     />
                   </div>
                 </div>

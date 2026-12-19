@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { Check, ChevronDown, ChevronUp, FlaskConical, Star, X } from 'lucide-react';
 import { MEDIA_ASSETS } from '../assets/media.ts';
 import { shiftIsoDate, useCurrentDateIso } from '../utils/dateSync.ts';
+import { parseNumericValue, sanitizeIntegerInput } from '../utils/numericInput.ts';
 import type { DentalLab, ServiceEntityType, ServiceReview } from '../types/dental.ts';
 import {
   computeEntityRatingSummary,
@@ -63,6 +64,7 @@ export function LabsDirectory({
   const [selectedServiceId, setSelectedServiceId] = useState('');
   const [shade, setShade] = useState('A2');
   const [unitCount, setUnitCount] = useState(2);
+  const [unitCountInput, setUnitCountInput] = useState('2');
   const [digitalImpression, setDigitalImpression] = useState(true);
   const [dueDate, setDueDate] = useState(() => shiftIsoDate(todayIso, 4));
   const [notes, setNotes] = useState('');
@@ -356,12 +358,21 @@ export function LabsDirectory({
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">الوحدات</label>
                   <input
-                    type="number"
-                    min={1}
-                    max={28}
-                    value={unitCount}
-                    onChange={(e) => setUnitCount(Number(e.target.value) || 1)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
+                    type="text"
+                    inputMode="numeric"
+                    dir="ltr"
+                    autoComplete="off"
+                    value={unitCountInput}
+                    onChange={(e) => {
+                      const cleaned = sanitizeIntegerInput(e.target.value);
+                      setUnitCountInput(cleaned);
+                      const parsed = parseNumericValue(cleaned);
+                      if (parsed !== undefined) {
+                        setUnitCount(Math.min(28, Math.max(1, Math.round(parsed))));
+                      }
+                    }}
+                    onBlur={() => setUnitCountInput(String(unitCount))}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-right font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600"
                   />
                 </div>
               </div>

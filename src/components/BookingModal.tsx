@@ -329,7 +329,7 @@ export function BookingModal({
       title: matched?.title || (fallbackSpec ? `طبيب ${fallbackSpec}` : 'عيادة تخصصية'),
       specialty: matched?.specialty || fallbackSpec || 'طب عام وتخصصي',
       city: matched?.city || 'القاهرة',
-      area: matched?.area || 'العيادة الرئيسية',
+      area: matched?.clinicAddress || matched?.area || 'العيادة الرئيسية',
       chairNumber: matched?.chairNumber || chairNumber || 'عيادة 1',
       phone: matched?.phone || '',
       workingDays: matched?.workingDays || 'السبت — الخميس',

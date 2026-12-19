@@ -23,6 +23,11 @@ import {
 } from 'recharts';
 import type { SupplyOrder, SupplyProduct } from '../types/dental.ts';
 import { useCurrentDateIso } from '../utils/dateSync.ts';
+import {
+  parseNumericValue,
+  sanitizeDecimalInput,
+  sanitizeIntegerInput,
+} from '../utils/numericInput.ts';
 
 interface SupplierSalesAnalyticsProps {
   supplierId?: string;
@@ -115,13 +120,18 @@ export function SupplierSalesAnalytics({
   const prefsKey = supplierId || 'default';
 
   const [prefs, setPrefs] = useState<ProfitPreferences>(() => loadProfitPreferences(prefsKey));
+  const [marginInput, setMarginInput] = useState(() => String(loadProfitPreferences(prefsKey).marginPct));
+  const [overheadInput, setOverheadInput] = useState(() => String(loadProfitPreferences(prefsKey).monthlyOverhead));
   const [showProfitSettings, setShowProfitSettings] = useState(false);
   const [showMonthlyTable, setShowMonthlyTable] = useState(false);
   const [revenueScope, setRevenueScope] = useState<RevenueScope>('all_active');
   const [productMetric, setProductMetric] = useState<ProductChartMetric>('revenue');
 
   useEffect(() => {
-    setPrefs(loadProfitPreferences(prefsKey));
+    const loaded = loadProfitPreferences(prefsKey);
+    setPrefs(loaded);
+    setMarginInput(String(loaded.marginPct));
+    setOverheadInput(String(loaded.monthlyOverhead));
   }, [prefsKey]);
 
   function updatePrefs(next: ProfitPreferences) {
@@ -451,18 +461,24 @@ export function SupplierSalesAnalytics({
               نسبة هامش الربح (%)
             </label>
             <input
-              type="number"
-              min={1}
-              max={95}
-              value={prefs.marginPct}
+              type="text"
+              inputMode="numeric"
+              dir="ltr"
+              autoComplete="off"
+              value={marginInput}
               onChange={(e) => {
-                const val = Number(e.target.value);
-                updatePrefs({
-                  ...prefs,
-                  marginPct: Number.isFinite(val) ? Math.min(95, Math.max(1, val)) : 25,
-                });
+                const cleaned = sanitizeIntegerInput(e.target.value);
+                setMarginInput(cleaned);
+                const val = parseNumericValue(cleaned);
+                if (val !== undefined) {
+                  updatePrefs({
+                    ...prefs,
+                    marginPct: Math.min(95, Math.max(1, val)),
+                  });
+                }
               }}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
+              onBlur={() => setMarginInput(String(prefs.marginPct))}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
             />
           </div>
 
@@ -471,18 +487,26 @@ export function SupplierSalesAnalytics({
               مصاريف تشغيلية شهرية ثابتة (ج.م)
             </label>
             <input
-              type="number"
-              min={0}
-              step={50}
-              value={prefs.monthlyOverhead}
+              type="text"
+              inputMode="decimal"
+              dir="ltr"
+              autoComplete="off"
+              value={overheadInput}
               onChange={(e) => {
-                const val = Number(e.target.value);
-                updatePrefs({
-                  ...prefs,
-                  monthlyOverhead: Number.isFinite(val) ? Math.max(0, val) : 0,
-                });
+                const cleaned = sanitizeDecimalInput(e.target.value);
+                setOverheadInput(cleaned);
+                const val = parseNumericValue(cleaned);
+                if (val !== undefined) {
+                  updatePrefs({
+                    ...prefs,
+                    monthlyOverhead: Math.max(0, val),
+                  });
+                } else if (cleaned === '') {
+                  updatePrefs({ ...prefs, monthlyOverhead: 0 });
+                }
               }}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
+              onBlur={() => setOverheadInput(String(prefs.monthlyOverhead))}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
             />
           </div>
 
