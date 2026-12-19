@@ -3027,6 +3027,7 @@ export async function ensureFirestorePublicDoctorEntry(
     workingHours?: string;
     workingSchedule?: WeeklyWorkingSchedule;
     syncExisting?: boolean;
+    throwOnError?: boolean;
   }
 ): Promise<void> {
   const safeUid = sanitizeId(uid);
@@ -3042,7 +3043,10 @@ export async function ensureFirestorePublicDoctorEntry(
   let existingSnap;
   try {
     existingSnap = await getDoc(docRef);
-  } catch {
+  } catch (err) {
+    if (options.throwOnError) {
+      handleFirestoreError(err, OperationType.GET, `publicDoctors/${docId}`);
+    }
     return;
   }
 
@@ -3137,14 +3141,22 @@ export async function ensureFirestorePublicDoctorEntry(
         await updateDoc(docRef, updatePayload);
       }
     }
-  } catch {
-    // Non-fatal background sync for public directory
+  } catch (err) {
+    if (options.throwOnError) {
+      handleFirestoreError(
+        err,
+        existingSnap.exists() ? OperationType.UPDATE : OperationType.CREATE,
+        `publicDoctors/${docId}`
+      );
+    }
+    console.warn('ensureFirestorePublicDoctorEntry error:', err);
   }
 }
 
 export async function syncClinicDoctorToPublicDirectory(
   member: Pick<ClinicDoctorMember, 'id' | 'clinicOwnerId' | 'clinicName' | 'name' | 'specialty' | 'chairNumber'>,
-  clinicDefaults?: ClinicPublicDefaults
+  clinicDefaults?: ClinicPublicDefaults,
+  options?: { throwOnError?: boolean }
 ): Promise<void> {
   const safeMemberId = sanitizeId(member.id);
   const safeOwnerId = sanitizeId(member.clinicOwnerId);
@@ -3258,8 +3270,15 @@ export async function syncClinicDoctorToPublicDirectory(
         await updateDoc(docRef, updatePayload);
       }
     }
-  } catch {
-    // Non-fatal background sync for public directory
+  } catch (err) {
+    if (options?.throwOnError) {
+      handleFirestoreError(
+        err,
+        existingSnap.exists() ? OperationType.UPDATE : OperationType.CREATE,
+        `publicDoctors/${docId}`
+      );
+    }
+    console.warn('syncClinicDoctorToPublicDirectory error:', err);
   }
 }
 

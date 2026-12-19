@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Banknote,
   Building2,
@@ -157,8 +157,12 @@ export function DoctorProfileAndUpgradeModal({
   const [doctorSaving, setDoctorSaving] = useState(false);
   const [doctorDeletingId, setDoctorDeletingId] = useState<string | null>(null);
 
+  const wasOpenRef = useRef(false);
+  const lastInitKeyRef = useRef('');
+
   useEffect(() => {
-    if (isOpen) {
+    const initKey = `${currentUser.id}:${initialMode}`;
+    if (isOpen && (!wasOpenRef.current || lastInitKeyRef.current !== initKey)) {
       setMode(initialMode);
       setFullName(currentUser.fullName);
       setEntityName(currentUser.entityName);
@@ -191,7 +195,9 @@ export function DoctorProfileAndUpgradeModal({
       setDoctorCustomSpecialty('');
       setDoctorPhone('');
       setDoctorChair('');
+      lastInitKeyRef.current = initKey;
     }
+    wasOpenRef.current = isOpen;
   }, [isOpen, initialMode, currentUser]);
 
   if (!isOpen) return null;
@@ -378,9 +384,14 @@ export function DoctorProfileAndUpgradeModal({
             }),
         specialty: resolvedSpecialty,
       });
-      setSavedMessage('تم حفظ بيانات ملف العيادة وجدول مواعيد العمل بنجاح.');
+      setSavedMessage('تم حفظ بيانات ملف العيادة وجدول مواعيد العمل بشكل دائم.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذر حفظ التعديلات.');
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.startsWith('{') && msg.includes('Missing or insufficient permissions')) {
+        setError('تعذر حفظ مواعيد العمل بسبب نقص الصلاحيات في قاعدة البيانات. تأكد من تسجيل الدخول بحساب مالك العيادة المعتمد.');
+      } else {
+        setError(msg || 'تعذر حفظ التعديلات.');
+      }
     } finally {
       setSaving(false);
     }
