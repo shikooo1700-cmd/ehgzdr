@@ -402,8 +402,11 @@ export function DoctorProfileAndUpgradeModal({
               `تم حفظ مواعيد العمل في حساب العيادة، لكن تعذر تحديث دليل الحجز العام للمرضى بسبب الصلاحيات (المسار: ${failPath} · العملية: ${failOp}).`
             );
           } else if ((parsed.error || '').includes('Missing or insufficient permissions')) {
+            const rawErr = parsed.error || '';
+            const pipeIdx = rawErr.indexOf(' | ');
+            const diagSuffix = pipeIdx >= 0 ? ` · ${rawErr.slice(pipeIdx + 3)}` : '';
             setError(
-              `تعذر حفظ مواعيد العمل بسبب نقص الصلاحيات في قاعدة البيانات (المسار: ${failPath} · العملية: ${failOp}). تأكد من تسجيل الدخول بحساب مالك العيادة المعتمد.`
+              `تعذر حفظ مواعيد العمل بسبب نقص الصلاحيات في قاعدة البيانات (المسار: ${failPath} · العملية: ${failOp}${diagSuffix}). تأكد من تسجيل الدخول بحساب مالك العيادة المعتمد.`
             );
           } else {
             setError(

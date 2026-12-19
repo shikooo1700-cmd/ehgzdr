@@ -675,7 +675,12 @@ service cloud.firestore {
         && isValidUserDoc(incoming())
         && (isAdmin() || (
           request.auth.uid == userId
-          && incoming().diff(existing()).affectedKeys().hasOnly([
+          && incoming().diff(existing()).addedKeys().hasOnly([
+            'displayName', 'entityName', 'phone', 'clinicAddress', 'consultationFee',
+            'workingDays', 'workingHours', 'workingSchedule', 'clinicType', 'specialty',
+            'targetSpecialty', 'companyType', 'invitedClinicOwnerId', 'invitedClinicName', 'updatedAt'
+          ])
+          && incoming().diff(existing()).changedKeys().hasOnly([
             'displayName', 'entityName', 'phone', 'clinicAddress', 'consultationFee',
             'workingDays', 'workingHours', 'workingSchedule', 'clinicType', 'specialty',
             'targetSpecialty', 'companyType', 'invitedClinicOwnerId', 'invitedClinicName', 'updatedAt'

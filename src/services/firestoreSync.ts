@@ -1083,7 +1083,236 @@ export async function updateFirestoreUserProfile(
   try {
     await updateDoc(userDocRef, payload);
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+    const errMsg = err instanceof Error ? err.message : String(err);
+    const isPermErr =
+      errMsg.includes('Missing or insufficient permissions') || errMsg.includes('permission-denied');
+    if (isPermErr) {
+      const allowedKeys = new Set([
+        'uid',
+        'displayName',
+        'entityName',
+        'phone',
+        'clinicAddress',
+        'consultationFee',
+        'workingDays',
+        'workingHours',
+        'workingSchedule',
+        'role',
+        'clinicType',
+        'specialty',
+        'targetSpecialty',
+        'companyType',
+        'invitedClinicOwnerId',
+        'invitedClinicName',
+        'approvalStatus',
+        'rejectionReason',
+        'createdAt',
+        'updatedAt',
+      ]);
+      const requiredKeys = [
+        'uid',
+        'displayName',
+        'role',
+        'approvalStatus',
+        'createdAt',
+        'updatedAt',
+      ];
+      const optionalCleanableKeys = new Set([
+        'entityName',
+        'phone',
+        'clinicAddress',
+        'consultationFee',
+        'workingDays',
+        'workingHours',
+        'workingSchedule',
+        'clinicType',
+        'specialty',
+        'targetSpecialty',
+        'companyType',
+        'invitedClinicOwnerId',
+        'invitedClinicName',
+      ]);
+      const isTimestampLike = (v: unknown) =>
+        typeof v === 'object' &&
+        v !== null &&
+        typeof (v as { toMillis?: unknown }).toMillis === 'function';
+      const isIdLike = (v: unknown) =>
+        typeof v === 'string' && v.length >= 1 && v.length <= 128 && /^[a-zA-Z0-9_-]+$/.test(v);
+
+      let existingData: Record<string, unknown> | undefined;
+      try {
+        const snap = await getDocFromServer(userDocRef);
+        if (snap.exists()) existingData = snap.data() as Record<string, unknown>;
+      } catch {
+        try {
+          const snap = await getDoc(userDocRef);
+          if (snap.exists()) existingData = snap.data() as Record<string, unknown>;
+        } catch {
+          // Ignore read failure; fall through to original error
+        }
+      }
+
+      if (existingData) {
+        const retryPayload: Record<string, unknown> = { ...payload };
+        const extraKeys: string[] = [];
+        const invalidFields: string[] = [];
+        const missingKeys = requiredKeys.filter((k) => !(k in existingData!));
+        const existingRole = existingData.role;
+        const cleanupKeys: string[] = [];
+
+        for (const key of Object.keys(existingData)) {
+          if (!allowedKeys.has(key)) {
+            extraKeys.push(key);
+            retryPayload[key] = deleteField();
+            cleanupKeys.push(key);
+            continue;
+          }
+          if (key in payload) continue;
+          const val = existingData[key];
+          if (val === null || val === undefined) {
+            invalidFields.push(`${key}:null`);
+            if (optionalCleanableKeys.has(key)) {
+              retryPayload[key] = deleteField();
+              cleanupKeys.push(key);
+            }
+            continue;
+          }
+          if (existingRole === 'doctor' && (key === 'targetSpecialty' || key === 'companyType')) {
+            invalidFields.push(`${key}:wrongRole`);
+            retryPayload[key] = deleteField();
+            cleanupKeys.push(key);
+          } else if (
+            existingRole !== 'doctor' &&
+            (key === 'clinicAddress' ||
+              key === 'consultationFee' ||
+              key === 'workingDays' ||
+              key === 'workingHours' ||
+              key === 'workingSchedule' ||
+              key === 'clinicType' ||
+              key === 'specialty' ||
+              key === 'invitedClinicOwnerId' ||
+              key === 'invitedClinicName')
+          ) {
+            invalidFields.push(`${key}:wrongRole`);
+            retryPayload[key] = deleteField();
+            cleanupKeys.push(key);
+          } else if (key === 'entityName' && (typeof val !== 'string' || val.length > 140)) {
+            invalidFields.push('entityName');
+            retryPayload[key] = typeof val === 'string' ? clip(val, 140, '') : deleteField();
+            cleanupKeys.push(key);
+          } else if (key === 'phone' && (typeof val !== 'string' || val.length > 30)) {
+            invalidFields.push('phone');
+            retryPayload[key] = typeof val === 'string' ? clip(val, 30, '') : deleteField();
+            cleanupKeys.push(key);
+          } else if (key === 'clinicAddress' && (typeof val !== 'string' || val.length > 200)) {
+            invalidFields.push('clinicAddress');
+            retryPayload[key] = typeof val === 'string' ? clip(val, 200, '') : deleteField();
+            cleanupKeys.push(key);
+          } else if (key === 'workingDays' && (typeof val !== 'string' || val.length > 100)) {
+            invalidFields.push('workingDays');
+            retryPayload[key] = typeof val === 'string' ? clip(val, 100, '') : deleteField();
+            cleanupKeys.push(key);
+          } else if (key === 'workingHours' && (typeof val !== 'string' || val.length > 100)) {
+            invalidFields.push('workingHours');
+            retryPayload[key] = typeof val === 'string' ? clip(val, 100, '') : deleteField();
+            cleanupKeys.push(key);
+          } else if (key === 'workingSchedule' && !normalizeWorkingSchedule(val)) {
+            invalidFields.push('workingSchedule');
+            retryPayload[key] = deleteField();
+            cleanupKeys.push(key);
+          } else if (
+            key === 'consultationFee' &&
+            (typeof val !== 'number' || !Number.isFinite(val) || val < 0 || val > 100000)
+          ) {
+            invalidFields.push('consultationFee');
+            retryPayload[key] = deleteField();
+            cleanupKeys.push(key);
+          } else if (
+            key === 'specialty' &&
+            (typeof val !== 'string' || val.length < 1 || val.length > 100)
+          ) {
+            invalidFields.push('specialty');
+            retryPayload[key] = deleteField();
+            cleanupKeys.push(key);
+          } else if (key === 'clinicType' && val !== 'single' && val !== 'polyclinic') {
+            invalidFields.push('clinicType');
+            retryPayload[key] = deleteField();
+            cleanupKeys.push(key);
+          } else if (key === 'invitedClinicOwnerId' && !isIdLike(val)) {
+            invalidFields.push('invitedClinicOwnerId');
+            retryPayload[key] = deleteField();
+            cleanupKeys.push(key);
+          } else if (key === 'invitedClinicName' && (typeof val !== 'string' || val.length > 140)) {
+            invalidFields.push('invitedClinicName');
+            retryPayload[key] = typeof val === 'string' ? clip(val, 140, '') : deleteField();
+            cleanupKeys.push(key);
+          } else if (key === 'displayName' && (typeof val !== 'string' || val.length < 1 || val.length > 120)) {
+            invalidFields.push('displayName');
+          } else if (key === 'createdAt' && !isTimestampLike(val)) {
+            invalidFields.push('createdAt:notTimestamp');
+          } else if (key === 'uid' && val !== uid) {
+            invalidFields.push('uid:mismatch');
+          } else if (key === 'role' && !['doctor', 'supplier', 'lab', 'maintenance', 'company', 'admin'].includes(String(val))) {
+            invalidFields.push(`role:${String(val)}`);
+          } else if (key === 'approvalStatus' && !['pending', 'approved', 'rejected'].includes(String(val))) {
+            invalidFields.push(`approvalStatus:${String(val)}`);
+          } else if (key === 'rejectionReason' && (typeof val !== 'string' || val.length > 300)) {
+            invalidFields.push('rejectionReason');
+          }
+        }
+
+        if (cleanupKeys.length > 0) {
+          let retrySucceeded = false;
+          try {
+            await updateDoc(userDocRef, retryPayload);
+            retrySucceeded = true;
+          } catch (retryErr) {
+            const detail = [
+              `role=${String(existingRole)}`,
+              `status=${String(existingData.approvalStatus)}`,
+              extraKeys.length ? `extra=[${extraKeys.join(',')}]` : '',
+              missingKeys.length ? `missing=[${missingKeys.join(',')}]` : '',
+              invalidFields.length ? `invalid=[${invalidFields.join(',')}]` : '',
+              `cleaned=[${cleanupKeys.join(',')}]`,
+              `sent=[${Object.keys(payload).join(',')}]`,
+            ]
+              .filter(Boolean)
+              .join(' ');
+            const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+            handleFirestoreError(
+              new Error(`${retryMsg} | ${detail}`),
+              OperationType.UPDATE,
+              `users/${uid}`
+            );
+          }
+          if (retrySucceeded) {
+            existingData = undefined;
+          }
+        }
+
+        if (existingData) {
+          const detail = [
+            `role=${String(existingRole)}`,
+            `status=${String(existingData.approvalStatus)}`,
+            extraKeys.length ? `extra=[${extraKeys.join(',')}]` : '',
+            missingKeys.length ? `missing=[${missingKeys.join(',')}]` : '',
+            invalidFields.length ? `invalid=[${invalidFields.join(',')}]` : '',
+            `sent=[${Object.keys(payload).join(',')}]`,
+          ]
+            .filter(Boolean)
+            .join(' ');
+          handleFirestoreError(
+            new Error(`${errMsg} | ${detail}`),
+            OperationType.UPDATE,
+            `users/${uid}`
+          );
+        }
+      } else {
+        handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+      }
+    } else {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+    }
   }
 
   if (result.displayName) {
