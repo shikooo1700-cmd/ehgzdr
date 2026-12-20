@@ -1,15 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Archive,
   BarChart3,
   CheckCircle2,
   Clock,
+  Download,
   FlaskConical,
   Package,
   Phone,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldCheck,
   Stethoscope,
+  Trash2,
   Users,
   Wrench,
   X,
@@ -19,6 +23,7 @@ import { formatLocalIsoDate } from '../utils/dateSync.ts';
 import { AdminPlatformStats } from './AdminPlatformStats.tsx';
 import type {
   AccountApprovalStatus,
+  ArchivedDoctorRecord,
   AuthUser,
   DentalLab,
   MaintenanceCompany,
@@ -28,12 +33,13 @@ import type {
   UserRole,
 } from '../types/dental.ts';
 
-export type AdminViewMode = 'approvals' | 'directory' | 'stats';
+export type AdminViewMode = 'approvals' | 'directory' | 'archive' | 'stats';
 type ApprovalFilter = 'all' | AccountApprovalStatus;
 type CategoryFilter = 'all' | 'doctors' | 'suppliers' | 'labs' | 'maintenance';
 
 interface AdminApprovalsProps {
   registrations: AuthUser[];
+  archivedDoctors?: ArchivedDoctorRecord[];
   currentAdmin?: AuthUser | null;
   bookings?: PatientBooking[];
   suppliers?: SupplierCompany[];
@@ -56,6 +62,9 @@ interface AdminApprovalsProps {
     action: 'approve' | 'reject',
     rejectionReason?: string
   ) => Promise<void>;
+  onArchiveDoctor?: (doctor: AuthUser, reason?: string) => Promise<void>;
+  onRestoreArchivedDoctor?: (record: ArchivedDoctorRecord) => Promise<void>;
+  onDeleteArchivedDoctor?: (recordId: string) => Promise<void>;
 }
 
 interface UnifiedEntityItem {
@@ -133,6 +142,7 @@ function normalizeText(value: string): string {
 
 export function AdminApprovals({
   registrations,
+  archivedDoctors = [],
   currentAdmin,
   bookings = [],
   suppliers = [],
@@ -151,6 +161,9 @@ export function AdminApprovals({
   error,
   onRefresh,
   onReviewRegistration,
+  onArchiveDoctor,
+  onRestoreArchivedDoctor,
+  onDeleteArchivedDoctor,
 }: AdminApprovalsProps) {
   const [viewMode, setViewMode] = useState<AdminViewMode>(initialMode);
   const [filter, setFilter] = useState<ApprovalFilter>('pending');
@@ -160,8 +173,12 @@ export function AdminApprovals({
   const [search, setSearch] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState('');
+  const [actionSuccess, setActionSuccess] = useState('');
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
+  const [archivingId, setArchivingId] = useState<string | null>(null);
+  const [archiveReason, setArchiveReason] = useState('');
+  const [confirmDeleteArchiveId, setConfirmDeleteArchiveId] = useState<string | null>(null);
 
   useEffect(() => {
     setViewMode(initialMode);
@@ -402,8 +419,25 @@ export function AdminApprovals({
     });
   }, [unifiedDirectory, directoryCategory, directoryStatusFilter, search]);
 
+  const filteredArchivedDoctors = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return archivedDoctors.filter((item) => {
+      if (!q) return true;
+      return (
+        item.fullName.toLowerCase().includes(q) ||
+        item.entityName.toLowerCase().includes(q) ||
+        (item.specialty || '').toLowerCase().includes(q) ||
+        (item.email || '').toLowerCase().includes(q) ||
+        (item.phone || '').toLowerCase().includes(q) ||
+        (item.archiveReason || '').toLowerCase().includes(q) ||
+        (item.rejectionReason || '').toLowerCase().includes(q)
+      );
+    });
+  }, [archivedDoctors, search]);
+
   async function handleAction(userId: string, action: 'approve' | 'reject', reason?: string) {
     setActionError('');
+    setActionSuccess('');
     setBusyId(userId);
     try {
       await onReviewRegistration(userId, action, reason);
@@ -416,6 +450,106 @@ export function AdminApprovals({
     } finally {
       setBusyId(null);
     }
+  }
+
+  async function handleArchive(doctor: AuthUser) {
+    if (!onArchiveDoctor) return;
+    setActionError('');
+    setActionSuccess('');
+    setBusyId(doctor.id);
+    try {
+      await onArchiveDoctor(doctor, archiveReason);
+      setArchivingId(null);
+      setArchiveReason('');
+      setActionSuccess(`تم حذف د. ${doctor.fullName.replace(/^د\.?\s*/, '')} ونقله إلى أرشيف الأطباء.`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'تعذر حذف الطبيب وأرشفته.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRestore(record: ArchivedDoctorRecord) {
+    if (!onRestoreArchivedDoctor) return;
+    setActionError('');
+    setActionSuccess('');
+    setBusyId(record.id);
+    try {
+      await onRestoreArchivedDoctor(record);
+      setActionSuccess(`تمت استعادة ${record.fullName} إلى طلبات التسجيل (بانتظار الموافقة).`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'تعذر استعادة الطبيب من الأرشيف.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handlePermanentDelete(recordId: string) {
+    if (!onDeleteArchivedDoctor) return;
+    setActionError('');
+    setActionSuccess('');
+    setBusyId(recordId);
+    try {
+      await onDeleteArchivedDoctor(recordId);
+      setConfirmDeleteArchiveId(null);
+      setActionSuccess('تم حذف سجل الطبيب من الأرشيف نهائياً.');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'تعذر حذف السجل من الأرشيف.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function handleExportArchiveCsv() {
+    const safeCell = (val?: string | number | null): string => {
+      const str = String(val ?? '');
+      const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    };
+    const statusLabel = (st: AccountApprovalStatus) =>
+      st === 'approved' ? 'مفعّل' : st === 'pending' ? 'بانتظار الموافقة' : 'مرفوض';
+
+    const headers = [
+      'معرف الطبيب',
+      'الاسم',
+      'العيادة / المركز',
+      'التخصص',
+      'البريد الإلكتروني',
+      'الهاتف',
+      'العنوان',
+      'قيمة الكشف',
+      'الحالة السابقة',
+      'سبب الأرشفة',
+      'سبب الرفض السابق',
+      'تاريخ الأرشفة',
+      'تاريخ التسجيل الأصلي',
+    ];
+    const rows = filteredArchivedDoctors.map((r) => [
+      safeCell(r.originalUid),
+      safeCell(r.fullName),
+      safeCell(r.entityName),
+      safeCell(r.specialty || ''),
+      safeCell(r.email || ''),
+      safeCell(r.phone || ''),
+      safeCell(r.clinicAddress || ''),
+      safeCell(r.consultationFee ?? ''),
+      safeCell(statusLabel(r.previousStatus)),
+      safeCell(r.archiveReason || ''),
+      safeCell(r.rejectionReason || ''),
+      safeCell(formatIsoDate(r.archivedAt)),
+      safeCell(r.originalCreatedAt ? formatIsoDate(r.originalCreatedAt) : ''),
+    ]);
+
+    const csvContent = `\uFEFF${[headers.map(safeCell).join(','), ...rows.map((row) => row.join(','))].join('\n')}`;
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `archived-doctors-${formatLocalIsoDate(new Date())}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   }
 
   const filterTabs: Array<{ id: ApprovalFilter; label: string; count: number }> = [
@@ -458,6 +592,8 @@ export function AdminApprovals({
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
               {viewMode === 'stats' ? (
                 <BarChart3 className="h-5 w-5" />
+              ) : viewMode === 'archive' ? (
+                <Archive className="h-5 w-5" />
               ) : viewMode === 'directory' ? (
                 <Users className="h-5 w-5" />
               ) : (
@@ -468,16 +604,20 @@ export function AdminApprovals({
               <h2 className="font-display text-lg font-bold text-slate-900">
                 {viewMode === 'stats'
                   ? 'إحصائيات المنصة'
-                  : viewMode === 'directory'
-                    ? 'جميع الأطباء المسجلين والشركات والمعامل'
-                    : 'مراجعة واعتماد الحسابات الجديدة'}
+                  : viewMode === 'archive'
+                    ? 'أرشيف الأطباء المحذوفين'
+                    : viewMode === 'directory'
+                      ? 'جميع الأطباء المسجلين والشركات والمعامل'
+                      : 'مراجعة واعتماد الحسابات الجديدة'}
               </h2>
               <p className="mt-1 text-xs text-slate-500">
                 {viewMode === 'stats'
                   ? 'رسوم بيانية تفاعلية لمتابعة إجمالي المستخدمين، الحجوزات النشطة اليومية، وتوزيع الموردين حسب الفئات.'
-                  : viewMode === 'directory'
-                    ? 'استعراض شامل لجميع الأطباء المسجلين وشركات الصيانة والتوريد والمعامل الفنية على المنصة مع متابعة حالة التفعيل.'
-                    : 'أي حساب جديد يتم تسجيله (طبيب، شركة صيانة، معمل، أو مورد) يظل معلقاً حتى يتم تفعيله بموافقة الأدمن.'}
+                  : viewMode === 'archive'
+                    ? 'ملف أرشيف محفوظ لجميع الأطباء الذين تم حذفهم من المنصة، مع إمكانية تصدير الملف بصيغة CSV أو استعادة أي حساب للمراجعة.'
+                    : viewMode === 'directory'
+                      ? 'استعراض شامل لجميع الأطباء المسجلين وشركات الصيانة والتوريد والمعامل الفنية على المنصة مع متابعة حالة التفعيل.'
+                      : 'أي حساب جديد يتم تسجيله (طبيب، شركة صيانة، معمل، أو مورد) يظل معلقاً حتى يتم تفعيله بموافقة الأدمن.'}
               </p>
             </div>
           </div>
@@ -538,6 +678,24 @@ export function AdminApprovals({
           <button
             type="button"
             role="tab"
+            aria-selected={viewMode === 'archive'}
+            onClick={() => handleSwitchMode('archive')}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              viewMode === 'archive'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Archive className="h-3.5 w-3.5 text-slate-600" />
+            <span>أرشيف الأطباء</span>
+            <span className="font-mono text-[11px] tabular-nums text-slate-500">
+              ({archivedDoctors.length})
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
             aria-selected={viewMode === 'stats'}
             onClick={() => handleSwitchMode('stats')}
             className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
@@ -551,6 +709,20 @@ export function AdminApprovals({
           </button>
         </div>
       </section>
+
+      {actionSuccess && viewMode !== 'stats' && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs font-semibold text-sky-800">
+          <span>{actionSuccess}</span>
+          <button
+            type="button"
+            onClick={() => setActionSuccess('')}
+            aria-label="إغلاق التنبيه"
+            className="text-sky-600 hover:text-sky-900"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {viewMode === 'stats' ? (
         <AdminPlatformStats
@@ -569,6 +741,208 @@ export function AdminApprovals({
           error={error}
           onRefresh={onRefresh}
         />
+      ) : viewMode === 'archive' ? (
+        <section className="clinical-surface rounded-2xl p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative w-full sm:w-80">
+              <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="بحث في أرشيف الأطباء..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/80 py-2 pr-9 pl-8 text-xs text-slate-900 outline-none focus:border-blue-600 focus:bg-white"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  aria-label="مسح البحث"
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleExportArchiveCsv}
+              disabled={filteredArchivedDoctors.length === 0}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <Download className="h-3.5 w-3.5 text-blue-700" />
+              <span>تحميل ملف الأرشيف (CSV)</span>
+            </button>
+          </div>
+
+          {(error || actionError) && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800">
+              {actionError || error}
+            </div>
+          )}
+
+          {filteredArchivedDoctors.length === 0 ? (
+            <div className="py-12 text-center">
+              <Archive className="mx-auto mb-2.5 h-8 w-8 text-slate-300" />
+              <p className="text-sm font-semibold text-slate-700">
+                {archivedDoctors.length === 0
+                  ? 'لا توجد سجلات أطباء في الأرشيف حالياً.'
+                  : 'لا توجد نتائج مطابقة للبحث في الأرشيف.'}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                عند حذف أي طبيب من قسم الموافقات أو دليل الأطباء سيتم حفظ بياناته تلقائياً هنا.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-200/80 border-t border-slate-200/80">
+              {filteredArchivedDoctors.map((record) => {
+                const isBusy = busyId === record.id;
+                const isConfirmingDelete = confirmDeleteArchiveId === record.id;
+                const prevStatusLabel =
+                  record.previousStatus === 'approved'
+                    ? 'كان مفعّلاً'
+                    : record.previousStatus === 'pending'
+                      ? 'كان معلقاً'
+                      : 'كان مرفوضاً';
+
+                return (
+                  <div key={record.id} className="py-4 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                        <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600">
+                          <Archive className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <h3 className="text-sm font-bold text-slate-900">{record.fullName}</h3>
+                            {record.specialty && (
+                              <>
+                                <span aria-hidden="true" className="text-slate-300">
+                                  ·
+                                </span>
+                                <span className="text-xs font-semibold text-blue-800">
+                                  {record.specialty}
+                                </span>
+                              </>
+                            )}
+                            <span aria-hidden="true" className="text-slate-300">
+                              ·
+                            </span>
+                            <span className="text-xs font-medium text-slate-600">
+                              {prevStatusLabel}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+                            {record.entityName && <span>{record.entityName}</span>}
+                            {record.email && (
+                              <>
+                                {record.entityName && (
+                                  <span aria-hidden="true" className="text-slate-300">
+                                    ·
+                                  </span>
+                                )}
+                                <span className="font-mono text-[11px] text-slate-600" dir="ltr">
+                                  {record.email}
+                                </span>
+                              </>
+                            )}
+                            {record.phone && (
+                              <>
+                                <span aria-hidden="true" className="text-slate-300">
+                                  ·
+                                </span>
+                                <span
+                                  className="inline-flex items-center gap-1 font-mono tabular-nums text-[11px] text-slate-600"
+                                  dir="ltr"
+                                >
+                                  <Phone className="h-3 w-3 text-slate-400" />
+                                  {record.phone}
+                                </span>
+                              </>
+                            )}
+                            <span aria-hidden="true" className="text-slate-300">
+                              ·
+                            </span>
+                            <span className="font-mono tabular-nums text-[11px] text-slate-500">
+                              تاريخ الأرشفة: {formatIsoDate(record.archivedAt)}
+                            </span>
+                          </div>
+
+                          {record.archiveReason && (
+                            <p className="text-xs text-slate-700">
+                              سبب الأرشفة: {record.archiveReason}
+                            </p>
+                          )}
+                          {record.rejectionReason && (
+                            <p className="text-xs text-rose-700">
+                              سبب الرفض السابق: {record.rejectionReason}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {onRestoreArchivedDoctor && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleRestore(record)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/60 px-3.5 py-2 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-100 disabled:opacity-60 whitespace-nowrap shrink-0"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            <span>{isBusy ? 'جاري التنفيذ...' : 'استعادة للمراجعة'}</span>
+                          </button>
+                        )}
+                        {onDeleteArchivedDoctor && !isConfirmingDelete && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setConfirmDeleteArchiveId(record.id);
+                              setActionError('');
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3.5 py-2 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50 disabled:opacity-60 whitespace-nowrap shrink-0"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>حذف نهائي</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {isConfirmingDelete && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/60 p-3">
+                        <p className="text-xs font-medium text-rose-800">
+                          هل تريد حذف سجل {record.fullName} من ملف الأرشيف نهائياً؟ لا يمكن التراجع عن هذا الإجراء.
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handlePermanentDelete(record.id)}
+                            className="rounded-lg bg-rose-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-60 whitespace-nowrap shrink-0"
+                          >
+                            {isBusy ? 'جاري الحذف...' : 'تأكيد الحذف النهائي'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setConfirmDeleteArchiveId(null)}
+                            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                          >
+                            إلغاء
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
       ) : viewMode === 'approvals' ? (
         <>
           {/* 4-Metric Summary Strip */}
@@ -801,6 +1175,7 @@ export function AdminApprovals({
                               disabled={isBusy}
                               onClick={() => {
                                 setRejectingId(user.id);
+                                setArchivingId(null);
                                 setRejectionReason('');
                                 setActionError('');
                               }}
@@ -808,6 +1183,23 @@ export function AdminApprovals({
                             >
                               <XCircle className="h-3.5 w-3.5" />
                               <span>{status === 'approved' ? 'إيقاف / رفض' : 'رفض الطلب'}</span>
+                            </button>
+                          )}
+
+                          {user.role === 'doctor' && onArchiveDoctor && archivingId !== user.id && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setArchivingId(user.id);
+                                setRejectingId(null);
+                                setArchiveReason('');
+                                setActionError('');
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-60 whitespace-nowrap shrink-0"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>حذف وأرشفة</span>
                             </button>
                           )}
                         </div>
@@ -841,6 +1233,43 @@ export function AdminApprovals({
                           >
                             إلغاء
                           </button>
+                        </div>
+                      )}
+
+                      {user.role === 'doctor' && archivingId === user.id && (
+                        <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/60 p-3">
+                          <p className="text-xs font-medium text-amber-900">
+                            سيتم حذف {user.fullName} من قائمة الأطباء ودليل الحجز العام ونقل بياناته إلى ملف أرشيف الأطباء.
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              value={archiveReason}
+                              onChange={(e) => setArchiveReason(e.target.value)}
+                              placeholder="سبب الحذف والأرشفة (اختياري)..."
+                              className="min-w-[200px] flex-1 rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-amber-500"
+                            />
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleArchive(user)}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-60 whitespace-nowrap shrink-0"
+                            >
+                              <Archive className="h-3.5 w-3.5" />
+                              <span>{isBusy ? 'جاري الأرشفة...' : 'تأكيد الحذف والأرشفة'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setArchivingId(null);
+                                setArchiveReason('');
+                              }}
+                              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                            >
+                              إلغاء
+                            </button>
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1108,6 +1537,7 @@ export function AdminApprovals({
                                 disabled={isBusy}
                                 onClick={() => {
                                   setRejectingId(regUser.id);
+                                  setArchivingId(null);
                                   setRejectionReason('');
                                   setActionError('');
                                 }}
@@ -1119,6 +1549,25 @@ export function AdminApprovals({
                                 </span>
                               </button>
                             )}
+
+                            {regUser.role === 'doctor' &&
+                              onArchiveDoctor &&
+                              archivingId !== regUser.id && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    setArchivingId(regUser.id);
+                                    setRejectingId(null);
+                                    setArchiveReason('');
+                                    setActionError('');
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-60 whitespace-nowrap shrink-0"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <span>حذف وأرشفة</span>
+                                </button>
+                              )}
                           </div>
                         )}
                       </div>
@@ -1151,6 +1600,43 @@ export function AdminApprovals({
                           >
                             إلغاء
                           </button>
+                        </div>
+                      )}
+
+                      {regUser && regUser.role === 'doctor' && archivingId === regUser.id && (
+                        <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/60 p-3">
+                          <p className="text-xs font-medium text-amber-900">
+                            سيتم حذف {regUser.fullName} من قائمة الأطباء ودليل الحجز العام ونقل بياناته إلى ملف أرشيف الأطباء.
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              value={archiveReason}
+                              onChange={(e) => setArchiveReason(e.target.value)}
+                              placeholder="سبب الحذف والأرشفة (اختياري)..."
+                              className="min-w-[200px] flex-1 rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-amber-500"
+                            />
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleArchive(regUser)}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-60 whitespace-nowrap shrink-0"
+                            >
+                              <Archive className="h-3.5 w-3.5" />
+                              <span>{isBusy ? 'جاري الأرشفة...' : 'تأكيد الحذف والأرشفة'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setArchivingId(null);
+                                setArchiveReason('');
+                              }}
+                              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                            >
+                              إلغاء
+                            </button>
+                          </div>
                         </div>
                       )}
                     </div>

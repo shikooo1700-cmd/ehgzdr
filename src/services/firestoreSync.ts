@@ -25,8 +25,10 @@ import { INITIAL_WORKSPACE_DATA } from '../data/seedData.ts';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase.ts';
 import type {
   AccountApprovalStatus,
+  ArchivedDoctorRecord,
   AuthUser,
   BloodType,
+  BookedSlotEntry,
   BookingStatus,
   ClinicDoctorMember,
   ClinicExpense,
@@ -2115,9 +2117,12 @@ export async function createFirestoreBooking(
     notes?: string;
   }
 ): Promise<PatientBooking> {
-  const id = sanitizeId(`bk-${Date.now()}`);
+  const id = sanitizeId(`bk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
   const treatmentCost = Math.max(0, Math.min(1000000, payload.treatmentCost ?? 500));
-  const paidAmount = Math.max(0, Math.min(treatmentCost, payload.paidAmount ?? 0));
+  const paidAmount =
+    payload.source === 'حجز إلكتروني'
+      ? 0
+      : Math.max(0, Math.min(treatmentCost, payload.paidAmount ?? 0));
   const docData: Record<string, unknown> = {
     id,
     ownerId: uid,
@@ -2155,6 +2160,20 @@ export async function createFirestoreBooking(
     await setDoc(doc(db, 'bookings', id), docData);
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `bookings/${id}`);
+  }
+
+  try {
+    await setDoc(doc(db, 'bookedSlots', id), {
+      id,
+      ownerId: uid,
+      doctorName: String(docData.doctorName),
+      chairNumber: String(docData.chairNumber),
+      date: String(docData.date),
+      timeSlot: String(docData.timeSlot),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('bookedSlots mirror create warning:', err);
   }
 
   return {
@@ -2257,6 +2276,46 @@ export async function updateFirestoreBooking(
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
+
+  if (updates.status === 'ملغي') {
+    try {
+      await deleteDoc(doc(db, 'bookedSlots', id));
+    } catch {
+      // Non-fatal if slot mirror was absent
+    }
+  } else if (
+    updates.date !== undefined ||
+    updates.timeSlot !== undefined ||
+    updates.status !== undefined
+  ) {
+    try {
+      const bookingSnap = await getDoc(doc(db, 'bookings', id));
+      if (bookingSnap.exists()) {
+        const b = bookingSnap.data();
+        if (b.status === 'ملغي') {
+          await deleteDoc(doc(db, 'bookedSlots', id));
+        } else if (
+          typeof b.ownerId === 'string' &&
+          typeof b.doctorName === 'string' &&
+          typeof b.chairNumber === 'string' &&
+          typeof b.date === 'string' &&
+          typeof b.timeSlot === 'string'
+        ) {
+          await setDoc(doc(db, 'bookedSlots', id), {
+            id,
+            ownerId: b.ownerId,
+            doctorName: clip(b.doctorName, 140),
+            chairNumber: clip(b.chairNumber, 60, 'عيادة 1'),
+            date: clip(b.date, 20),
+            timeSlot: clip(b.timeSlot, 10),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+    } catch (err) {
+      console.warn('bookedSlots mirror update warning:', err);
+    }
+  }
 }
 
 export async function deleteFirestoreBooking(id: string): Promise<void> {
@@ -2265,6 +2324,92 @@ export async function deleteFirestoreBooking(id: string): Promise<void> {
     await deleteDoc(doc(db, 'bookings', id));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
+  }
+  try {
+    await deleteDoc(doc(db, 'bookedSlots', id));
+  } catch {
+    // Non-fatal if slot mirror was absent
+  }
+}
+
+export function subscribePublicBookedSlots(
+  minDateIso: string,
+  onUpdate: (slots: BookedSlotEntry[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'bookedSlots'),
+    where('date', '>=', minDateIso),
+    limit(300)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const slots: BookedSlotEntry[] = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: String(data.id || d.id),
+            ownerId: String(data.ownerId || ''),
+            doctorName: String(data.doctorName || ''),
+            chairNumber: String(data.chairNumber || ''),
+            date: String(data.date || ''),
+            timeSlot: String(data.timeSlot || ''),
+          };
+        })
+        .filter((s) => s.id && s.ownerId && s.doctorName && s.date && s.timeSlot);
+      onUpdate(slots);
+    },
+    (err) => {
+      console.warn('bookedSlots subscription error:', err);
+    }
+  );
+}
+
+export async function syncClinicBookedSlotsFromBookings(
+  ownerId: string,
+  bookings: PatientBooking[],
+  minDateIso: string
+): Promise<void> {
+  if (!ownerId) return;
+  const activeUpcoming = bookings.filter(
+    (b) => b.status !== 'ملغي' && b.date >= minDateIso && b.id && b.doctorName && b.timeSlot
+  );
+  if (activeUpcoming.length === 0) return;
+
+  try {
+    const existingSnap = await getDocs(
+      query(collection(db, 'bookedSlots'), where('ownerId', '==', ownerId), limit(300))
+    );
+    const existingById = new Map<string, { date: string; timeSlot: string }>();
+    for (const d of existingSnap.docs) {
+      const data = d.data();
+      existingById.set(d.id, {
+        date: String(data.date || ''),
+        timeSlot: String(data.timeSlot || ''),
+      });
+    }
+
+    const toSync = activeUpcoming.filter((b) => {
+      const prev = existingById.get(b.id);
+      return !prev || prev.date !== b.date || prev.timeSlot !== b.timeSlot;
+    });
+    if (toSync.length === 0) return;
+
+    await Promise.allSettled(
+      toSync.map((b) =>
+        setDoc(doc(db, 'bookedSlots', sanitizeId(b.id)), {
+          id: sanitizeId(b.id),
+          ownerId,
+          doctorName: clip(b.doctorName, 140),
+          chairNumber: clip(b.chairNumber || 'عيادة 1', 60),
+          date: clip(b.date, 20),
+          timeSlot: clip(b.timeSlot, 10),
+          updatedAt: serverTimestamp(),
+        })
+      )
+    );
+  } catch (err) {
+    console.warn('syncClinicBookedSlotsFromBookings warning:', err);
   }
 }
 
@@ -3812,6 +3957,277 @@ export async function cleanupRejectedPublicDoctorsForAdmin(): Promise<RejectedDo
     console.warn('cleanupRejectedPublicDoctorsForAdmin warning:', err);
   }
   return rejectedDoctors;
+}
+
+function mapDocToArchivedDoctor(
+  d: QueryDocumentSnapshot<DocumentData>
+): ArchivedDoctorRecord {
+  const data = d.data();
+  const rawPrevStatus = String(data.previousStatus || 'rejected');
+  const previousStatus: AccountApprovalStatus =
+    rawPrevStatus === 'approved' || rawPrevStatus === 'pending' || rawPrevStatus === 'rejected'
+      ? rawPrevStatus
+      : 'rejected';
+  const rawClinicType = data.clinicType;
+  const clinicType: ClinicType | undefined =
+    rawClinicType === 'single' || rawClinicType === 'polyclinic' ? rawClinicType : undefined;
+  const archivedAtRaw = data.archivedAt as { toDate?: () => Date } | string | undefined;
+  const archivedAt =
+    typeof archivedAtRaw === 'object' && archivedAtRaw?.toDate
+      ? archivedAtRaw.toDate().toISOString()
+      : typeof archivedAtRaw === 'string' && archivedAtRaw
+        ? archivedAtRaw
+        : new Date().toISOString();
+
+  return {
+    id: String(data.id || d.id),
+    originalUid: String(data.originalUid || d.id),
+    fullName: String(data.fullName || 'طبيب'),
+    entityName: String(data.entityName || ''),
+    email: typeof data.email === 'string' && data.email ? data.email : undefined,
+    phone: typeof data.phone === 'string' && data.phone ? data.phone : undefined,
+    specialty: typeof data.specialty === 'string' && data.specialty ? data.specialty : undefined,
+    clinicType,
+    clinicAddress:
+      typeof data.clinicAddress === 'string' && data.clinicAddress
+        ? data.clinicAddress
+        : undefined,
+    consultationFee:
+      typeof data.consultationFee === 'number' && Number.isFinite(data.consultationFee)
+        ? data.consultationFee
+        : undefined,
+    workingDays:
+      typeof data.workingDays === 'string' && data.workingDays ? data.workingDays : undefined,
+    workingHours:
+      typeof data.workingHours === 'string' && data.workingHours ? data.workingHours : undefined,
+    workingSchedule: normalizeWorkingSchedule(data.workingSchedule),
+    previousStatus,
+    archiveReason:
+      typeof data.archiveReason === 'string' && data.archiveReason
+        ? data.archiveReason
+        : undefined,
+    rejectionReason:
+      typeof data.rejectionReason === 'string' && data.rejectionReason
+        ? data.rejectionReason
+        : undefined,
+    archivedBy: String(data.archivedBy || ''),
+    archivedAt,
+    originalCreatedAt:
+      typeof data.originalCreatedAt === 'string' && data.originalCreatedAt
+        ? data.originalCreatedAt
+        : undefined,
+  };
+}
+
+export function subscribeArchivedDoctors(
+  onUpdate: (items: ArchivedDoctorRecord[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'archivedDoctors'),
+    orderBy('archivedAt', 'desc'),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map(mapDocToArchivedDoctor));
+    },
+    (err) => {
+      console.warn('archivedDoctors subscription error:', err);
+      onError?.(err);
+    }
+  );
+}
+
+export async function archiveAndDeleteFirestoreDoctor(
+  doctor: AuthUser,
+  archiveReason?: string
+): Promise<ArchivedDoctorRecord> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) {
+    throw new Error('يرجى تسجيل الدخول بحساب الإدارة الموثق لإتمام الحذف والأرشفة.');
+  }
+
+  const safeUid = sanitizeId(doctor.id);
+  const archiveRef = doc(db, 'archivedDoctors', safeUid);
+  const userRef = doc(db, 'users', safeUid);
+  const privateRef = doc(db, 'users', safeUid, 'private', 'profile');
+
+  let email = doctor.email?.trim() || '';
+  if (!email) {
+    try {
+      const privateSnap = await getDoc(privateRef);
+      if (privateSnap.exists() && typeof privateSnap.data()?.email === 'string') {
+        email = String(privateSnap.data().email).trim();
+      }
+    } catch {
+      // Optional PII read fallback
+    }
+  }
+
+  const cleanFullName = clip(doctor.fullName, 120, 'طبيب');
+  const cleanEntityName = clip(doctor.entityName, 140, '');
+  const cleanReason = archiveReason?.trim() ? clip(archiveReason.trim(), 300) : undefined;
+  const cleanRejectionReason = doctor.rejectionReason?.trim()
+    ? clip(doctor.rejectionReason.trim(), 300)
+    : undefined;
+  const cleanSchedule = normalizeWorkingSchedule(doctor.workingSchedule);
+  const previousStatus: AccountApprovalStatus = doctor.approvalStatus || 'approved';
+
+  const archivePayload: Record<string, unknown> = {
+    id: safeUid,
+    originalUid: safeUid,
+    fullName: cleanFullName,
+    entityName: cleanEntityName,
+    previousStatus,
+    archivedBy: currentUser.uid,
+    archivedAt: serverTimestamp(),
+  };
+
+  if (email) archivePayload.email = clip(email, 160);
+  if (doctor.phone?.trim()) archivePayload.phone = clip(doctor.phone, 30);
+  if (doctor.specialty?.trim()) archivePayload.specialty = clip(doctor.specialty, 100);
+  if (doctor.clinicType === 'single' || doctor.clinicType === 'polyclinic') {
+    archivePayload.clinicType = doctor.clinicType;
+  }
+  if (doctor.clinicAddress?.trim()) {
+    archivePayload.clinicAddress = clip(doctor.clinicAddress, 200);
+  }
+  if (
+    typeof doctor.consultationFee === 'number' &&
+    Number.isFinite(doctor.consultationFee) &&
+    doctor.consultationFee >= 0 &&
+    doctor.consultationFee <= 100000
+  ) {
+    archivePayload.consultationFee = Math.round(doctor.consultationFee * 100) / 100;
+  }
+  if (doctor.workingDays?.trim()) {
+    archivePayload.workingDays = clip(doctor.workingDays, 100);
+  }
+  if (doctor.workingHours?.trim()) {
+    archivePayload.workingHours = clip(doctor.workingHours, 100);
+  }
+  if (cleanSchedule) {
+    archivePayload.workingSchedule = cleanSchedule;
+  }
+  if (cleanReason) {
+    archivePayload.archiveReason = cleanReason;
+  }
+  if (cleanRejectionReason) {
+    archivePayload.rejectionReason = cleanRejectionReason;
+  }
+  if (doctor.createdAt?.trim()) {
+    archivePayload.originalCreatedAt = clip(doctor.createdAt, 40);
+  }
+
+  try {
+    const existingArchive = await getDoc(archiveRef);
+    if (!existingArchive.exists()) {
+      await setDoc(archiveRef, archivePayload);
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `archivedDoctors/${safeUid}`);
+  }
+
+  await unpublishFirestorePublicDoctorsByOwner(safeUid);
+
+  try {
+    await deleteDoc(userRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `users/${safeUid}`);
+  }
+
+  return {
+    id: safeUid,
+    originalUid: safeUid,
+    fullName: cleanFullName,
+    entityName: cleanEntityName,
+    email: email || undefined,
+    phone: doctor.phone?.trim() || undefined,
+    specialty: doctor.specialty?.trim() || undefined,
+    clinicType: doctor.clinicType,
+    clinicAddress: doctor.clinicAddress?.trim() || undefined,
+    consultationFee:
+      typeof archivePayload.consultationFee === 'number'
+        ? (archivePayload.consultationFee as number)
+        : undefined,
+    workingDays: doctor.workingDays?.trim() || undefined,
+    workingHours: doctor.workingHours?.trim() || undefined,
+    workingSchedule: cleanSchedule,
+    previousStatus,
+    archiveReason: cleanReason,
+    rejectionReason: cleanRejectionReason,
+    archivedBy: currentUser.uid,
+    archivedAt: new Date().toISOString(),
+    originalCreatedAt: doctor.createdAt || undefined,
+  };
+}
+
+export async function restoreFirestoreArchivedDoctor(
+  record: ArchivedDoctorRecord
+): Promise<void> {
+  const safeUid = sanitizeId(record.originalUid || record.id);
+  const userRef = doc(db, 'users', safeUid);
+  const archiveRef = doc(db, 'archivedDoctors', sanitizeId(record.id));
+
+  const userPayload: Record<string, unknown> = {
+    uid: safeUid,
+    displayName: clip(record.fullName, 120, 'طبيب'),
+    entityName: clip(record.entityName, 140, ''),
+    role: 'doctor',
+    approvalStatus: 'pending',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (record.phone?.trim()) userPayload.phone = clip(record.phone, 30);
+  if (record.clinicAddress?.trim()) userPayload.clinicAddress = clip(record.clinicAddress, 200);
+  if (
+    typeof record.consultationFee === 'number' &&
+    Number.isFinite(record.consultationFee) &&
+    record.consultationFee >= 0 &&
+    record.consultationFee <= 100000
+  ) {
+    userPayload.consultationFee = Math.round(record.consultationFee * 100) / 100;
+  }
+  if (record.workingDays?.trim()) userPayload.workingDays = clip(record.workingDays, 100);
+  if (record.workingHours?.trim()) userPayload.workingHours = clip(record.workingHours, 100);
+  const cleanSchedule = normalizeWorkingSchedule(record.workingSchedule);
+  if (cleanSchedule) userPayload.workingSchedule = cleanSchedule;
+  if (record.clinicType === 'single' || record.clinicType === 'polyclinic') {
+    userPayload.clinicType = record.clinicType;
+  }
+  if (record.specialty?.trim()) userPayload.specialty = clip(record.specialty, 100);
+
+  try {
+    const existingUser = await getDoc(userRef);
+    if (!existingUser.exists()) {
+      await setDoc(userRef, userPayload);
+    } else {
+      await updateDoc(userRef, {
+        approvalStatus: 'pending',
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${safeUid}`);
+  }
+
+  try {
+    await deleteDoc(archiveRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `archivedDoctors/${record.id}`);
+  }
+}
+
+export async function deleteFirestoreArchivedDoctorRecord(id: string): Promise<void> {
+  const safeId = sanitizeId(id);
+  try {
+    await deleteDoc(doc(db, 'archivedDoctors', safeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `archivedDoctors/${safeId}`);
+  }
 }
 
 const VALID_BLOOD_TYPES: ReadonlySet<string> = new Set([

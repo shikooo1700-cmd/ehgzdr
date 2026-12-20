@@ -258,6 +258,22 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidBookedSlot(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'doctorName', 'chairNumber', 'date', 'timeSlot', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'doctorName', 'chairNumber', 'date', 'timeSlot', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.doctorName is string && data.doctorName.size() >= 1 && data.doctorName.size() <= 140
+        && data.chairNumber is string && data.chairNumber.size() >= 1 && data.chairNumber.size() <= 60
+        && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
+        && data.timeSlot is string && data.timeSlot.size() >= 4 && data.timeSlot.size() <= 5 && data.timeSlot.matches('^([01]?[0-9]|2[0-3]):[0-5][0-9]$')
+        && data.updatedAt is timestamp;
+    }
+
     function isValidXrayAsset(data) {
       return data.keys().hasAll([
           'id', 'ownerId', 'bookingId', 'title', 'dataUrl', 'createdAt', 'updatedAt'
@@ -653,6 +669,39 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidArchivedDoctor(data) {
+      return data.keys().hasAll([
+          'id', 'originalUid', 'fullName', 'entityName',
+          'previousStatus', 'archivedBy', 'archivedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'originalUid', 'fullName', 'entityName', 'email', 'phone',
+          'specialty', 'clinicType', 'clinicAddress', 'consultationFee',
+          'workingDays', 'workingHours', 'workingSchedule', 'previousStatus',
+          'archiveReason', 'rejectionReason', 'archivedBy', 'archivedAt',
+          'originalCreatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.originalUid)
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && data.entityName is string && data.entityName.size() <= 140
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && (!('specialty' in data) || (data.specialty is string && data.specialty.size() <= 100))
+        && (!('clinicType' in data) || data.clinicType in ['single', 'polyclinic'])
+        && (!('clinicAddress' in data) || (data.clinicAddress is string && data.clinicAddress.size() <= 200))
+        && (!('consultationFee' in data) || (data.consultationFee is number && data.consultationFee >= 0 && data.consultationFee <= 100000))
+        && (!('workingDays' in data) || (data.workingDays is string && data.workingDays.size() <= 100))
+        && (!('workingHours' in data) || (data.workingHours is string && data.workingHours.size() <= 100))
+        && (!('workingSchedule' in data) || isValidWorkingSchedule(data.workingSchedule))
+        && data.previousStatus in ['pending', 'approved', 'rejected']
+        && (!('archiveReason' in data) || (data.archiveReason is string && data.archiveReason.size() <= 300))
+        && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300))
+        && isValidId(data.archivedBy)
+        && data.archivedAt is timestamp
+        && (!('originalCreatedAt' in data) || (data.originalCreatedAt is string && data.originalCreatedAt.size() <= 40));
+    }
+
     // Admins Registry
     match /admins/{adminId} {
       allow get: if isVerifiedUser() && isValidId(adminId) && (request.auth.uid == adminId || isBootstrappedAdmin());
@@ -666,12 +715,21 @@ service cloud.firestore {
       allow create: if isVerifiedUser()
         && isValidId(userId)
         && isValidUserDoc(incoming())
-        && request.auth.uid == userId
         && incoming().uid == userId
-        && !('invitedClinicOwnerId' in incoming())
-        && !('invitedClinicName' in incoming())
-        && ((isBootstrappedAdmin() && incoming().approvalStatus == 'approved')
-          || (incoming().role in ['doctor', 'supplier', 'lab', 'maintenance', 'company'] && incoming().approvalStatus == 'pending'))
+        && (
+          (
+            request.auth.uid == userId
+            && !('invitedClinicOwnerId' in incoming())
+            && !('invitedClinicName' in incoming())
+            && ((isBootstrappedAdmin() && incoming().approvalStatus == 'approved')
+              || (incoming().role in ['doctor', 'supplier', 'lab', 'maintenance', 'company'] && incoming().approvalStatus == 'pending'))
+          )
+          || (
+            isBootstrappedAdmin()
+            && incoming().role == 'doctor'
+            && incoming().approvalStatus in ['pending', 'rejected']
+          )
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
@@ -923,11 +981,22 @@ service cloud.firestore {
     match /bookings/{bookingId} {
       allow get: if isVerifiedUser() && isValidId(bookingId) && (isClinicMember(existing().ownerId) || isAdmin());
       allow list: if isVerifiedUser() && (isClinicMember(existing().ownerId) || isBootstrappedAdmin());
-      allow create: if isApprovedUser()
-        && isValidId(bookingId)
+      allow create: if isValidId(bookingId)
         && isValidBooking(incoming())
         && incoming().id == bookingId
-        && (isClinicMember(incoming().ownerId) || isBootstrappedAdmin())
+        && (
+          (isApprovedUser() && (isClinicMember(incoming().ownerId) || isBootstrappedAdmin()))
+          || (
+            incoming().source == 'حجز إلكتروني'
+            && incoming().status == 'مؤكد'
+            && (!('paidAmount' in incoming()) || incoming().paidAmount == 0)
+            && !('xrayImages' in incoming())
+            && !('whatsappReminderSent' in incoming())
+            && !('whatsappReminderSentAt' in incoming())
+            && exists(/databases/$(database)/documents/publicDoctors/$(('doc_' + incoming().ownerId)))
+            && get(/databases/$(database)/documents/publicDoctors/$(('doc_' + incoming().ownerId))).data.verified == true
+          )
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isApprovedUser()
@@ -1247,6 +1316,48 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if isApprovedDoctorOrAdmin()
         && isValidId(xrayId)
+        && (isClinicMember(existing().ownerId) || isAdmin());
+    }
+
+    // Archived Doctors Collection (Admin-only immutable archive records)
+    match /archivedDoctors/{docId} {
+      allow get: if isAdmin() && isValidId(docId);
+      allow list: if isBootstrappedAdmin();
+      allow create: if isBootstrappedAdmin()
+        && isValidId(docId)
+        && isValidArchivedDoctor(incoming())
+        && incoming().id == docId
+        && incoming().originalUid == docId
+        && incoming().archivedBy == request.auth.uid
+        && incoming().archivedAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    // Non-PII Booked Slots Mirror (Public schedule occupancy matching; zero patient data)
+    match /bookedSlots/{slotId} {
+      allow get: if isValidId(slotId);
+      allow list: if true;
+      allow create: if isValidId(slotId)
+        && isValidBookedSlot(incoming())
+        && incoming().id == slotId
+        && (
+          (isApprovedUser() && (isClinicMember(incoming().ownerId) || isBootstrappedAdmin()))
+          || (
+            exists(/databases/$(database)/documents/publicDoctors/$(('doc_' + incoming().ownerId)))
+            && get(/databases/$(database)/documents/publicDoctors/$(('doc_' + incoming().ownerId))).data.verified == true
+          )
+        )
+        && incoming().updatedAt == request.time;
+      allow update: if isApprovedUser()
+        && isValidId(slotId)
+        && isValidBookedSlot(incoming())
+        && (isClinicMember(existing().ownerId) || isAdmin())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time;
+      allow delete: if isApprovedUser()
+        && isValidId(slotId)
         && (isClinicMember(existing().ownerId) || isAdmin());
     }
   }

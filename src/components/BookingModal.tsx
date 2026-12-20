@@ -26,6 +26,7 @@ import {
 } from '../data/seedData.ts';
 import { useCurrentDateIso } from '../utils/dateSync.ts';
 import type {
+  BookedSlotEntry,
   ClinicDoctorMember,
   DoctorProfile,
   PatientBooking,
@@ -114,6 +115,7 @@ interface BookingModalProps {
   isOpen: boolean;
   onClose: () => void;
   existingBookings: PatientBooking[];
+  bookedSlots?: BookedSlotEntry[];
   prefillPatient?: {
     patientName: string;
     patientPhone: string;
@@ -133,6 +135,7 @@ interface BookingModalProps {
   } | null;
   patientMode?: boolean;
   onSubmit: (payload: {
+    targetOwnerId?: string;
     patientName: string;
     patientPhone: string;
     patientNationalId?: string;
@@ -164,6 +167,7 @@ export function BookingModal({
   isOpen,
   onClose,
   existingBookings,
+  bookedSlots = [],
   prefillPatient,
   prefillDoctor,
   patientMode = false,
@@ -332,6 +336,7 @@ export function BookingModal({
     const safeDoctorName = doctorName || '';
     const [fallbackName, fallbackSpec] = safeDoctorName.split('—').map((s) => s.trim());
     return {
+      ownerId: matched?.ownerId,
       name: matched?.name || fallbackName || safeDoctorName,
       title: matched?.title || (fallbackSpec ? `طبيب ${fallbackSpec}` : 'عيادة تخصصية'),
       specialty: matched?.specialty || fallbackSpec || 'طب عام وتخصصي',
@@ -359,12 +364,14 @@ export function BookingModal({
         all: PatientBooking[];
       }
     >();
+    const seenBookingIds = new Set<string>();
     for (const b of existingBookings) {
       if (b.date !== date || b.status === 'ملغي') continue;
       const isDoctorConflict = b.doctorName === doctorName;
       const isChairConflict = Boolean(chairNumber) && b.chairNumber === chairNumber;
       if (!isDoctorConflict && !isChairConflict) continue;
 
+      seenBookingIds.add(b.id);
       let entry = map.get(b.timeSlot);
       if (!entry) {
         entry = { doctor: [], chair: [], all: [] };
@@ -374,8 +381,41 @@ export function BookingModal({
       if (isChairConflict) entry.chair.push(b);
       entry.all.push(b);
     }
+
+    for (const s of bookedSlots) {
+      if (s.date !== date || seenBookingIds.has(s.id)) continue;
+      if (selectedClinicInfo.ownerId && s.ownerId !== selectedClinicInfo.ownerId) continue;
+      const isDoctorConflict = s.doctorName === doctorName;
+      const isChairConflict = Boolean(chairNumber) && s.chairNumber === chairNumber;
+      if (!isDoctorConflict && !isChairConflict) continue;
+
+      const placeholderBooking: PatientBooking = {
+        id: s.id,
+        patientName: 'موعد محجوز مسبقاً',
+        patientPhone: '',
+        doctorName: s.doctorName,
+        chairNumber: s.chairNumber,
+        date: s.date,
+        timeSlot: s.timeSlot,
+        procedure: 'محجوز',
+        treatmentCost: 0,
+        paidAmount: 0,
+        status: 'مؤكد',
+        source: 'حجز إلكتروني',
+        createdAt: '',
+      };
+
+      let entry = map.get(s.timeSlot);
+      if (!entry) {
+        entry = { doctor: [], chair: [], all: [] };
+        map.set(s.timeSlot, entry);
+      }
+      if (isDoctorConflict) entry.doctor.push(placeholderBooking);
+      if (isChairConflict) entry.chair.push(placeholderBooking);
+      entry.all.push(placeholderBooking);
+    }
     return map;
-  }, [existingBookings, date, doctorName, chairNumber]);
+  }, [existingBookings, bookedSlots, date, doctorName, chairNumber, selectedClinicInfo.ownerId]);
 
   const takenSlots = useMemo(() => new Set(slotConflictsMap.keys()), [slotConflictsMap]);
 
@@ -652,6 +692,7 @@ export function BookingModal({
         ) ||
         undefined;
       const created = await onSubmit({
+        targetOwnerId: isPatientBooking ? selectedClinicInfo.ownerId : undefined,
         patientName: patientName.trim(),
         patientPhone: patientPhone.trim(),
         patientNationalId: patientNationalId.trim() || undefined,
@@ -664,7 +705,7 @@ export function BookingModal({
         visitType,
         procedure: visitType,
         treatmentCost: treatmentCost !== '' ? Number(treatmentCost) : undefined,
-        paidAmount: paidAmount !== '' ? Number(paidAmount) : 0,
+        paidAmount: isPatientBooking ? 0 : paidAmount !== '' ? Number(paidAmount) : 0,
         source: prefillDoctor?.source || 'استقبال العيادة',
       });
       setPatientName('');

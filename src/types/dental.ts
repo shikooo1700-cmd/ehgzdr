@@ -408,3 +408,34 @@ export interface PlatformAggregateCounts {
   totalBookings: number;
   cancelledBookings: number;
 }
+
+export interface ArchivedDoctorRecord {
+  id: string;
+  originalUid: string;
+  fullName: string;
+  entityName: string;
+  email?: string;
+  phone?: string;
+  specialty?: string;
+  clinicType?: ClinicType;
+  clinicAddress?: string;
+  consultationFee?: number;
+  workingDays?: string;
+  workingHours?: string;
+  workingSchedule?: WeeklyWorkingSchedule;
+  previousStatus: AccountApprovalStatus;
+  archiveReason?: string;
+  rejectionReason?: string;
+  archivedBy: string;
+  archivedAt: string;
+  originalCreatedAt?: string;
+}
+
+export interface BookedSlotEntry {
+  id: string;
+  ownerId: string;
+  doctorName: string;
+  chairNumber: string;
+  date: string;
+  timeSlot: string;
+}

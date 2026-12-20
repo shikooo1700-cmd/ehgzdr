@@ -16,28 +16,12 @@ import {
 import { getTodayIso, useCurrentDateIso } from '../utils/dateSync.ts';
 import type { BookingStatus, PatientBooking } from '../types/dental.ts';
 
-const ALL_TIME_SLOTS = [
-  '10:00',
-  '10:30',
-  '11:00',
-  '11:30',
-  '12:00',
-  '12:30',
-  '13:00',
-  '13:30',
-  '14:00',
-  '14:30',
-  '15:00',
-  '15:30',
-  '16:00',
-  '16:30',
-  '17:00',
-  '17:30',
-  '18:00',
-  '18:30',
-  '19:00',
-  '19:30',
-];
+const ALL_TIME_SLOTS = Array.from({ length: 32 }, (_, idx) => {
+  const totalMinutes = 8 * 60 + idx * 30;
+  const hh = String(Math.floor(totalMinutes / 60)).padStart(2, '0');
+  const mm = String(totalMinutes % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+});
 
 const ARABIC_WEEKDAYS = [
   'الأحد',

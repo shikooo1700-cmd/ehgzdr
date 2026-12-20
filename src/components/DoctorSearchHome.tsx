@@ -20,7 +20,7 @@ import {
   MEDICAL_SPECIALTIES,
 } from '../data/seedData.ts';
 import { useCurrentDateIso } from '../utils/dateSync.ts';
-import type { DoctorProfile, PatientBooking } from '../types/dental.ts';
+import type { BookedSlotEntry, DoctorProfile, PatientBooking } from '../types/dental.ts';
 import {
   formatTimeArabic12h,
   getDayScheduleForDate,
@@ -66,6 +66,7 @@ export interface VisitorHomeAction {
 
 interface DoctorSearchHomeProps {
   bookings: PatientBooking[];
+  bookedSlots?: BookedSlotEntry[];
   registeredDoctors?: DoctorProfile[];
   excludedDoctorIds?: string[];
   excludedDoctorNames?: string[];
@@ -81,6 +82,7 @@ interface DoctorSearchHomeProps {
 
 export function DoctorSearchHome({
   bookings,
+  bookedSlots = [],
   registeredDoctors = [],
   excludedDoctorIds = [],
   excludedDoctorNames = [],
@@ -254,14 +256,22 @@ export function DoctorSearchHome({
 
     for (const doc of allDoctors) {
       const takenByDate = new Map<string, Set<string>>();
-      for (const b of bookings) {
-        if (b.doctorName !== doc.fullLabel || b.status === 'ملغي') continue;
-        let set = takenByDate.get(b.date);
+      const markTaken = (dateStr: string, slot: string) => {
+        let set = takenByDate.get(dateStr);
         if (!set) {
           set = new Set<string>();
-          takenByDate.set(b.date, set);
+          takenByDate.set(dateStr, set);
         }
-        set.add(b.timeSlot);
+        set.add(slot);
+      };
+      for (const b of bookings) {
+        if (b.doctorName !== doc.fullLabel || b.status === 'ملغي') continue;
+        markTaken(b.date, b.timeSlot);
+      }
+      for (const s of bookedSlots) {
+        if (s.doctorName !== doc.fullLabel) continue;
+        if (doc.ownerId && s.ownerId !== doc.ownerId) continue;
+        markTaken(s.date, s.timeSlot);
       }
 
       const docEffectiveSchedule = resolveEffectiveWorkingSchedule(
@@ -336,7 +346,7 @@ export function DoctorSearchHome({
     }
 
     return map;
-  }, [allDoctors, bookings, todayIso, tomorrowIso]);
+  }, [allDoctors, bookings, bookedSlots, todayIso, tomorrowIso]);
 
   const filteredDoctors = useMemo(() => {
     const normQuery = normalizeArabicText(effectiveQuery);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import {
+  Archive,
   BarChart3,
   CalendarClock,
   ClipboardList,
@@ -76,6 +77,7 @@ import { INITIAL_WORKSPACE_DATA } from './data/seedData.ts';
 import { auth, googleProvider } from './firebase.ts';
 import {
   ADMIN_BOOTSTRAP_EMAIL,
+  archiveAndDeleteFirestoreDoctor,
   cleanupLegacySeededSuppliersForAdmin,
   cleanupRejectedPublicDoctorsForAdmin,
   createFirestoreBooking,
@@ -83,6 +85,7 @@ import {
   createFirestoreLabOrder,
   createFirestoreMaintenanceTicket,
   createFirestoreSupplyOrder,
+  deleteFirestoreArchivedDoctorRecord,
   deleteFirestoreBooking,
   deleteFirestoreClinicDoctor,
   deleteFirestoreClinicExpense,
@@ -98,15 +101,19 @@ import {
   loadMoreAdminRegistrations,
   loadMoreUserBookings,
   renameFirestoreSupplier,
+  restoreFirestoreArchivedDoctor,
   type RejectedDoctorRef,
   seedUserFirestoreIfEmpty,
   subscribeAdminPlatformBookings,
+  subscribeArchivedDoctors,
   subscribeClinicDoctors,
   subscribeFirestoreRegistrations,
   subscribePatientProfiles,
   subscribePatientSpecialtyFiles,
+  subscribePublicBookedSlots,
   subscribePublicDoctors,
   subscribeUserWorkspace,
+  syncClinicBookedSlotsFromBookings,
   syncClinicDoctorToPublicDirectory,
   unpublishFirestorePublicDoctorsByOwner,
   updateFirestoreBooking,
@@ -126,7 +133,9 @@ import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
 import { initServerClockSync, useCurrentDateIso } from './utils/dateSync.ts';
 import type { WeeklyWorkingSchedule } from './utils/workingSchedule.ts';
 import type {
+  ArchivedDoctorRecord,
   AuthUser,
+  BookedSlotEntry,
   BookingStatus,
   ClinicDoctorMember,
   ClinicExpense,
@@ -388,9 +397,12 @@ export default function App() {
   const [clinicExpensesLoading, setClinicExpensesLoading] = useState(false);
   const [clinicDoctors, setClinicDoctors] = useState<ClinicDoctorMember[]>([]);
   const [publicDoctors, setPublicDoctors] = useState<DoctorProfile[]>([]);
+  const [publicBookedSlots, setPublicBookedSlots] = useState<BookedSlotEntry[]>([]);
+  const [archivedDoctors, setArchivedDoctors] = useState<ArchivedDoctorRecord[]>([]);
   const [extraRejectedDoctors, setExtraRejectedDoctors] = useState<RejectedDoctorRef[]>([]);
   const syncedAdminDoctorsRef = useRef<Set<string>>(new Set());
   const syncedClinicDoctorsRef = useRef<Set<string>>(new Set());
+  const syncedClinicSlotsRef = useRef<string>('');
   const [patientProfiles, setPatientProfiles] = useState<PatientGeneralProfile[]>([]);
   const [patientSpecialtyFiles, setPatientSpecialtyFiles] = useState<PatientSpecialtyFile[]>([]);
   const [serviceReviews, setServiceReviews] = useState<ServiceReview[]>([]);
@@ -399,6 +411,7 @@ export default function App() {
   const [error, setError] = useState('');
 
   useEffect(() => subscribePublicDoctors(setPublicDoctors), []);
+  useEffect(() => subscribePublicBookedSlots(todayIso, setPublicBookedSlots), [todayIso]);
 
   const { rejectedDoctorIds, rejectedDoctorNames } = useMemo(() => {
     const ids = new Set<string>();
@@ -422,6 +435,7 @@ export default function App() {
       }
     };
     for (const r of extraRejectedDoctors) addRef(r.id, r.fullName, r.specialty);
+    for (const a of archivedDoctors) addRef(a.originalUid || a.id, a.fullName, a.specialty);
     for (const u of registrations) {
       if (u.role === 'doctor' && u.approvalStatus === 'rejected') {
         addRef(u.id, u.fullName, u.specialty);
@@ -431,7 +445,7 @@ export default function App() {
       rejectedDoctorIds: Array.from(ids),
       rejectedDoctorNames: Array.from(names),
     };
-  }, [extraRejectedDoctors, registrations]);
+  }, [extraRejectedDoctors, archivedDoctors, registrations]);
 
   const allRegisteredDoctors = useMemo<DoctorProfile[]>(() => {
     const merged: DoctorProfile[] = [];
@@ -646,6 +660,7 @@ export default function App() {
       setHasMoreAdminBookings(false);
       setPlatformCounts(null);
       setExtraRejectedDoctors([]);
+      setArchivedDoctors([]);
       setRegistrationsError('');
       setRegistrationsLoading(false);
       return;
@@ -697,6 +712,12 @@ export default function App() {
         setRegistrationsLoading(false);
       });
 
+      const unsubArchived = subscribeArchivedDoctors((items) => {
+        if (!cancelled) {
+          setArchivedDoctors(items);
+        }
+      });
+
       const unsubBookings = subscribeAdminPlatformBookings((fbBookings, meta) => {
         if (olderAdminBookingsRef.current.length === 0) {
           setAdminBookingsCursor(meta?.lastDoc ?? null);
@@ -715,6 +736,7 @@ export default function App() {
       return () => {
         cancelled = true;
         unsubUsers();
+        unsubArchived();
         unsubBookings();
       };
     }
@@ -861,6 +883,22 @@ export default function App() {
       }
     }
   }, [firebaseUser, authUser?.role, registrations]);
+
+  useEffect(() => {
+    if (!firebaseUser || authUser?.role !== 'doctor' || !effectiveClinicOwnerId || !workspace) {
+      syncedClinicSlotsRef.current = '';
+      return;
+    }
+    const upcomingSig = workspace.bookings
+      .filter((b) => b.status !== 'ملغي' && b.date >= todayIso)
+      .map((b) => `${b.id}:${b.date}:${b.timeSlot}`)
+      .sort()
+      .join('|');
+    const syncKey = `${effectiveClinicOwnerId}::${todayIso}::${upcomingSig}`;
+    if (!upcomingSig || syncedClinicSlotsRef.current === syncKey) return;
+    syncedClinicSlotsRef.current = syncKey;
+    void syncClinicBookedSlotsFromBookings(effectiveClinicOwnerId, workspace.bookings, todayIso);
+  }, [firebaseUser, authUser?.role, effectiveClinicOwnerId, workspace, todayIso]);
 
   useEffect(() => {
     if (!firebaseUser || authUser?.role !== 'doctor' || !effectiveClinicOwnerId) {
@@ -1272,6 +1310,43 @@ export default function App() {
     }
   }
 
+  async function handleArchiveDoctor(doctor: AuthUser, reason?: string) {
+    if (!firebaseUser || authUser?.role !== 'admin') {
+      throw new Error('عملية الحذف والأرشفة متاحة للإدارة المسجّلة سحابياً فقط.');
+    }
+    const archivedRecord = await archiveAndDeleteFirestoreDoctor(doctor, reason);
+    setArchivedDoctors((prev) => [
+      archivedRecord,
+      ...prev.filter((item) => item.id !== archivedRecord.id),
+    ]);
+    olderAdminUsersRef.current = olderAdminUsersRef.current.filter((u) => u.id !== doctor.id);
+    setRegistrations((prev) => prev.filter((u) => u.id !== doctor.id));
+    setPublicDoctors((prev) =>
+      prev.filter(
+        (d) =>
+          d.id !== `doc_${doctor.id}` &&
+          d.id !== `local_doc_${doctor.id}` &&
+          d.ownerId !== doctor.id
+      )
+    );
+    setExtraRejectedDoctors((prev) => prev.filter((r) => r.id !== doctor.id));
+    void refreshPlatformCounts();
+  }
+
+  async function handleRestoreArchivedDoctor(record: ArchivedDoctorRecord) {
+    if (!firebaseUser || authUser?.role !== 'admin') return;
+    await restoreFirestoreArchivedDoctor(record);
+    setArchivedDoctors((prev) => prev.filter((item) => item.id !== record.id));
+    setExtraRejectedDoctors((prev) => prev.filter((r) => r.id !== record.originalUid));
+    void refreshPlatformCounts();
+  }
+
+  async function handleDeleteArchivedDoctor(recordId: string) {
+    if (!firebaseUser || authUser?.role !== 'admin') return;
+    await deleteFirestoreArchivedDoctorRecord(recordId);
+    setArchivedDoctors((prev) => prev.filter((item) => item.id !== recordId));
+  }
+
   async function handleLoadMoreAdminUsers() {
     if (!firebaseUser || !adminUsersCursor || loadingMoreAdminUsers) return;
     setLoadingMoreAdminUsers(true);
@@ -1380,6 +1455,7 @@ export default function App() {
   }
 
   async function handleCreateBooking(payload: {
+    targetOwnerId?: string;
     patientName: string;
     patientPhone: string;
     patientNationalId?: string;
@@ -1399,9 +1475,44 @@ export default function App() {
     source: 'استقبال العيادة' | 'حجز إلكتروني';
     notes?: string;
   }): Promise<PatientBooking> {
+    const isOnlineClinicBooking =
+      payload.source === 'حجز إلكتروني' && Boolean(payload.targetOwnerId?.trim());
+
+    if (isOnlineClinicBooking) {
+      const targetClinicOwnerId = payload.targetOwnerId!.trim();
+      const created = await createFirestoreBooking(targetClinicOwnerId, {
+        ...payload,
+        paidAmount: 0,
+      });
+      setPublicBookedSlots((prev) => [
+        ...prev.filter((s) => s.id !== created.id),
+        {
+          id: created.id,
+          ownerId: targetClinicOwnerId,
+          doctorName: created.doctorName,
+          chairNumber: created.chairNumber,
+          date: created.date,
+          timeSlot: created.timeSlot,
+        },
+      ]);
+      return created;
+    }
+
     if (firebaseUser) {
       const targetUid = effectiveClinicOwnerId || firebaseUser.uid;
-      return await createFirestoreBooking(targetUid, payload);
+      const created = await createFirestoreBooking(targetUid, payload);
+      setPublicBookedSlots((prev) => [
+        ...prev.filter((s) => s.id !== created.id),
+        {
+          id: created.id,
+          ownerId: targetUid,
+          doctorName: created.doctorName,
+          chairNumber: created.chairNumber,
+          date: created.date,
+          timeSlot: created.timeSlot,
+        },
+      ]);
+      return created;
     }
     const res = await fetch('/api/bookings', {
       method: 'POST',
@@ -2545,6 +2656,28 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => {
+                            setAdminViewMode('archive');
+                            handleSelectSection('approvals');
+                          }}
+                          className={`flex w-full items-center gap-2.5 rounded-xl pr-7 pl-3 py-2 text-xs transition-all duration-150 whitespace-nowrap ${
+                            activeSection === 'approvals' && adminViewMode === 'archive'
+                              ? 'bg-gradient-to-l from-blue-50 to-blue-50/40 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
+                              : 'font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                          }`}
+                        >
+                          <Archive
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              activeSection === 'approvals' && adminViewMode === 'archive'
+                                ? 'text-blue-700'
+                                : 'text-slate-400'
+                            }`}
+                          />
+                          <span className="truncate">أرشيف الأطباء</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
                             setAdminViewMode('stats');
                             handleSelectSection('approvals');
                           }}
@@ -2853,6 +2986,28 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => {
+                                setAdminViewMode('archive');
+                                handleSelectSection('approvals');
+                              }}
+                              className={`flex w-full items-center gap-2.5 rounded-xl pr-7 pl-3 py-2 text-xs transition-colors ${
+                                activeSection === 'approvals' && adminViewMode === 'archive'
+                                  ? 'bg-blue-50 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
+                                  : 'font-medium text-slate-600 hover:bg-slate-50'
+                              }`}
+                            >
+                              <Archive
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  activeSection === 'approvals' && adminViewMode === 'archive'
+                                    ? 'text-blue-700'
+                                    : 'text-slate-400'
+                                }`}
+                              />
+                              <span className="truncate">أرشيف الأطباء</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
                                 setAdminViewMode('stats');
                                 handleSelectSection('approvals');
                               }}
@@ -2900,11 +3055,13 @@ export default function App() {
               <h1 className="truncate font-display text-base font-bold text-slate-900 sm:text-lg">
                 {activeSection === 'approvals' && adminViewMode === 'stats'
                   ? 'إحصائيات المنصة'
-                  : activeSection === 'approvals' && adminViewMode === 'directory'
-                    ? 'الأطباء والشركات والمعامل'
-                    : activeSection === 'stats' && authUser?.clinicType === 'polyclinic'
-                      ? 'إحصائيات المركز'
-                      : SECTION_TITLES[activeSection]}
+                  : activeSection === 'approvals' && adminViewMode === 'archive'
+                    ? 'أرشيف الأطباء'
+                    : activeSection === 'approvals' && adminViewMode === 'directory'
+                      ? 'الأطباء والشركات والمعامل'
+                      : activeSection === 'stats' && authUser?.clinicType === 'polyclinic'
+                        ? 'إحصائيات المركز'
+                        : SECTION_TITLES[activeSection]}
               </h1>
             </div>
 
@@ -2974,6 +3131,7 @@ export default function App() {
                   {activeSection === 'home' && allowedSections.includes('home') && (
                     <DoctorSearchHome
                       bookings={workspace.bookings}
+                      bookedSlots={publicBookedSlots}
                       registeredDoctors={allRegisteredDoctors}
                       excludedDoctorIds={rejectedDoctorIds}
                       excludedDoctorNames={rejectedDoctorNames}
@@ -2993,6 +3151,7 @@ export default function App() {
                   {activeSection === 'approvals' && authUser?.role === 'admin' && (
                     <AdminApprovals
                       registrations={registrations}
+                      archivedDoctors={archivedDoctors}
                       currentAdmin={authUser}
                       bookings={platformBookings}
                       suppliers={workspace.suppliers}
@@ -3017,6 +3176,13 @@ export default function App() {
                         }
                       }}
                       onReviewRegistration={handleReviewRegistration}
+                      onArchiveDoctor={firebaseUser ? handleArchiveDoctor : undefined}
+                      onRestoreArchivedDoctor={
+                        firebaseUser ? handleRestoreArchivedDoctor : undefined
+                      }
+                      onDeleteArchivedDoctor={
+                        firebaseUser ? handleDeleteArchivedDoctor : undefined
+                      }
                     />
                   )}
                   {activeSection === 'stats' && authUser?.role === 'doctor' && (
@@ -3274,6 +3440,7 @@ export default function App() {
             setDoctorBookingPrefill(null);
           }}
           existingBookings={workspace.bookings}
+          bookedSlots={publicBookedSlots}
           clinicDoctors={clinicDoctors}
           registeredDoctors={allRegisteredDoctors}
           prefillPatient={bookingPrefill}
