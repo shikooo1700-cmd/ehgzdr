@@ -435,6 +435,18 @@ export function BookingsManager({
     ).length;
   }, [bookings, selectedDayIso]);
 
+  const upcomingOtherDayOnlineBookings = useMemo(() => {
+    return bookings
+      .filter(
+        (b) =>
+          b.source === 'حجز إلكتروني' &&
+          b.status !== 'ملغي' &&
+          b.date >= todayIso &&
+          b.date !== selectedDayIso
+      )
+      .sort((a, b) => `${a.date} ${a.timeSlot}`.localeCompare(`${b.date} ${b.timeSlot}`));
+  }, [bookings, selectedDayIso, todayIso]);
+
   const statusCounts = useMemo(() => {
     const counts = new Map<BookingStatus, number>();
     let total = 0;
@@ -774,7 +786,9 @@ export function BookingsManager({
       </div>
 
       {/* New / Pending Online Bookings Alert Banner */}
-      {(pendingOnlineBookings.length > 0 || selectedDayOnlineCount > 0) && (
+      {(pendingOnlineBookings.length > 0 ||
+        selectedDayOnlineCount > 0 ||
+        upcomingOtherDayOnlineBookings.length > 0) && (
         <div
           role="status"
           aria-live="polite"
@@ -811,7 +825,7 @@ export function BookingsManager({
                     أقرب طلب: «{pendingOnlineBookings[0].patientName}» · {pendingOnlineBookings[0].date} ({pendingOnlineBookings[0].timeSlot})
                   </p>
                 </>
-              ) : (
+              ) : selectedDayOnlineCount > 0 ? (
                 <p className="font-semibold">
                   يوجد {selectedDayOnlineCount}{' '}
                   {selectedDayOnlineCount === 1
@@ -819,6 +833,18 @@ export function BookingsManager({
                     : 'حجوزات إلكترونية عبر الموقع'}{' '}
                   ضمن مواعيد هذا اليوم
                 </p>
+              ) : (
+                <>
+                  <p className="font-semibold">
+                    يوجد {upcomingOtherDayOnlineBookings.length}{' '}
+                    {upcomingOtherDayOnlineBookings.length === 1
+                      ? 'حجز إلكتروني قادم في تاريخ آخر'
+                      : 'حجوزات إلكترونية قادمة في تواريخ أخرى'}
+                  </p>
+                  <p className="mt-0.5 text-[11px] opacity-85">
+                    أقرب حجز: «{upcomingOtherDayOnlineBookings[0].patientName}» · {upcomingOtherDayOnlineBookings[0].date} ({upcomingOtherDayOnlineBookings[0].timeSlot})
+                  </p>
+                </>
               )}
             </div>
           </div>
@@ -838,7 +864,7 @@ export function BookingsManager({
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 <span>مراجعة الطلبات</span>
               </button>
-            ) : (
+            ) : selectedDayOnlineCount > 0 ? (
               <button
                 type="button"
                 onClick={() => {
@@ -855,6 +881,20 @@ export function BookingsManager({
                     ? 'عرض كل المصادر'
                     : 'عرض حجوزات الموقع'}
                 </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setScheduleDisplay('daily');
+                  setSelectedDayIso(upcomingOtherDayOnlineBookings[0].date);
+                  setSelectedSourceFilter('حجز إلكتروني');
+                  setSelectedStatusFilter('all');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-sky-300 bg-white px-3 py-1.5 text-xs font-semibold text-sky-900 transition-colors hover:bg-sky-100/60 whitespace-nowrap"
+              >
+                <Globe className="h-3.5 w-3.5" />
+                <span>الانتقال إلى {upcomingOtherDayOnlineBookings[0].date}</span>
               </button>
             )}
           </div>

@@ -187,6 +187,7 @@ export function BookingModal({
 }: BookingModalProps) {
   const { todayIso, tomorrowIso } = useCurrentDateIso();
   const effectiveDefaultDate = defaultDate || todayIso;
+  const isPatientBooking = patientMode || Boolean(prefillDoctor);
 
   const availableDoctors = useMemo(() => {
     const seen = new Set<string>();
@@ -197,6 +198,16 @@ export function BookingModal({
       seen.add(clean);
       list.push(clean);
     };
+    if (isPatientBooking) {
+      addDoc(prefillDoctor?.doctorName);
+      for (const regDoc of registeredDoctors) {
+        if (regDoc.ownerId) addDoc(regDoc.fullLabel);
+      }
+      for (const regDoc of registeredDoctors) {
+        addDoc(regDoc.fullLabel);
+      }
+      return list;
+    }
     addDoc(defaultDoctorName);
     for (const member of clinicDoctors) {
       const label = member.specialty
@@ -210,7 +221,14 @@ export function BookingModal({
     for (const d of DOCTORS_LIST) addDoc(d);
     for (const b of existingBookings) addDoc(b.doctorName);
     return list;
-  }, [defaultDoctorName, clinicDoctors, registeredDoctors, existingBookings]);
+  }, [
+    isPatientBooking,
+    prefillDoctor?.doctorName,
+    defaultDoctorName,
+    clinicDoctors,
+    registeredDoctors,
+    existingBookings,
+  ]);
 
   const [bookingChannel, setBookingChannel] = useState<'website' | 'clinic'>('website');
   const [copiedPhone, setCopiedPhone] = useState(false);
@@ -254,7 +272,7 @@ export function BookingModal({
   } | null>(null);
   const [copiedTrackingCode, setCopiedTrackingCode] = useState(false);
 
-  const isPatientBooking = patientMode || Boolean(prefillDoctor);
+  const [autoShiftedFromToday, setAutoShiftedFromToday] = useState(false);
 
   const patientFiles = useMemo<PatientFileSummary[]>(() => {
     if (isPatientBooking) return [];
@@ -338,12 +356,23 @@ export function BookingModal({
   }, [hasSearchInput, patientFiles, patientName, patientPhone]);
 
   const selectedClinicInfo = useMemo(() => {
+    const normDoc = doctorName.trim().toLowerCase();
+    const matchDoctor = (d: DoctorProfile) => {
+      const full = d.fullLabel.trim().toLowerCase();
+      const name = d.name.trim().toLowerCase();
+      return Boolean(normDoc) && (full === normDoc || name === normDoc);
+    };
     const matched =
-      (prefillDoctor?.clinicProfile?.fullLabel === doctorName
+      (prefillDoctor?.clinicProfile?.ownerId &&
+      prefillDoctor.clinicProfile.fullLabel.trim().toLowerCase() === normDoc
         ? prefillDoctor.clinicProfile
         : undefined) ||
-      registeredDoctors.find((d) => d.fullLabel === doctorName || d.name === doctorName) ||
-      DOCTORS_DIRECTORY.find((d) => d.fullLabel === doctorName || d.name === doctorName);
+      registeredDoctors.find((d) => Boolean(d.ownerId) && matchDoctor(d)) ||
+      (prefillDoctor?.clinicProfile?.fullLabel.trim().toLowerCase() === normDoc
+        ? prefillDoctor.clinicProfile
+        : undefined) ||
+      registeredDoctors.find(matchDoctor) ||
+      DOCTORS_DIRECTORY.find(matchDoctor);
 
     const safeDoctorName = doctorName || '';
     const [fallbackName, fallbackSpec] = safeDoctorName.split('—').map((s) => s.trim());
@@ -485,6 +514,7 @@ export function BookingModal({
     setCopiedPhone(false);
     setDismissedSuggestions(false);
     setAllowConflictOverride(false);
+    setAutoShiftedFromToday(false);
 
     let initialDoctor = doctorName;
     let initialChair = chairNumber;
@@ -549,10 +579,31 @@ export function BookingModal({
       setPatientPhone('');
       setPatientAge('');
       setLinkedPatientKey(null);
-      const fallbackDoc = defaultDoctorName || availableDoctors[0] || '';
-      if (!doctorName && fallbackDoc) {
+      const preferredRegistered = isPatientBooking
+        ? registeredDoctors.find((d) => Boolean(d.ownerId)) || registeredDoctors[0]
+        : undefined;
+      const currentMatchesValidOnline =
+        !isPatientBooking ||
+        registeredDoctors.some(
+          (d) =>
+            Boolean(d.ownerId) &&
+            (d.fullLabel.trim() === doctorName.trim() || d.name.trim() === doctorName.trim())
+        );
+      const fallbackDoc = isPatientBooking
+        ? preferredRegistered?.fullLabel || availableDoctors[0] || ''
+        : defaultDoctorName || availableDoctors[0] || '';
+      if ((!doctorName || !currentMatchesValidOnline) && fallbackDoc) {
         setDoctorName(fallbackDoc);
         initialDoctor = fallbackDoc;
+      }
+      if (isPatientBooking && preferredRegistered && (!doctorName || !currentMatchesValidOnline)) {
+        if (preferredRegistered.chairNumber && CHAIRS_LIST.includes(preferredRegistered.chairNumber)) {
+          setChairNumber(preferredRegistered.chairNumber);
+          initialChair = preferredRegistered.chairNumber;
+        }
+        setTreatmentCost(String(preferredRegistered.consultationFee ?? 350));
+      } else {
+        setTreatmentCost('500');
       }
       setSpecialty(
         inferSpecialtyFromDoctor(
@@ -565,7 +616,6 @@ export function BookingModal({
       setDate(effectiveDefaultDate);
       setPatientNationalId('');
       setVisitType('كشف جديد');
-      setTreatmentCost('500');
       setPaidAmount('0');
     }
 
@@ -585,6 +635,9 @@ export function BookingModal({
     if (isPatientBooking && initialSlots.length === 0) {
       const nextDays = getUpcomingWorkingDays(todayIso, tomorrowIso, initialSchedule, 1, 14);
       if (nextDays[0]) {
+        if (initialDate === todayIso && nextDays[0].iso !== todayIso) {
+          setAutoShiftedFromToday(true);
+        }
         initialDate = nextDays[0].iso;
         setDate(initialDate);
         initialSlots = nextDays[0].slots;
@@ -641,6 +694,26 @@ export function BookingModal({
     }
   }, [isOpen, isPatientBooking, displayedSlots, takenSlots, timeSlot]);
 
+  useEffect(() => {
+    if (!isOpen || !isPatientBooking || prefillDoctor) return;
+    if (registeredDoctors.length === 0) return;
+    const currentHasOwner = registeredDoctors.some(
+      (d) =>
+        Boolean(d.ownerId) &&
+        (d.fullLabel.trim().toLowerCase() === doctorName.trim().toLowerCase() ||
+          d.name.trim().toLowerCase() === doctorName.trim().toLowerCase())
+    );
+    if (currentHasOwner) return;
+    const firstValid = registeredDoctors.find((d) => Boolean(d.ownerId)) || registeredDoctors[0];
+    if (!firstValid) return;
+    setDoctorName(firstValid.fullLabel);
+    setSpecialty(firstValid.specialty || '');
+    if (firstValid.chairNumber && CHAIRS_LIST.includes(firstValid.chairNumber)) {
+      setChairNumber(firstValid.chairNumber);
+    }
+    setTreatmentCost(String(firstValid.consultationFee ?? 350));
+  }, [isOpen, isPatientBooking, prefillDoctor, registeredDoctors, doctorName]);
+
   function handleSelectPatientFile(patient: PatientFileSummary) {
     setPatientName(patient.patientName);
     setPatientPhone(patient.patientPhone);
@@ -667,6 +740,10 @@ export function BookingModal({
     setError('');
     if (!patientName.trim() || !patientPhone.trim() || !doctorName.trim()) {
       setError('يرجى إدخال اسم المريض ورقم الهاتف والطبيب المعالج.');
+      return;
+    }
+    if (isPatientBooking && !selectedClinicInfo.ownerId?.trim()) {
+      setError('يرجى اختيار طبيب وعيادة مسجّلة ومفعّلة حتى يصل الحجز مباشرة إلى جدول العيادة.');
       return;
     }
     if (isPatientBooking && (isSelectedDayClosed || !dayWorkingSlots.includes(timeSlot))) {
@@ -1498,6 +1575,13 @@ export function BookingModal({
                 />
               </div>
             </div>
+
+            {autoShiftedFromToday && isPatientBooking && date !== todayIso && (
+              <p className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-1.5 text-[11px] font-medium text-amber-900">
+                ملاحظة: اليوم إجازة في جدول هذه العيادة، لذلك تم تحويل التاريخ تلقائياً إلى أقرب يوم عمل متاح (
+                <span className="font-mono font-bold tabular-nums">{date}</span>).
+              </p>
+            )}
 
             {selectedDaySchedule?.enabled ? (
               <p className="text-[11px] font-medium text-slate-600">

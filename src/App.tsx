@@ -500,6 +500,7 @@ export default function App() {
           workingDays: authUser.workingDays || 'السبت — الخميس',
           workingHours: authUser.workingHours || '10:00 ص — 08:00 م',
           workingSchedule: authUser.workingSchedule,
+          autoConfirmOnlineBookings: authUser.autoConfirmOnlineBookings,
           languages: ['العربية', 'الإنجليزية'],
           qualifications: `${cleanSpec} · ${m.clinicName}`,
           bio: `رعاية طبية تشخيصية وعلاجية في تخصص ${cleanSpec} ضمن ${m.clinicName}.`,
@@ -519,6 +520,7 @@ export default function App() {
     authUser?.workingDays,
     authUser?.workingHours,
     authUser?.workingSchedule,
+    authUser?.autoConfirmOnlineBookings,
     authUser?.phone,
     clinicDoctors,
   ]);
@@ -833,12 +835,13 @@ export default function App() {
           workingDays: authUser.workingDays,
           workingHours: authUser.workingHours,
           workingSchedule: authUser.workingSchedule,
+          autoConfirmOnlineBookings: authUser.autoConfirmOnlineBookings,
         };
         const scheduleSig = clinicDefaults.workingSchedule
           ? JSON.stringify(clinicDefaults.workingSchedule)
           : '';
         for (const member of members) {
-          const syncKey = `${member.id}:${member.name}:${member.specialty}:${member.clinicName}:${member.chairNumber || ''}:${clinicDefaults.clinicAddress || ''}:${clinicDefaults.clinicPhone || ''}:${clinicDefaults.consultationFee ?? ''}:${clinicDefaults.workingDays || ''}:${clinicDefaults.workingHours || ''}:${scheduleSig}`;
+          const syncKey = `${member.id}:${member.name}:${member.specialty}:${member.clinicName}:${member.chairNumber || ''}:${clinicDefaults.clinicAddress || ''}:${clinicDefaults.clinicPhone || ''}:${clinicDefaults.consultationFee ?? ''}:${clinicDefaults.workingDays || ''}:${clinicDefaults.workingHours || ''}:${scheduleSig}:${clinicDefaults.autoConfirmOnlineBookings ?? ''}`;
           if (!syncedClinicDoctorsRef.current.has(syncKey)) {
             syncedClinicDoctorsRef.current.add(syncKey);
             void syncClinicDoctorToPublicDirectory(member, clinicDefaults).catch(() => undefined);
@@ -856,6 +859,7 @@ export default function App() {
     authUser?.workingDays,
     authUser?.workingHours,
     authUser?.workingSchedule,
+    authUser?.autoConfirmOnlineBookings,
     effectiveClinicOwnerId,
   ]);
 
@@ -868,7 +872,7 @@ export default function App() {
       if (u.role !== 'doctor') continue;
       const status = u.approvalStatus || 'approved';
       const scheduleSig = u.workingSchedule ? JSON.stringify(u.workingSchedule) : '';
-      const syncKey = `${u.id}:${status}:${u.fullName}:${u.entityName}:${u.specialty || ''}:${u.invitedClinicOwnerId || ''}:${u.clinicAddress || ''}:${u.phone || ''}:${u.consultationFee ?? ''}:${u.workingDays || ''}:${u.workingHours || ''}:${scheduleSig}`;
+      const syncKey = `${u.id}:${status}:${u.fullName}:${u.entityName}:${u.specialty || ''}:${u.invitedClinicOwnerId || ''}:${u.clinicAddress || ''}:${u.phone || ''}:${u.consultationFee ?? ''}:${u.workingDays || ''}:${u.workingHours || ''}:${scheduleSig}:${u.autoConfirmOnlineBookings ?? ''}`;
       if (syncedAdminDoctorsRef.current.has(syncKey)) continue;
       syncedAdminDoctorsRef.current.add(syncKey);
       if (status === 'approved' && !u.invitedClinicOwnerId) {
@@ -882,6 +886,7 @@ export default function App() {
           workingDays: u.workingDays,
           workingHours: u.workingHours,
           workingSchedule: u.workingSchedule,
+          autoConfirmOnlineBookings: u.autoConfirmOnlineBookings,
           syncExisting: false,
         }).catch(() => undefined);
       } else if (status === 'rejected') {
@@ -993,6 +998,7 @@ export default function App() {
             workingDays: approval.workingDays,
             workingHours: approval.workingHours,
             workingSchedule: approval.workingSchedule,
+            autoConfirmOnlineBookings: approval.autoConfirmOnlineBookings,
             approvalStatus: 'approved',
             createdAt: new Date().toISOString(),
           });
@@ -1023,6 +1029,7 @@ export default function App() {
                   workingDays: approval.workingDays,
                   workingHours: approval.workingHours,
                   workingSchedule: approval.workingSchedule,
+                  autoConfirmOnlineBookings: approval.autoConfirmOnlineBookings,
                   syncExisting: false,
                 }).catch(() => undefined);
               }
@@ -1522,6 +1529,10 @@ export default function App() {
       ]);
       return created;
     }
+    if (payload.source === 'حجز إلكتروني' && !firebaseUser && !payload.targetOwnerId?.trim()) {
+      throw new Error('تعذر ربط الحجز الإلكتروني بالعيادة. يرجى اختيار طبيب مسجّل ومفعّل من القائمة.');
+    }
+
     const res = await fetch('/api/bookings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
