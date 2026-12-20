@@ -77,6 +77,7 @@ import { auth, googleProvider } from './firebase.ts';
 import {
   ADMIN_BOOTSTRAP_EMAIL,
   cleanupLegacySeededSuppliersForAdmin,
+  cleanupRejectedPublicDoctorsForAdmin,
   createFirestoreBooking,
   createFirestoreClinicExpense,
   createFirestoreLabOrder,
@@ -97,6 +98,7 @@ import {
   loadMoreAdminRegistrations,
   loadMoreUserBookings,
   renameFirestoreSupplier,
+  type RejectedDoctorRef,
   seedUserFirestoreIfEmpty,
   subscribeAdminPlatformBookings,
   subscribeClinicDoctors,
@@ -106,7 +108,7 @@ import {
   subscribePublicDoctors,
   subscribeUserWorkspace,
   syncClinicDoctorToPublicDirectory,
-  unpublishFirestorePublicDoctor,
+  unpublishFirestorePublicDoctorsByOwner,
   updateFirestoreBooking,
   updateFirestoreLabStatus,
   updateFirestoreMaintenanceStatus,
@@ -386,6 +388,7 @@ export default function App() {
   const [clinicExpensesLoading, setClinicExpensesLoading] = useState(false);
   const [clinicDoctors, setClinicDoctors] = useState<ClinicDoctorMember[]>([]);
   const [publicDoctors, setPublicDoctors] = useState<DoctorProfile[]>([]);
+  const [extraRejectedDoctors, setExtraRejectedDoctors] = useState<RejectedDoctorRef[]>([]);
   const syncedAdminDoctorsRef = useRef<Set<string>>(new Set());
   const syncedClinicDoctorsRef = useRef<Set<string>>(new Set());
   const [patientProfiles, setPatientProfiles] = useState<PatientGeneralProfile[]>([]);
@@ -397,14 +400,54 @@ export default function App() {
 
   useEffect(() => subscribePublicDoctors(setPublicDoctors), []);
 
+  const { rejectedDoctorIds, rejectedDoctorNames } = useMemo(() => {
+    const ids = new Set<string>();
+    const names = new Set<string>();
+    const addRef = (id: string, fullName?: string, specialty?: string) => {
+      const cleanId = id.trim();
+      if (!cleanId) return;
+      ids.add(cleanId);
+      ids.add(`doc_${cleanId}`);
+      ids.add(`local_doc_${cleanId}`);
+      const cleanName = fullName?.trim();
+      if (cleanName) {
+        const baseName = cleanName.includes('—') ? cleanName.split('—')[0].trim() : cleanName;
+        names.add(cleanName);
+        if (baseName) {
+          names.add(baseName);
+          if (specialty?.trim()) {
+            names.add(`${baseName} — ${specialty.trim()}`);
+          }
+        }
+      }
+    };
+    for (const r of extraRejectedDoctors) addRef(r.id, r.fullName, r.specialty);
+    for (const u of registrations) {
+      if (u.role === 'doctor' && u.approvalStatus === 'rejected') {
+        addRef(u.id, u.fullName, u.specialty);
+      }
+    }
+    return {
+      rejectedDoctorIds: Array.from(ids),
+      rejectedDoctorNames: Array.from(names),
+    };
+  }, [extraRejectedDoctors, registrations]);
+
   const allRegisteredDoctors = useMemo<DoctorProfile[]>(() => {
     const merged: DoctorProfile[] = [];
     const seenIds = new Set<string>();
     const seenLabels = new Set<string>();
+    const rejectedIdSet = new Set(rejectedDoctorIds);
 
     const addDoctor = (docItem: DoctorProfile) => {
       const labelKey = docItem.fullLabel.trim().toLowerCase();
       if (!labelKey || seenIds.has(docItem.id) || seenLabels.has(labelKey)) return;
+      if (
+        rejectedIdSet.has(docItem.id) ||
+        (docItem.ownerId && rejectedIdSet.has(docItem.ownerId))
+      ) {
+        return;
+      }
       seenIds.add(docItem.id);
       seenLabels.add(labelKey);
       merged.push(docItem);
@@ -449,6 +492,7 @@ export default function App() {
   }, [
     publicDoctors,
     workspace?.registeredDoctors,
+    rejectedDoctorIds,
     authUser?.role,
     authUser?.clinicAddress,
     authUser?.consultationFee,
@@ -601,6 +645,7 @@ export default function App() {
       setAdminBookingsCursor(null);
       setHasMoreAdminBookings(false);
       setPlatformCounts(null);
+      setExtraRejectedDoctors([]);
       setRegistrationsError('');
       setRegistrationsLoading(false);
       return;
@@ -613,6 +658,23 @@ export default function App() {
       olderAdminBookingsRef.current = [];
 
       void cleanupLegacySeededSuppliersForAdmin();
+      void cleanupRejectedPublicDoctorsForAdmin()
+        .then((rejectedList) => {
+          if (!cancelled) {
+            setExtraRejectedDoctors(rejectedList);
+            if (rejectedList.length > 0) {
+              const rejectedIdSet = new Set(rejectedList.map((r) => r.id));
+              setPublicDoctors((prev) =>
+                prev.filter(
+                  (d) =>
+                    !rejectedIdSet.has(d.id.replace(/^(doc_|local_doc_)/, '')) &&
+                    !(d.ownerId && rejectedIdSet.has(d.ownerId))
+                )
+              );
+            }
+          }
+        })
+        .catch(() => undefined);
       void fetchPlatformAggregateCounts()
         .then((counts) => {
           if (!cancelled) setPlatformCounts(counts);
@@ -795,7 +857,7 @@ export default function App() {
           syncExisting: false,
         }).catch(() => undefined);
       } else if (status === 'rejected') {
-        void unpublishFirestorePublicDoctor(`doc_${u.id}`).catch(() => undefined);
+        void unpublishFirestorePublicDoctorsByOwner(u.id).catch(() => undefined);
       }
     }
   }, [firebaseUser, authUser?.role, registrations]);
@@ -1096,35 +1158,53 @@ export default function App() {
   ) {
     if (firebaseUser && authUser?.role === 'admin') {
       await updateFirestoreUserApproval(userId, action, rejectionReason);
+      const targetReg = registrations.find((u) => u.id === userId);
       if (action === 'approve') {
-        const approvedTarget = registrations.find((u) => u.id === userId);
-        if (approvedTarget?.role === 'doctor') {
-          if (!approvedTarget.invitedClinicOwnerId) {
+        setExtraRejectedDoctors((prev) => prev.filter((r) => r.id !== userId));
+        if (targetReg?.role === 'doctor') {
+          if (!targetReg.invitedClinicOwnerId) {
             void ensureFirestorePublicDoctorEntry(userId, {
-              fullName: approvedTarget.fullName,
-              entityName: approvedTarget.entityName,
-              specialty: approvedTarget.specialty,
-              clinicAddress: approvedTarget.clinicAddress,
-              clinicPhone: approvedTarget.phone,
-              consultationFee: approvedTarget.consultationFee,
-              workingDays: approvedTarget.workingDays,
-              workingHours: approvedTarget.workingHours,
-              workingSchedule: approvedTarget.workingSchedule,
+              fullName: targetReg.fullName,
+              entityName: targetReg.entityName,
+              specialty: targetReg.specialty,
+              clinicAddress: targetReg.clinicAddress,
+              clinicPhone: targetReg.phone,
+              consultationFee: targetReg.consultationFee,
+              workingDays: targetReg.workingDays,
+              workingHours: targetReg.workingHours,
+              workingSchedule: targetReg.workingSchedule,
               syncExisting: true,
             }).catch(() => undefined);
           }
-        } else if (approvedTarget && approvedTarget.role !== 'admin') {
+        } else if (targetReg && targetReg.role !== 'admin') {
           void ensureFirestoreCompanyDirectoryEntry(userId, {
-            role: approvedTarget.role,
-            companyType: approvedTarget.companyType,
-            entityName: approvedTarget.entityName,
-            phone: approvedTarget.phone,
-            targetSpecialty: approvedTarget.targetSpecialty,
+            role: targetReg.role,
+            companyType: targetReg.companyType,
+            entityName: targetReg.entityName,
+            phone: targetReg.phone,
+            targetSpecialty: targetReg.targetSpecialty,
             syncExisting: true,
           }).catch(() => undefined);
         }
       } else {
-        void unpublishFirestorePublicDoctor(`doc_${userId}`).catch(() => undefined);
+        await unpublishFirestorePublicDoctorsByOwner(userId).catch(() => undefined);
+        setPublicDoctors((prev) =>
+          prev.filter(
+            (d) =>
+              d.id !== `doc_${userId}` &&
+              d.id !== `local_doc_${userId}` &&
+              d.ownerId !== userId
+          )
+        );
+        if (targetReg?.role === 'doctor') {
+          setExtraRejectedDoctors((prev) => {
+            if (prev.some((r) => r.id === userId)) return prev;
+            return [
+              ...prev,
+              { id: userId, fullName: targetReg.fullName, specialty: targetReg.specialty },
+            ];
+          });
+        }
       }
       const nextStatus = action === 'approve' ? 'approved' : 'rejected';
       if (olderAdminUsersRef.current.length > 0) {
@@ -1165,6 +1245,31 @@ export default function App() {
       throw new Error(data.error || 'تعذر تحديث حالة الحساب.');
     }
     setRegistrations((prev) => prev.map((u) => (u.id === userId ? data.user! : u)));
+    if (action === 'reject' && data.user.role === 'doctor') {
+      setExtraRejectedDoctors((prev) => {
+        if (prev.some((r) => r.id === userId)) return prev;
+        return [
+          ...prev,
+          { id: userId, fullName: data.user!.fullName, specialty: data.user!.specialty },
+        ];
+      });
+      setWorkspace((prev) =>
+        prev
+          ? {
+              ...prev,
+              registeredDoctors: (prev.registeredDoctors ?? []).filter(
+                (d) =>
+                  d.id !== `local_doc_${userId}` &&
+                  d.id !== `doc_${userId}` &&
+                  d.ownerId !== userId
+              ),
+            }
+          : prev
+      );
+    } else if (action === 'approve') {
+      setExtraRejectedDoctors((prev) => prev.filter((r) => r.id !== userId));
+      void loadWorkspace();
+    }
   }
 
   async function handleLoadMoreAdminUsers() {
@@ -1848,13 +1953,29 @@ export default function App() {
     companyType?: 'maintenance' | 'lab';
   }) {
     if (!authUser) return;
-    if (!firebaseUser) {
-      throw new Error('يجب تسجيل الدخول بحساب Google المعتمد لحفظ مواعيد العمل بشكل دائم.');
+    if (!firebaseUser || !firebaseUser.emailVerified) {
+      throw new Error('يجب تسجيل الدخول بحساب Google موثّق لحفظ مواعيد العمل بشكل دائم.');
     }
-    const savedProfile = await updateFirestoreUserProfile(firebaseUser.uid, {
-      role: authUser.role,
-      ...updates,
-    });
+    if (firebaseUser.uid !== authUser.id) {
+      throw new Error(
+        'معرف المستخدم المسجّل حالياً لا يطابق بيانات الحساب النشط. يرجى تسجيل الخروج وإعادة الدخول بحساب مالك العيادة.'
+      );
+    }
+    const isClinicOwnerDoctor = authUser.role === 'doctor' && !authUser.invitedClinicOwnerId;
+    const clinicOwnerId = isClinicOwnerDoctor ? effectiveClinicOwnerId || authUser.id : undefined;
+    if (isClinicOwnerDoctor && firebaseUser.uid !== clinicOwnerId) {
+      throw new Error(
+        'لا يمكنك تعديل مواعيد عمل عيادة لا تملكها (معرف المستخدم auth.uid لا يطابق معرف مالك العيادة).'
+      );
+    }
+    const savedProfile = await updateFirestoreUserProfile(
+      firebaseUser.uid,
+      {
+        role: authUser.role,
+        ...updates,
+      },
+      clinicOwnerId ? { clinicOwnerId } : undefined
+    );
     setAuthUser((prev) =>
       prev
         ? {
@@ -1892,7 +2013,9 @@ export default function App() {
                 : prev.workingHours,
             workingSchedule:
               prev.role === 'doctor' && !prev.invitedClinicOwnerId
-                ? (savedProfile.workingSchedule ?? updates.workingSchedule ?? prev.workingSchedule)
+                ? (updates.workingSchedule !== undefined
+                    ? savedProfile.workingSchedule
+                    : (savedProfile.workingSchedule ?? prev.workingSchedule))
                 : prev.workingSchedule,
             clinicType:
               prev.role === 'doctor' ? (updates.clinicType ?? prev.clinicType) : prev.clinicType,
@@ -1949,7 +2072,9 @@ export default function App() {
           workingDays: savedProfile.workingDays ?? updates.workingDays ?? authUser.workingDays,
           workingHours: savedProfile.workingHours ?? updates.workingHours ?? authUser.workingHours,
           workingSchedule:
-            savedProfile.workingSchedule ?? updates.workingSchedule ?? authUser.workingSchedule,
+            updates.workingSchedule !== undefined
+              ? savedProfile.workingSchedule
+              : (savedProfile.workingSchedule ?? authUser.workingSchedule),
         };
         await ensureFirestorePublicDoctorEntry(firebaseUser.uid, {
           fullName: savedProfile.displayName ?? updates.displayName,
@@ -2850,6 +2975,8 @@ export default function App() {
                     <DoctorSearchHome
                       bookings={workspace.bookings}
                       registeredDoctors={allRegisteredDoctors}
+                      excludedDoctorIds={rejectedDoctorIds}
+                      excludedDoctorNames={rejectedDoctorNames}
                       externalQuery={globalSearch}
                       visitorAction={visitorAction}
                       onViewStateChange={handleVisitorViewStateChange}

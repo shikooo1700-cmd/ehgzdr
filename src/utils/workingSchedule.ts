@@ -263,6 +263,221 @@ export function getUpcomingWorkingDays(
   return days;
 }
 
+function normalizeArabicDigits(input: string): string {
+  return input
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+}
+
+function normalizeArabicForSchedule(input: string): string {
+  return normalizeArabicDigits(input)
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .trim();
+}
+
+const DAY_NAME_MATCHERS: ReadonlyArray<{ key: WeekdayKey; patterns: RegExp[] }> = [
+  { key: 'sat', patterns: [/(?:ال)?سبت/] },
+  { key: 'sun', patterns: [/(?:ال)?احد/] },
+  { key: 'mon', patterns: [/(?:ال)?(?:اثنين|تنين)/] },
+  { key: 'tue', patterns: [/(?:ال)?ثلاثاء?/] },
+  { key: 'wed', patterns: [/(?:ال)?اربعاء?/] },
+  { key: 'thu', patterns: [/(?:ال)?خميس/] },
+  { key: 'fri', patterns: [/(?:ال)?جمعه/] },
+];
+
+function extractWeekdayKeysInOrder(segment: string): WeekdayKey[] {
+  const hits: Array<{ key: WeekdayKey; index: number }> = [];
+  for (const matcher of DAY_NAME_MATCHERS) {
+    for (const pattern of matcher.patterns) {
+      const m = pattern.exec(segment);
+      if (m) {
+        hits.push({ key: matcher.key, index: m.index });
+        break;
+      }
+    }
+  }
+  return hits.sort((a, b) => a.index - b.index).map((h) => h.key);
+}
+
+export function parseArabicWorkingDaysText(workingDays?: string): Set<WeekdayKey> | null {
+  if (!workingDays || !workingDays.trim()) return null;
+  const text = normalizeArabicForSchedule(workingDays);
+  if (!text) return null;
+
+  if (/(?:مغلق|مغلقه|متوقف|لا يوجد)/.test(text)) {
+    return new Set<WeekdayKey>();
+  }
+
+  const exclusionSplit = text.split(/(?:ما\s*عدا|عدا|باستثناء|الا\s+يوم|الا\s+|اجازه\s+يوم|اجازه)/);
+  const hasExclusion = exclusionSplit.length > 1;
+  const mainPart = exclusionSplit[0].trim();
+  const excludedPart = hasExclusion ? exclusionSplit.slice(1).join(' ') : '';
+
+  const isDaily = /(?:يوميا|كل\s*يوم|كل\s*الايام|طوال\s*الاسبوع|جميع\s*الايام|ايام\s*الاسبوع)/.test(mainPart);
+  if (isDaily) {
+    const result = new Set<WeekdayKey>(WEEKDAY_KEYS);
+    if (excludedPart) {
+      for (const excludedKey of extractWeekdayKeysInOrder(excludedPart)) {
+        result.delete(excludedKey);
+      }
+    }
+    return result;
+  }
+
+  const orderedMainDays = extractWeekdayKeysInOrder(mainPart);
+  if (orderedMainDays.length === 0) {
+    if (hasExclusion) {
+      const result = new Set<WeekdayKey>(WEEKDAY_KEYS);
+      for (const excludedKey of extractWeekdayKeysInOrder(excludedPart)) {
+        result.delete(excludedKey);
+      }
+      return result;
+    }
+    return null;
+  }
+
+  const isRange =
+    orderedMainDays.length === 2 &&
+    /(?:—|–|-|\sالي\s|\sحتي\s|\sلـ\s?)/.test(mainPart) &&
+    !mainPart.includes('،') &&
+    !mainPart.includes(',') &&
+    !/\sو\s/.test(mainPart);
+
+  let enabled: Set<WeekdayKey>;
+  if (isRange) {
+    const startIdx = WEEKDAY_KEYS.indexOf(orderedMainDays[0]);
+    const endIdx = WEEKDAY_KEYS.indexOf(orderedMainDays[1]);
+    enabled = new Set<WeekdayKey>();
+    if (startIdx >= 0 && endIdx >= 0) {
+      if (startIdx <= endIdx) {
+        for (let i = startIdx; i <= endIdx; i += 1) {
+          enabled.add(WEEKDAY_KEYS[i]);
+        }
+      } else {
+        for (let i = startIdx; i < WEEKDAY_KEYS.length; i += 1) {
+          enabled.add(WEEKDAY_KEYS[i]);
+        }
+        for (let i = 0; i <= endIdx; i += 1) {
+          enabled.add(WEEKDAY_KEYS[i]);
+        }
+      }
+    }
+  } else {
+    enabled = new Set<WeekdayKey>(orderedMainDays);
+  }
+
+  if (excludedPart) {
+    for (const excludedKey of extractWeekdayKeysInOrder(excludedPart)) {
+      enabled.delete(excludedKey);
+    }
+  }
+
+  return enabled;
+}
+
+interface ParsedTimeToken {
+  hour: number;
+  minute: number;
+  period: 'am' | 'pm' | null;
+}
+
+function snapToHalfHour(totalMinutes: number): number {
+  const clamped = Math.max(0, Math.min(23 * 60 + 30, totalMinutes));
+  return Math.round(clamped / 30) * 30;
+}
+
+function to24hMinutes(token: ParsedTimeToken, inferredPeriod: 'am' | 'pm' | null): number {
+  let h = token.hour;
+  const period = token.period ?? inferredPeriod;
+  if (period === 'pm' && h < 12) h += 12;
+  if (period === 'am' && h === 12) h = 0;
+  if (h < 0 || h > 23 || token.minute < 0 || token.minute > 59) return -1;
+  return h * 60 + token.minute;
+}
+
+export function parseArabicWorkingHoursText(
+  workingHours?: string
+): { start: string; end: string } | null {
+  if (!workingHours || !workingHours.trim()) return null;
+  const text = normalizeArabicForSchedule(workingHours);
+  const timeRegex =
+    /(\d{1,2})(?::(\d{2}))?\s*(صباحا|صباح|فجرا|ص|am|مساء|مسا|ظهرا|ظهر|عصرا|عصر|م|pm)?/gi;
+
+  const tokens: ParsedTimeToken[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = timeRegex.exec(text)) !== null) {
+    const hour = Number(match[1]);
+    const minute = match[2] ? Number(match[2]) : 0;
+    const rawPeriod = (match[3] || '').toLowerCase();
+    if (Number.isNaN(hour) || Number.isNaN(minute) || hour > 23 || minute > 59) continue;
+    let period: 'am' | 'pm' | null = null;
+    if (rawPeriod === 'ص' || rawPeriod === 'am' || rawPeriod.startsWith('صباح') || rawPeriod.startsWith('فجر')) {
+      period = 'am';
+    } else if (
+      rawPeriod === 'م' ||
+      rawPeriod === 'pm' ||
+      rawPeriod.startsWith('مسا') ||
+      rawPeriod.startsWith('ظهر') ||
+      rawPeriod.startsWith('عصر')
+    ) {
+      period = 'pm';
+    }
+    tokens.push({ hour, minute, period });
+    if (tokens.length >= 2) break;
+  }
+
+  if (tokens.length < 2) return null;
+  const [first, second] = tokens;
+  const firstInferred = first.period ?? (second.period && first.hour <= second.hour ? second.period : null);
+  const secondInferred = second.period ?? first.period;
+  const startMinsRaw = to24hMinutes(first, firstInferred);
+  const endMinsRaw = to24hMinutes(second, secondInferred);
+  if (startMinsRaw < 0 || endMinsRaw < 0) return null;
+
+  const startMins = snapToHalfHour(startMinsRaw);
+  const endMins = snapToHalfHour(endMinsRaw);
+  if (endMins <= startMins) return null;
+
+  return {
+    start: minutesToTime(startMins),
+    end: minutesToTime(endMins),
+  };
+}
+
+export function deriveScheduleFromWorkingText(
+  workingDays?: string,
+  workingHours?: string
+): WeeklyWorkingSchedule {
+  const base = cloneSchedule(DEFAULT_WORKING_SCHEDULE);
+  const parsedDays = parseArabicWorkingDaysText(workingDays);
+  const parsedHours = parseArabicWorkingHoursText(workingHours);
+
+  for (const key of WEEKDAY_KEYS) {
+    base[key] = {
+      enabled: parsedDays ? parsedDays.has(key) : base[key].enabled,
+      start: parsedHours ? parsedHours.start : base[key].start,
+      end: parsedHours ? parsedHours.end : base[key].end,
+    };
+  }
+  return base;
+}
+
+export function resolveEffectiveWorkingSchedule(
+  schedule?: WeeklyWorkingSchedule,
+  workingDays?: string,
+  workingHours?: string
+): WeeklyWorkingSchedule {
+  if (schedule) return schedule;
+  if (workingDays?.trim() || workingHours?.trim()) {
+    return deriveScheduleFromWorkingText(workingDays, workingHours);
+  }
+  return DEFAULT_WORKING_SCHEDULE;
+}
+
 export function summarizeWorkingDays(schedule: WeeklyWorkingSchedule): string {
   const enabledMeta = WEEKDAYS_META.filter((d) => schedule[d.key].enabled);
   if (enabledMeta.length === 0) return 'العيادة مغلقة مؤقتاً';
@@ -276,6 +491,12 @@ export function summarizeWorkingDays(schedule: WeeklyWorkingSchedule): string {
 
   if (isContiguous) {
     return `${enabledMeta[0].label} — ${enabledMeta[enabledMeta.length - 1].label}`.slice(0, 100);
+  }
+  if (enabledMeta.length === 6) {
+    const offDay = WEEKDAYS_META.find((d) => !schedule[d.key].enabled);
+    if (offDay) {
+      return `يومياً ما عدا ${offDay.label}`.slice(0, 100);
+    }
   }
   return enabledMeta.map((d) => d.label).join('، ').slice(0, 100);
 }

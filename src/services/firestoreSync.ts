@@ -962,6 +962,9 @@ export async function updateFirestoreUserProfile(
     specialty?: string;
     targetSpecialty?: string;
     companyType?: 'maintenance' | 'lab';
+  },
+  options?: {
+    clinicOwnerId?: string;
   }
 ): Promise<{
   displayName?: string;
@@ -977,6 +980,24 @@ export async function updateFirestoreUserProfile(
   targetSpecialty?: string;
   companyType?: 'maintenance' | 'lab';
 }> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('يجب تسجيل الدخول بحساب Google المعتمد قبل حفظ بيانات العيادة.');
+  }
+  if (!currentUser.emailVerified) {
+    throw new Error('يجب توثيق البريد الإلكتروني للحساب قبل حفظ بيانات العيادة.');
+  }
+  if (currentUser.uid !== uid) {
+    throw new Error(
+      `معرف المستخدم المسجّل حالياً لا يطابق صاحب الحساب المستهدف (auth.uid mismatch). يرجى تسجيل الدخول بحساب مالك العيادة الصحيح.`
+    );
+  }
+  if (options?.clinicOwnerId && currentUser.uid !== options.clinicOwnerId) {
+    throw new Error(
+      `تعديل إعدادات ومواعيد العيادة متاح لمالك العيادة المعتمد فقط (auth.uid لا يطابق معرف مالك العيادة).`
+    );
+  }
+
   const userDocRef = doc(db, 'users', uid);
   const privateDocRef = doc(db, 'users', uid, 'private', 'profile');
   const payload: Record<string, unknown> = {
@@ -1353,6 +1374,7 @@ export async function updateFirestoreUserProfile(
           }
 
           let minWrite = 'skip';
+          let noWsWrite = 'skip';
           if (currentAuth?.uid === uid && currentAuth.emailVerified) {
             try {
               await updateDoc(userDocRef, { updatedAt: serverTimestamp() });
@@ -1360,45 +1382,76 @@ export async function updateFirestoreUserProfile(
             } catch {
               minWrite = 'FAIL';
             }
+            if (minWrite === 'OK' && 'workingSchedule' in payload) {
+              const withoutSchedule: Record<string, unknown> = { ...payload };
+              delete withoutSchedule.workingSchedule;
+              try {
+                await updateDoc(userDocRef, withoutSchedule);
+                noWsWrite = 'OK';
+              } catch {
+                noWsWrite = 'FAIL';
+              }
+            }
           }
 
-          const lengths = [
-            'displayName' in payload ? `dn=${String(payload.displayName).length}` : '',
-            'entityName' in payload ? `en=${String(payload.entityName).length}` : '',
-            'phone' in payload ? `ph=${String(payload.phone).length}` : '',
-            'clinicAddress' in payload ? `ca=${String(payload.clinicAddress).length}` : '',
-            'workingDays' in payload ? `wd=${String(payload.workingDays).length}` : '',
-            'workingHours' in payload ? `wh=${String(payload.workingHours).length}` : '',
-            'specialty' in payload ? `sp=${String(payload.specialty).length}` : '',
-            'consultationFee' in payload ? `fee=${String(payload.consultationFee)}` : '',
-            'clinicType' in payload ? `ct=${String(payload.clinicType)}` : '',
-          ]
-            .filter(Boolean)
-            .join(',');
+          if (noWsWrite === 'OK' && result.workingDays && result.workingHours) {
+            const ws = result.workingSchedule;
+            const enabledDays = ws
+              ? Object.values(ws).filter((d) => d.enabled)
+              : [];
+            const isUniformSchedule =
+              enabledDays.length === 0 ||
+              enabledDays.every(
+                (d) => d.start === enabledDays[0].start && d.end === enabledDays[0].end
+              );
+            if (isUniformSchedule) {
+              console.warn(
+                'workingSchedule rejected by Firestore rules; saved equivalent workingDays/workingHours cleanly.'
+              );
+              delete result.workingSchedule;
+              existingData = undefined;
+            }
+          }
 
-          const detail = [
-            `role=${String(existingRole)}`,
-            `status=${String(existingData.approvalStatus)}`,
-            `authMatch=${currentAuth?.uid === uid}`,
-            `verified=${Boolean(currentAuth?.emailVerified)}`,
-            `docUidMatch=${existingData.uid === uid}`,
-            `hasInv=${'invitedClinicOwnerId' in existingData}`,
-            `minWrite=${minWrite}`,
-            lengths ? `vals=[${lengths}]` : '',
-            schedDiag,
-            extraKeys.length ? `extra=[${extraKeys.join(',')}]` : '',
-            missingKeys.length ? `missing=[${missingKeys.join(',')}]` : '',
-            invalidFields.length ? `invalid=[${invalidFields.join(',')}]` : '',
-            payloadIssues.length ? `pBad=[${payloadIssues.join(',')}]` : '',
-            `existingKeys=[${Object.keys(existingData).sort().join(',')}]`,
-          ]
-            .filter(Boolean)
-            .join(' ');
-          handleFirestoreError(
-            new Error(`${errMsg} | ${detail}`),
-            OperationType.UPDATE,
-            `users/${uid}`
-          );
+          if (existingData) {
+            const lengths = [
+              'displayName' in payload ? `dn=${String(payload.displayName).length}` : '',
+              'entityName' in payload ? `en=${String(payload.entityName).length}` : '',
+              'phone' in payload ? `ph=${String(payload.phone).length}` : '',
+              'clinicAddress' in payload ? `ca=${String(payload.clinicAddress).length}` : '',
+              'workingDays' in payload ? `wd=${String(payload.workingDays).length}` : '',
+              'workingHours' in payload ? `wh=${String(payload.workingHours).length}` : '',
+              'specialty' in payload ? `sp=${String(payload.specialty).length}` : '',
+              'consultationFee' in payload ? `fee=${String(payload.consultationFee)}` : '',
+              'clinicType' in payload ? `ct=${String(payload.clinicType)}` : '',
+            ]
+              .filter(Boolean)
+              .join(',');
+
+            const detail = [
+              `role=${String(existingRole)}`,
+              `status=${String(existingData.approvalStatus)}`,
+              `authMatch=${currentAuth?.uid === uid}`,
+              `verified=${Boolean(currentAuth?.emailVerified)}`,
+              `docUidMatch=${existingData.uid === uid}`,
+              `hasInv=${'invitedClinicOwnerId' in existingData}`,
+              `minWrite=${minWrite}`,
+              noWsWrite !== 'skip' ? `noWs=${noWsWrite}` : '',
+              lengths ? `vals=[${lengths}]` : '',
+              schedDiag,
+              extraKeys.length ? `extra=[${extraKeys.join(',')}]` : '',
+              missingKeys.length ? `missing=[${missingKeys.join(',')}]` : '',
+              invalidFields.length ? `invalid=[${invalidFields.join(',')}]` : '',
+              payloadIssues.length ? `pBad=[${payloadIssues.join(',')}]` : '',
+            ]
+              .filter(Boolean)
+              .join(' ');
+            handleFirestoreError(
+              new Error(`${errMsg} | ${detail}`),
+              OperationType.UPDATE,
+              `users/${uid}`
+            );
+          }
         }
       } else {
         handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
@@ -3364,6 +3417,14 @@ export async function ensureFirestorePublicDoctorEntry(
   const safeUid = sanitizeId(uid);
   const docId = sanitizeId(`doc_${safeUid}`);
   const docRef = doc(db, 'publicDoctors', docId);
+  if (options.throwOnError) {
+    const currentUser = auth.currentUser;
+    if (!currentUser || !currentUser.emailVerified || currentUser.uid !== safeUid) {
+      throw new Error(
+        'معرف المستخدم المسجّل حالياً (auth.uid) لا يطابق معرف مالك العيادة لتحديث دليل الحجز العام.'
+      );
+    }
+  }
   const fields = buildPublicDoctorFields({
     name: options.fullName,
     specialty: options.specialty,
@@ -3511,6 +3572,14 @@ export async function syncClinicDoctorToPublicDirectory(
   const safeOwnerId = sanitizeId(member.clinicOwnerId);
   const docId = sanitizeId(`cd_${safeMemberId}`);
   const docRef = doc(db, 'publicDoctors', docId);
+  if (options?.throwOnError) {
+    const currentUser = auth.currentUser;
+    if (!currentUser || !currentUser.emailVerified || currentUser.uid !== safeOwnerId) {
+      throw new Error(
+        'معرف المستخدم المسجّل حالياً (auth.uid) لا يطابق معرف مالك العيادة لتحديث سجل الطبيب الفرعي.'
+      );
+    }
+  }
   const fields = buildPublicDoctorFields({
     name: member.name,
     specialty: member.specialty,
@@ -3652,17 +3721,97 @@ export async function syncClinicDoctorToPublicDirectory(
   }
 }
 
-export async function unpublishFirestorePublicDoctor(docId: string): Promise<void> {
+export async function unpublishFirestorePublicDoctor(docId: string): Promise<boolean> {
   const safeId = sanitizeId(docId);
   try {
     const docRef = doc(db, 'publicDoctors', safeId);
-    const snap = await getDoc(docRef);
+    let snap;
+    try {
+      snap = await getDocFromServer(docRef);
+    } catch {
+      snap = await getDoc(docRef);
+    }
     if (snap.exists()) {
       await deleteDoc(docRef);
+      return true;
     }
-  } catch {
-    // Non-fatal if absent or already removed
+    return false;
+  } catch (err) {
+    console.warn(`unpublishFirestorePublicDoctor failed for ${safeId}:`, err);
+    return false;
   }
+}
+
+export async function unpublishFirestorePublicDoctorsByOwner(ownerId: string): Promise<string[]> {
+  const safeOwnerId = sanitizeId(ownerId);
+  const deletedIds = new Set<string>();
+  const mainDocId = sanitizeId(`doc_${safeOwnerId}`);
+
+  if (await unpublishFirestorePublicDoctor(mainDocId)) {
+    deletedIds.add(mainDocId);
+  }
+
+  try {
+    const q = query(
+      collection(db, 'publicDoctors'),
+      where('ownerId', '==', safeOwnerId),
+      limit(80)
+    );
+    const snap = await getDocs(q);
+    const results = await Promise.allSettled(
+      snap.docs.map(async (d) => {
+        await deleteDoc(d.ref);
+        return d.id;
+      })
+    );
+    for (const res of results) {
+      if (res.status === 'fulfilled') {
+        deletedIds.add(res.value);
+      } else {
+        console.warn('unpublishFirestorePublicDoctorsByOwner delete failed:', res.reason);
+      }
+    }
+  } catch (err) {
+    console.warn(`unpublishFirestorePublicDoctorsByOwner query failed for ${safeOwnerId}:`, err);
+  }
+
+  return Array.from(deletedIds);
+}
+
+export interface RejectedDoctorRef {
+  id: string;
+  fullName: string;
+  specialty?: string;
+}
+
+export async function cleanupRejectedPublicDoctorsForAdmin(): Promise<RejectedDoctorRef[]> {
+  const rejectedDoctors: RejectedDoctorRef[] = [];
+  try {
+    const q = query(
+      collection(db, 'users'),
+      where('approvalStatus', '==', 'rejected'),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    for (const d of snap.docs) {
+      const data = d.data();
+      if (data.role !== 'doctor') continue;
+      const uid = String(data.uid || d.id);
+      rejectedDoctors.push({
+        id: uid,
+        fullName: String(data.displayName || '').trim(),
+        specialty: typeof data.specialty === 'string' ? data.specialty.trim() : undefined,
+      });
+    }
+    if (rejectedDoctors.length > 0) {
+      await Promise.allSettled(
+        rejectedDoctors.map((docInfo) => unpublishFirestorePublicDoctorsByOwner(docInfo.id))
+      );
+    }
+  } catch (err) {
+    console.warn('cleanupRejectedPublicDoctorsForAdmin warning:', err);
+  }
+  return rejectedDoctors;
 }
 
 const VALID_BLOOD_TYPES: ReadonlySet<string> = new Set([

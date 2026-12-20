@@ -36,6 +36,7 @@ import {
   getDayScheduleForDate,
   getSlotsForDate,
   getUpcomingWorkingDays,
+  resolveEffectiveWorkingSchedule,
 } from '../utils/workingSchedule.ts';
 
 const TIME_SLOTS = [
@@ -340,7 +341,11 @@ export function BookingModal({
       phone: matched?.phone || '',
       workingDays: matched?.workingDays || 'السبت — الخميس',
       workingHours: matched?.workingHours || '10:00 ص — 08:00 م',
-      workingSchedule: matched?.workingSchedule,
+      workingSchedule: resolveEffectiveWorkingSchedule(
+        matched?.workingSchedule,
+        matched?.workingDays,
+        matched?.workingHours
+      ),
       consultationFee: matched?.consultationFee ?? (Number(treatmentCost) || 400),
     };
   }, [doctorName, prefillDoctor, registeredDoctors, chairNumber, treatmentCost]);
@@ -516,7 +521,11 @@ export function BookingModal({
         : undefined) ||
       registeredDoctors.find((d) => d.fullLabel === initialDoctor || d.name === initialDoctor) ||
       DOCTORS_DIRECTORY.find((d) => d.fullLabel === initialDoctor || d.name === initialDoctor);
-    const initialSchedule = matchedForInitial?.workingSchedule;
+    const initialSchedule = resolveEffectiveWorkingSchedule(
+      matchedForInitial?.workingSchedule,
+      matchedForInitial?.workingDays,
+      matchedForInitial?.workingHours
+    );
     let initialSlots = getSlotsForDate(initialDate, initialSchedule);
 
     if (isPatientBooking && initialSlots.length === 0) {

@@ -22,9 +22,10 @@ import { parseNumericValue, sanitizeDecimalInput } from '../utils/numericInput.t
 import {
   areWorkingSchedulesEqual,
   cloneSchedule,
-  DEFAULT_WORKING_SCHEDULE,
+  deriveScheduleFromWorkingText,
   generateSlotsForRange,
   HALF_HOUR_TIME_OPTIONS,
+  resolveEffectiveWorkingSchedule,
   summarizeWorkingDays,
   summarizeWorkingHours,
   timeToMinutes,
@@ -124,7 +125,13 @@ export function DoctorProfileAndUpgradeModal({
     currentUser.consultationFee !== undefined ? String(currentUser.consultationFee) : ''
   );
   const [workingSchedule, setWorkingSchedule] = useState<WeeklyWorkingSchedule>(() =>
-    cloneSchedule(currentUser.workingSchedule ?? DEFAULT_WORKING_SCHEDULE)
+    cloneSchedule(
+      resolveEffectiveWorkingSchedule(
+        currentUser.workingSchedule,
+        currentUser.workingDays,
+        currentUser.workingHours
+      )
+    )
   );
   const [clinicType, setClinicType] = useState<ClinicType>(
     currentUser.clinicType || 'single'
@@ -174,7 +181,13 @@ export function DoctorProfileAndUpgradeModal({
         currentUser.consultationFee !== undefined ? String(currentUser.consultationFee) : ''
       );
       setWorkingSchedule(
-        cloneSchedule(currentUser.workingSchedule ?? DEFAULT_WORKING_SCHEDULE)
+        cloneSchedule(
+          resolveEffectiveWorkingSchedule(
+            currentUser.workingSchedule,
+            currentUser.workingDays,
+            currentUser.workingHours
+          )
+        )
       );
       setClinicType(currentUser.clinicType || 'single');
       if (!currentUser.specialty) {
@@ -612,9 +625,11 @@ export function DoctorProfileAndUpgradeModal({
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2">
                   <span>مواعيد العمل</span>
                   <span className="font-medium text-slate-800">
-                    {currentUser.workingDays || currentUser.workingHours
-                      ? [currentUser.workingDays, currentUser.workingHours].filter(Boolean).join(' · ')
-                      : 'غير محددة'}
+                    {currentUser.workingSchedule
+                      ? `${summarizeWorkingDays(currentUser.workingSchedule)} · ${summarizeWorkingHours(currentUser.workingSchedule)}`
+                      : currentUser.workingDays || currentUser.workingHours
+                        ? [currentUser.workingDays, currentUser.workingHours].filter(Boolean).join(' · ')
+                        : 'غير محددة'}
                   </span>
                 </div>
               </div>
@@ -1134,30 +1149,49 @@ export function DoctorProfileAndUpgradeModal({
                             جدول أيام وساعات العمل الأسبوعي
                           </h4>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const sourceDay =
-                              WEEKDAY_KEYS.map((k) => workingSchedule[k]).find((d) => d.enabled) ??
-                              workingSchedule.sat;
-                            setWorkingSchedule((prev) => {
-                              const next = cloneSchedule(prev);
-                              for (const key of WEEKDAY_KEYS) {
-                                if (next[key].enabled) {
-                                  next[key] = {
-                                    ...next[key],
-                                    start: sourceDay.start,
-                                    end: sourceDay.end,
-                                  };
+                        <div className="flex flex-wrap items-center gap-2">
+                          {(currentUser.workingDays || currentUser.workingHours) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setWorkingSchedule(
+                                  deriveScheduleFromWorkingText(
+                                    currentUser.workingDays,
+                                    currentUser.workingHours
+                                  )
+                                );
+                                if (error) setError('');
+                              }}
+                              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap"
+                            >
+                              مطابقة مع مواعيد العيادة
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const sourceDay =
+                                WEEKDAY_KEYS.map((k) => workingSchedule[k]).find((d) => d.enabled) ??
+                                workingSchedule.sat;
+                              setWorkingSchedule((prev) => {
+                                const next = cloneSchedule(prev);
+                                for (const key of WEEKDAY_KEYS) {
+                                  if (next[key].enabled) {
+                                    next[key] = {
+                                      ...next[key],
+                                      start: sourceDay.start,
+                                      end: sourceDay.end,
+                                    };
+                                  }
                                 }
-                              }
-                              return next;
-                            });
-                          }}
-                          className="rounded-lg border border-blue-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-blue-700 transition-colors hover:bg-blue-50 whitespace-nowrap"
-                        >
-                          توحيد ساعات كل أيام العمل
-                        </button>
+                                return next;
+                              });
+                            }}
+                            className="rounded-lg border border-blue-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-blue-700 transition-colors hover:bg-blue-50 whitespace-nowrap"
+                          >
+                            توحيد ساعات كل أيام العمل
+                          </button>
+                        </div>
                       </div>
 
                       <div className="overflow-x-auto">
@@ -1308,7 +1342,11 @@ export function DoctorProfileAndUpgradeModal({
                     {!isInvitedMember &&
                       !areWorkingSchedulesEqual(
                         workingSchedule,
-                        currentUser.workingSchedule ?? DEFAULT_WORKING_SCHEDULE
+                        resolveEffectiveWorkingSchedule(
+                          currentUser.workingSchedule,
+                          currentUser.workingDays,
+                          currentUser.workingHours
+                        )
                       ) && (
                         <span className="font-semibold text-amber-700">
                           توجد تعديلات غير محفوظة على جدول مواعيد العمل

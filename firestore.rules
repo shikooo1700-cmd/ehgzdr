@@ -123,19 +123,23 @@ service cloud.firestore {
       );
     }
 
+    function isValidTimeHHMM(t) {
+      return t is string && t.size() == 5 && t.matches('^[0-2][0-9]:[0-5][0-9]$');
+    }
+
     function isValidDaySchedule(day) {
       return day is map
+        && day.size() == 3
         && day.keys().hasAll(['enabled', 'start', 'end'])
-        && day.keys().hasOnly(['enabled', 'start', 'end'])
         && day.enabled is bool
-        && day.start is string && day.start.size() == 5 && day.start.matches('^[0-2][0-9]:[0-5][0-9]$')
-        && day.end is string && day.end.size() == 5 && day.end.matches('^[0-2][0-9]:[0-5][0-9]$');
+        && isValidTimeHHMM(day.start)
+        && isValidTimeHHMM(day.end);
     }
 
     function isValidWorkingSchedule(schedule) {
       return schedule is map
+        && schedule.size() == 7
         && schedule.keys().hasAll(['sat', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri'])
-        && schedule.keys().hasOnly(['sat', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri'])
         && isValidDaySchedule(schedule.sat)
         && isValidDaySchedule(schedule.sun)
         && isValidDaySchedule(schedule.mon)
@@ -675,12 +679,7 @@ service cloud.firestore {
         && isValidUserDoc(incoming())
         && (isAdmin() || (
           request.auth.uid == userId
-          && incoming().diff(existing()).addedKeys().hasOnly([
-            'displayName', 'entityName', 'phone', 'clinicAddress', 'consultationFee',
-            'workingDays', 'workingHours', 'workingSchedule', 'clinicType', 'specialty',
-            'targetSpecialty', 'companyType', 'invitedClinicOwnerId', 'invitedClinicName', 'updatedAt'
-          ])
-          && incoming().diff(existing()).changedKeys().hasOnly([
+          && incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'entityName', 'phone', 'clinicAddress', 'consultationFee',
             'workingDays', 'workingHours', 'workingSchedule', 'clinicType', 'specialty',
             'targetSpecialty', 'companyType', 'invitedClinicOwnerId', 'invitedClinicName', 'updatedAt'

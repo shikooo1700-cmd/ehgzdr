@@ -24,9 +24,9 @@ import type { DoctorProfile, PatientBooking } from '../types/dental.ts';
 import {
   formatTimeArabic12h,
   getDayScheduleForDate,
-  getEffectiveSchedule,
   getSlotsForDate,
   getUpcomingWorkingDays,
+  resolveEffectiveWorkingSchedule,
   WEEKDAYS_META,
 } from '../utils/workingSchedule.ts';
 
@@ -67,6 +67,8 @@ export interface VisitorHomeAction {
 interface DoctorSearchHomeProps {
   bookings: PatientBooking[];
   registeredDoctors?: DoctorProfile[];
+  excludedDoctorIds?: string[];
+  excludedDoctorNames?: string[];
   externalQuery?: string;
   visitorAction?: VisitorHomeAction | null;
   onViewStateChange?: (state: {
@@ -80,6 +82,8 @@ interface DoctorSearchHomeProps {
 export function DoctorSearchHome({
   bookings,
   registeredDoctors = [],
+  excludedDoctorIds = [],
+  excludedDoctorNames = [],
   externalQuery = '',
   visitorAction = null,
   onViewStateChange,
@@ -111,8 +115,25 @@ export function DoctorSearchHome({
     const merged: DoctorProfile[] = [];
     const knownLabels = new Set<string>();
     const knownNames = new Set<string>();
+    const excludedIdSet = new Set(excludedDoctorIds.map((id) => id.trim()).filter(Boolean));
+    const excludedNameSet = new Set(
+      excludedDoctorNames.map((n) => normalizeArabicText(n)).filter(Boolean)
+    );
+
+    const isExcludedDoctor = (docItem: DoctorProfile) => {
+      if (excludedIdSet.has(docItem.id)) return true;
+      if (docItem.ownerId && excludedIdSet.has(docItem.ownerId)) return true;
+      if (
+        excludedIdSet.has(`doc_${docItem.id}`) ||
+        excludedIdSet.has(docItem.id.replace(/^(doc_|local_doc_)/, ''))
+      ) {
+        return true;
+      }
+      return false;
+    };
 
     const pushDoctor = (docItem: DoctorProfile) => {
+      if (isExcludedDoctor(docItem)) return;
       const labelKey = normalizeArabicText(docItem.fullLabel);
       const nameKey = normalizeArabicText(docItem.name);
       if (labelKey && knownLabels.has(labelKey)) return;
@@ -131,6 +152,12 @@ export function DoctorSearchHome({
       const [namePart, specPart] = label.split('—').map((s) => s.trim());
       const normLabel = normalizeArabicText(label);
       const normName = normalizeArabicText(namePart || label);
+      if (
+        (normLabel && excludedNameSet.has(normLabel)) ||
+        (normName && excludedNameSet.has(normName))
+      ) {
+        continue;
+      }
       if (knownLabels.has(normLabel) || (normName && knownNames.has(normName))) continue;
       knownLabels.add(normLabel);
       if (normName) knownNames.add(normName);
@@ -161,7 +188,7 @@ export function DoctorSearchHome({
     }
 
     return merged;
-  }, [bookings, registeredDoctors]);
+  }, [bookings, registeredDoctors, excludedDoctorIds, excludedDoctorNames]);
 
   const specialties = useMemo(() => {
     const base: string[] = [...MEDICAL_SPECIALTIES];
@@ -237,25 +264,30 @@ export function DoctorSearchHome({
         set.add(b.timeSlot);
       }
 
-      const todaySchedule = getDayScheduleForDate(todayIso, doc.workingSchedule);
-      const tomorrowSchedule = getDayScheduleForDate(tomorrowIso, doc.workingSchedule);
+      const docEffectiveSchedule = resolveEffectiveWorkingSchedule(
+        doc.workingSchedule,
+        doc.workingDays,
+        doc.workingHours
+      );
+      const todaySchedule = getDayScheduleForDate(todayIso, docEffectiveSchedule);
+      const tomorrowSchedule = getDayScheduleForDate(tomorrowIso, docEffectiveSchedule);
       const todayClosed = !todaySchedule?.enabled;
       const tomorrowClosed = !tomorrowSchedule?.enabled;
 
       const takenToday = takenByDate.get(todayIso);
       const takenTomorrow = takenByDate.get(tomorrowIso);
 
-      const todayOpen = getSlotsForDate(todayIso, doc.workingSchedule).filter(
+      const todayOpen = getSlotsForDate(todayIso, docEffectiveSchedule).filter(
         (slot) => !takenToday?.has(slot)
       );
-      const tomorrowOpen = getSlotsForDate(tomorrowIso, doc.workingSchedule).filter(
+      const tomorrowOpen = getSlotsForDate(tomorrowIso, docEffectiveSchedule).filter(
         (slot) => !takenTomorrow?.has(slot)
       );
 
       const upcomingDays = getUpcomingWorkingDays(
         todayIso,
         tomorrowIso,
-        doc.workingSchedule,
+        docEffectiveSchedule,
         14,
         14
       );
@@ -1198,7 +1230,11 @@ export function DoctorSearchHome({
 
               {/* Weekly Working Schedule Table */}
               {(() => {
-                const effectiveSchedule = getEffectiveSchedule(activeDoctorProfile.workingSchedule);
+                const effectiveSchedule = resolveEffectiveWorkingSchedule(
+                  activeDoctorProfile.workingSchedule,
+                  activeDoctorProfile.workingDays,
+                  activeDoctorProfile.workingHours
+                );
                 return (
                   <div className="space-y-2 border-t border-slate-200 pt-4">
                     <h3 className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
