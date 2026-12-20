@@ -152,7 +152,7 @@ service cloud.firestore {
     // Validation Blueprints (Static only: no existing(), diff(), get(), or exists())
     function isValidUserDoc(data) {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'approvalStatus', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'entityName', 'phone', 'clinicAddress', 'consultationFee', 'workingDays', 'workingHours', 'workingSchedule', 'role', 'clinicType', 'specialty', 'targetSpecialty', 'companyType', 'invitedClinicOwnerId', 'invitedClinicName', 'approvalStatus', 'rejectionReason', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'entityName', 'phone', 'clinicAddress', 'consultationFee', 'workingDays', 'workingHours', 'workingSchedule', 'autoConfirmOnlineBookings', 'role', 'clinicType', 'specialty', 'targetSpecialty', 'companyType', 'invitedClinicOwnerId', 'invitedClinicName', 'approvalStatus', 'rejectionReason', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && (data.uid == request.auth.uid || isBootstrappedAdmin())
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
@@ -163,6 +163,7 @@ service cloud.firestore {
         && (!('workingDays' in data) || (data.role == 'doctor' && data.workingDays is string && data.workingDays.size() <= 100))
         && (!('workingHours' in data) || (data.role == 'doctor' && data.workingHours is string && data.workingHours.size() <= 100))
         && (!('workingSchedule' in data) || (data.role == 'doctor' && isValidWorkingSchedule(data.workingSchedule)))
+        && (!('autoConfirmOnlineBookings' in data) || (data.role == 'doctor' && data.autoConfirmOnlineBookings is bool))
         && data.role in ['doctor', 'supplier', 'lab', 'maintenance', 'company', 'admin']
         && (!('clinicType' in data) || (data.role == 'doctor' && data.clinicType in ['single', 'polyclinic']))
         && (!('specialty' in data) || (data.role == 'doctor' && data.specialty is string && data.specialty.size() >= 1 && data.specialty.size() <= 100))
@@ -226,7 +227,7 @@ service cloud.firestore {
           'id', 'ownerId', 'patientName', 'patientPhone', 'patientNationalId', 'patientAge',
           'doctorName', 'specialty', 'chairNumber', 'date', 'timeSlot', 'visitType',
           'procedure', 'treatmentSite', 'treatmentTeeth', 'treatmentColor',
-          'treatmentCost', 'paidAmount', 'status', 'source',
+          'treatmentCost', 'paidAmount', 'status', 'source', 'trackingCode',
           'notes', 'xrayImages', 'whatsappReminderSent', 'whatsappReminderSentAt',
           'createdAt', 'updatedAt'
         ])
@@ -250,6 +251,7 @@ service cloud.firestore {
         && (!('paidAmount' in data) || (data.paidAmount is number && data.paidAmount >= 0 && data.paidAmount <= 1000000))
         && data.status in ['مؤكد', 'في الانتظار', 'قيد الكشف', 'مكتمل', 'ملغي']
         && data.source in ['استقبال العيادة', 'حجز إلكتروني']
+        && (!('trackingCode' in data) || (data.trackingCode is string && data.trackingCode.size() >= 6 && data.trackingCode.size() <= 20 && data.trackingCode.matches('^[A-Z0-9\\-]+$')))
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
         && (!('xrayImages' in data) || (data.xrayImages is list && data.xrayImages.size() <= 10 && (data.xrayImages.size() == 0 || data.xrayImages[0] is map)))
         && (!('whatsappReminderSent' in data) || data.whatsappReminderSent is bool)
@@ -271,6 +273,32 @@ service cloud.firestore {
         && data.chairNumber is string && data.chairNumber.size() >= 1 && data.chairNumber.size() <= 60
         && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
         && data.timeSlot is string && data.timeSlot.size() >= 4 && data.timeSlot.size() <= 5 && data.timeSlot.matches('^([01]?[0-9]|2[0-3]):[0-5][0-9]$')
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBookingTracker(data) {
+      return data.keys().hasAll([
+          'trackingCode', 'bookingId', 'ownerId', 'clinicName', 'doctorName',
+          'chairNumber', 'date', 'timeSlot', 'status', 'phoneLast4',
+          'autoConfirmed', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'trackingCode', 'bookingId', 'ownerId', 'clinicName', 'doctorName',
+          'specialty', 'chairNumber', 'date', 'timeSlot', 'status', 'phoneLast4',
+          'autoConfirmed', 'updatedAt'
+        ])
+        && data.trackingCode is string && data.trackingCode.size() >= 6 && data.trackingCode.size() <= 20 && data.trackingCode.matches('^[A-Z0-9\\-]+$')
+        && isValidId(data.bookingId)
+        && isValidId(data.ownerId)
+        && data.clinicName is string && data.clinicName.size() >= 1 && data.clinicName.size() <= 140
+        && data.doctorName is string && data.doctorName.size() >= 1 && data.doctorName.size() <= 140
+        && (!('specialty' in data) || (data.specialty is string && data.specialty.size() <= 100))
+        && data.chairNumber is string && data.chairNumber.size() >= 1 && data.chairNumber.size() <= 60
+        && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
+        && data.timeSlot is string && data.timeSlot.size() >= 4 && data.timeSlot.size() <= 5 && data.timeSlot.matches('^([01]?[0-9]|2[0-3]):[0-5][0-9]$')
+        && data.status in ['مؤكد', 'في الانتظار', 'قيد الكشف', 'مكتمل', 'ملغي']
+        && data.phoneLast4 is string && data.phoneLast4.size() == 4 && data.phoneLast4.matches('^[0-9]{4}$')
+        && data.autoConfirmed is bool
         && data.updatedAt is timestamp;
     }
 
@@ -640,7 +668,8 @@ service cloud.firestore {
           'id', 'ownerId', 'clinicDoctorId', 'fullLabel', 'name', 'title', 'specialty',
           'clinicName', 'city', 'area', 'clinicAddress', 'clinicPhone', 'chairNumber',
           'experienceYears', 'consultationFee', 'rating', 'reviewCount', 'workingDays',
-          'workingHours', 'workingSchedule', 'qualifications', 'bio', 'verified', 'createdAt', 'updatedAt'
+          'workingHours', 'workingSchedule', 'autoConfirmOnlineBookings',
+          'qualifications', 'bio', 'verified', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.ownerId)
@@ -662,6 +691,7 @@ service cloud.firestore {
         && data.workingDays is string && data.workingDays.size() >= 1 && data.workingDays.size() <= 100
         && data.workingHours is string && data.workingHours.size() >= 1 && data.workingHours.size() <= 100
         && (!('workingSchedule' in data) || isValidWorkingSchedule(data.workingSchedule))
+        && (!('autoConfirmOnlineBookings' in data) || data.autoConfirmOnlineBookings is bool)
         && data.qualifications is string && data.qualifications.size() >= 1 && data.qualifications.size() <= 240
         && data.bio is string && data.bio.size() >= 1 && data.bio.size() <= 600
         && data.verified is bool
@@ -739,8 +769,9 @@ service cloud.firestore {
           request.auth.uid == userId
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'entityName', 'phone', 'clinicAddress', 'consultationFee',
-            'workingDays', 'workingHours', 'workingSchedule', 'clinicType', 'specialty',
-            'targetSpecialty', 'companyType', 'invitedClinicOwnerId', 'invitedClinicName', 'updatedAt'
+            'workingDays', 'workingHours', 'workingSchedule', 'autoConfirmOnlineBookings',
+            'clinicType', 'specialty', 'targetSpecialty', 'companyType',
+            'invitedClinicOwnerId', 'invitedClinicName', 'updatedAt'
           ])
           && (
             !incoming().diff(existing()).affectedKeys().hasAny(['invitedClinicOwnerId'])
@@ -988,13 +1019,23 @@ service cloud.firestore {
           (isApprovedUser() && (isClinicMember(incoming().ownerId) || isBootstrappedAdmin()))
           || (
             incoming().source == 'حجز إلكتروني'
-            && incoming().status == 'مؤكد'
             && (!('paidAmount' in incoming()) || incoming().paidAmount == 0)
             && !('xrayImages' in incoming())
             && !('whatsappReminderSent' in incoming())
             && !('whatsappReminderSentAt' in incoming())
             && exists(/databases/$(database)/documents/publicDoctors/$(('doc_' + incoming().ownerId)))
             && get(/databases/$(database)/documents/publicDoctors/$(('doc_' + incoming().ownerId))).data.verified == true
+            && (
+              (
+                (!('autoConfirmOnlineBookings' in get(/databases/$(database)/documents/publicDoctors/$(('doc_' + incoming().ownerId))).data)
+                  || get(/databases/$(database)/documents/publicDoctors/$(('doc_' + incoming().ownerId))).data.autoConfirmOnlineBookings == true)
+                && incoming().status == 'مؤكد'
+              ) || (
+                ('autoConfirmOnlineBookings' in get(/databases/$(database)/documents/publicDoctors/$(('doc_' + incoming().ownerId))).data)
+                && get(/databases/$(database)/documents/publicDoctors/$(('doc_' + incoming().ownerId))).data.autoConfirmOnlineBookings == false
+                && incoming().status == 'في الانتظار'
+              )
+            )
           )
         )
         && incoming().createdAt == request.time
@@ -1287,7 +1328,7 @@ service cloud.firestore {
             'fullLabel', 'name', 'title', 'specialty', 'clinicName', 'city', 'area',
             'clinicAddress', 'clinicPhone', 'chairNumber', 'experienceYears',
             'consultationFee', 'workingDays', 'workingHours', 'workingSchedule',
-            'qualifications', 'bio', 'verified', 'updatedAt'
+            'autoConfirmOnlineBookings', 'qualifications', 'bio', 'verified', 'updatedAt'
           ])
         ))
         && incoming().id == existing().id
@@ -1358,6 +1399,47 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow delete: if isApprovedUser()
         && isValidId(slotId)
+        && (isClinicMember(existing().ownerId) || isAdmin());
+    }
+
+    // Non-PII Patient Booking Trackers (Direct get by random tracking code only; NO listing)
+    match /bookingTrackers/{trackingCode} {
+      allow get: if isValidId(trackingCode);
+      allow list: if false;
+      allow create: if isValidId(trackingCode)
+        && isValidBookingTracker(incoming())
+        && incoming().trackingCode == trackingCode
+        && (
+          (isApprovedUser() && (isClinicMember(incoming().ownerId) || isBootstrappedAdmin()))
+          || (
+            exists(/databases/$(database)/documents/publicDoctors/$(('doc_' + incoming().ownerId)))
+            && get(/databases/$(database)/documents/publicDoctors/$(('doc_' + incoming().ownerId))).data.verified == true
+            && (
+              (
+                (!('autoConfirmOnlineBookings' in get(/databases/$(database)/documents/publicDoctors/$(('doc_' + incoming().ownerId))).data)
+                  || get(/databases/$(database)/documents/publicDoctors/$(('doc_' + incoming().ownerId))).data.autoConfirmOnlineBookings == true)
+                && incoming().status == 'مؤكد'
+                && incoming().autoConfirmed == true
+              ) || (
+                ('autoConfirmOnlineBookings' in get(/databases/$(database)/documents/publicDoctors/$(('doc_' + incoming().ownerId))).data)
+                && get(/databases/$(database)/documents/publicDoctors/$(('doc_' + incoming().ownerId))).data.autoConfirmOnlineBookings == false
+                && incoming().status == 'في الانتظار'
+                && incoming().autoConfirmed == false
+              )
+            )
+          )
+        )
+        && incoming().updatedAt == request.time;
+      allow update: if isApprovedUser()
+        && isValidId(trackingCode)
+        && isValidBookingTracker(incoming())
+        && (isClinicMember(existing().ownerId) || isAdmin())
+        && incoming().trackingCode == existing().trackingCode
+        && incoming().bookingId == existing().bookingId
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time;
+      allow delete: if isApprovedUser()
+        && isValidId(trackingCode)
         && (isClinicMember(existing().ownerId) || isAdmin());
     }
   }

@@ -39,6 +39,8 @@ import {
   getUpcomingWorkingDays,
   resolveEffectiveWorkingSchedule,
 } from '../utils/workingSchedule.ts';
+import { extractPhoneLast4 } from '../services/firestoreSync.ts';
+import { saveRecentTrackingHint } from './BookingTrackerModal.tsx';
 
 const TIME_SLOTS = [
   '10:00',
@@ -154,8 +156,11 @@ interface BookingModalProps {
     paidAmount?: number;
     source: 'استقبال العيادة' | 'حجز إلكتروني';
     notes?: string;
+    autoConfirmOnline?: boolean;
+    clinicName?: string;
   }) => Promise<PatientBooking>;
   onTriggerWhatsAppReminder?: (booking: PatientBooking) => void;
+  onOpenTracking?: (trackingCode: string, phoneLast4: string) => void;
   defaultDate?: string;
   defaultDoctorName?: string;
   defaultDoctorSpecialty?: string;
@@ -173,6 +178,7 @@ export function BookingModal({
   patientMode = false,
   onSubmit,
   onTriggerWhatsAppReminder,
+  onOpenTracking,
   defaultDate,
   defaultDoctorName,
   defaultDoctorSpecialty,
@@ -241,6 +247,12 @@ export function BookingModal({
   const [linkedPatientKey, setLinkedPatientKey] = useState<string | null>(null);
   const [dismissedSuggestions, setDismissedSuggestions] = useState(false);
   const [allowConflictOverride, setAllowConflictOverride] = useState(false);
+  const [onlineReceipt, setOnlineReceipt] = useState<{
+    booking: PatientBooking;
+    clinicName: string;
+    phoneLast4: string;
+  } | null>(null);
+  const [copiedTrackingCode, setCopiedTrackingCode] = useState(false);
 
   const isPatientBooking = patientMode || Boolean(prefillDoctor);
 
@@ -337,6 +349,8 @@ export function BookingModal({
     const [fallbackName, fallbackSpec] = safeDoctorName.split('—').map((s) => s.trim());
     return {
       ownerId: matched?.ownerId,
+      clinicName: matched?.clinicName || matched?.name || fallbackName || safeDoctorName,
+      autoConfirmOnlineBookings: matched?.autoConfirmOnlineBookings !== false,
       name: matched?.name || fallbackName || safeDoctorName,
       title: matched?.title || (fallbackSpec ? `طبيب ${fallbackSpec}` : 'عيادة تخصصية'),
       specialty: matched?.specialty || fallbackSpec || 'طب عام وتخصصي',
@@ -691,10 +705,11 @@ export function BookingModal({
           defaultDoctorSpecialty
         ) ||
         undefined;
+      const submittedPhone = patientPhone.trim();
       const created = await onSubmit({
         targetOwnerId: isPatientBooking ? selectedClinicInfo.ownerId : undefined,
         patientName: patientName.trim(),
-        patientPhone: patientPhone.trim(),
+        patientPhone: submittedPhone,
         patientNationalId: patientNationalId.trim() || undefined,
         patientAge: patientAge ? Number(patientAge) : undefined,
         doctorName,
@@ -706,7 +721,9 @@ export function BookingModal({
         procedure: visitType,
         treatmentCost: treatmentCost !== '' ? Number(treatmentCost) : undefined,
         paidAmount: isPatientBooking ? 0 : paidAmount !== '' ? Number(paidAmount) : 0,
-        source: prefillDoctor?.source || 'استقبال العيادة',
+        source: prefillDoctor?.source || (isPatientBooking ? 'حجز إلكتروني' : 'استقبال العيادة'),
+        autoConfirmOnline: isPatientBooking ? selectedClinicInfo.autoConfirmOnlineBookings : undefined,
+        clinicName: isPatientBooking ? selectedClinicInfo.clinicName : undefined,
       });
       setPatientName('');
       setPatientPhone('');
@@ -716,6 +733,25 @@ export function BookingModal({
       setVisitType('كشف جديد');
       setTreatmentCost('500');
       setPaidAmount('0');
+
+      if (isPatientBooking && created.trackingCode) {
+        const last4 = extractPhoneLast4(submittedPhone);
+        saveRecentTrackingHint({
+          trackingCode: created.trackingCode,
+          phoneLast4: last4,
+          clinicName: selectedClinicInfo.clinicName,
+          date: created.date,
+          timeSlot: created.timeSlot,
+        });
+        setCopiedTrackingCode(false);
+        setOnlineReceipt({
+          booking: created,
+          clinicName: selectedClinicInfo.clinicName,
+          phoneLast4: last4,
+        });
+        return;
+      }
+
       onClose();
       if (sendWhatsAppAuto && onTriggerWhatsAppReminder) {
         onTriggerWhatsAppReminder(created);
@@ -727,6 +763,12 @@ export function BookingModal({
     }
   }
 
+  function handleCloseModal() {
+    setOnlineReceipt(null);
+    setCopiedTrackingCode(false);
+    onClose();
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-3 backdrop-blur-xs sm:p-4"
@@ -734,7 +776,7 @@ export function BookingModal({
       aria-modal="true"
       aria-labelledby="booking-modal-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) handleCloseModal();
       }}
     >
       <div className="flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xl">
@@ -742,20 +784,26 @@ export function BookingModal({
         <div className="flex items-center justify-between border-b border-slate-200/80 bg-gradient-to-l from-blue-50/75 via-white to-white px-5 py-4 sm:px-6">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-700 text-white shadow-xs">
-              <CalendarPlus className="h-5 w-5" />
+              {onlineReceipt ? <Check className="h-5 w-5" /> : <CalendarPlus className="h-5 w-5" />}
             </div>
             <div>
               <h2 id="booking-modal-title" className="font-display text-base font-bold text-slate-900 sm:text-lg">
-                حجز موعد جديد
+                {onlineReceipt
+                  ? onlineReceipt.booking.status === 'في الانتظار'
+                    ? 'تم استلام طلب حجزك'
+                    : 'تم تأكيد حجزك بنجاح'
+                  : 'حجز موعد جديد'}
               </h2>
               <p className="text-xs text-slate-500">
-                أدخل بيانات المريض واختر التوقيت المناسب للطبيب
+                {onlineReceipt
+                  ? 'احتفظ برمز المتابعة لمعرفة حالة الحجز أو أي تعديل في الموعد'
+                  : 'أدخل بيانات المريض واختر التوقيت المناسب للطبيب'}
               </p>
             </div>
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleCloseModal}
             className="rounded-xl p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
             aria-label="إغلاق"
           >
@@ -763,7 +811,113 @@ export function BookingModal({
           </button>
         </div>
 
-        {/* Scrollable Clean Form */}
+        {onlineReceipt ? (
+          <div className="flex-1 space-y-4 overflow-y-auto p-5 sm:p-6">
+            <div
+              className={`rounded-2xl border p-4 text-center ${
+                onlineReceipt.booking.status === 'في الانتظار'
+                  ? 'border-amber-200 bg-amber-50/80'
+                  : 'border-sky-200 bg-sky-50/70'
+              }`}
+            >
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold ${
+                  onlineReceipt.booking.status === 'في الانتظار'
+                    ? 'border-amber-300 bg-white text-amber-900'
+                    : 'border-blue-200 bg-white text-blue-900'
+                }`}
+              >
+                {onlineReceipt.booking.status === 'في الانتظار'
+                  ? 'بانتظار موافقة استقبال العيادة'
+                  : 'حجز مؤكد في جدول العيادة'}
+              </span>
+
+              <p className="mt-3 text-[11px] font-semibold text-slate-600">
+                رمز متابعة الحجز الخاص بك
+              </p>
+              <div className="mt-1.5 flex flex-wrap items-center justify-center gap-2">
+                <span
+                  dir="ltr"
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-2 font-mono text-xl font-extrabold tracking-widest text-blue-900 shadow-xs select-all"
+                >
+                  {onlineReceipt.booking.trackingCode}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const code = onlineReceipt.booking.trackingCode || '';
+                    void navigator.clipboard?.writeText(code).then(() => {
+                      setCopiedTrackingCode(true);
+                      window.setTimeout(() => setCopiedTrackingCode(false), 2000);
+                    });
+                  }}
+                  className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-xs transition-colors hover:border-blue-300 hover:text-blue-800"
+                >
+                  {copiedTrackingCode ? (
+                    <>
+                      <Check className="h-4 w-4 text-sky-600" />
+                      <span>تم النسخ</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-4 w-4 text-slate-500" />
+                      <span>نسخ</span>
+                    </>
+                  )}
+                </button>
+              </div>
+              <p className="mt-2.5 text-[11px] leading-relaxed text-slate-600">
+                يمكنك متابعة حالة الحجز لاحقاً من زر «متابعة حجزي» باستخدام هذا الرمز وآخر 4 أرقام من هاتفك ({onlineReceipt.phoneLast4}).
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4 text-xs sm:grid-cols-2">
+              <div>
+                <span className="block text-[10px] text-slate-500">العيادة والطبيب</span>
+                <span className="mt-0.5 block font-bold text-slate-900">
+                  {onlineReceipt.clinicName}
+                </span>
+                <span className="block text-[11px] text-slate-600">
+                  {onlineReceipt.booking.doctorName.split('—')[0].trim()}
+                </span>
+              </div>
+              <div>
+                <span className="block text-[10px] text-slate-500">الموعد</span>
+                <span className="mt-0.5 block font-mono font-bold tabular-nums text-slate-900">
+                  {onlineReceipt.booking.date} · {onlineReceipt.booking.timeSlot}
+                </span>
+                <span className="block text-[11px] text-slate-600">
+                  {onlineReceipt.booking.chairNumber}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-slate-200/80 pt-4">
+              {onOpenTracking && onlineReceipt.booking.trackingCode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const code = onlineReceipt.booking.trackingCode!;
+                    const last4 = onlineReceipt.phoneLast4;
+                    handleCloseModal();
+                    onOpenTracking(code, last4);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-100 whitespace-nowrap"
+                >
+                  <Search className="h-3.5 w-3.5" />
+                  <span>متابعة الحجز الآن</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleCloseModal}
+                className="rounded-xl bg-blue-700 px-5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap"
+              >
+                تم
+              </button>
+            </div>
+          </div>
+        ) : (
         <form onSubmit={handleSubmit} className="flex-1 space-y-5 overflow-y-auto p-5 sm:p-6">
           {error && (
             <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800">
@@ -1557,6 +1711,20 @@ export function BookingModal({
             />
           </label>
 
+          {isPatientBooking && (
+            <div
+              className={`rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${
+                selectedClinicInfo.autoConfirmOnlineBookings
+                  ? 'border-blue-200/80 bg-blue-50/60 text-blue-900'
+                  : 'border-amber-200/80 bg-amber-50/70 text-amber-950'
+              }`}
+            >
+              {selectedClinicInfo.autoConfirmOnlineBookings
+                ? 'هذه العيادة تعتمد التأكيد التلقائي: سيظهر لك رمز متابعة فوري ويُثبّت موعدك مباشرةً في جدول العيادة.'
+                : 'هذه العيادة تعتمد المراجعة اليدوية: سيُرسل طلبك بحالة «في الانتظار» مع رمز متابعة لحين موافقة استقبال العيادة.'}
+            </div>
+          )}
+
           {/* Footer Summary & Actions */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/80 pt-4">
             <div className="text-xs text-slate-500">
@@ -1569,7 +1737,7 @@ export function BookingModal({
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleCloseModal}
                 className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
               >
                 إلغاء
@@ -1582,7 +1750,9 @@ export function BookingModal({
                 {submitting
                   ? 'جاري الحفظ...'
                   : isPatientBooking
-                    ? 'تأكيد الحجز عبر الموقع'
+                    ? selectedClinicInfo.autoConfirmOnlineBookings
+                      ? 'تأكيد الحجز عبر الموقع'
+                      : 'إرسال طلب الحجز للعيادة'
                     : 'تأكيد الحجز'}
               </button>
             </div>
@@ -1590,6 +1760,7 @@ export function BookingModal({
             </>
           )}
         </form>
+        )}
       </div>
     </div>
   );

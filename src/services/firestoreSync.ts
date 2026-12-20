@@ -30,6 +30,7 @@ import type {
   BloodType,
   BookedSlotEntry,
   BookingStatus,
+  BookingTrackerRecord,
   ClinicDoctorMember,
   ClinicExpense,
   ClinicExpenseCategory,
@@ -158,6 +159,27 @@ function stableAsciiHash(input: string): string {
   return `${(h1 >>> 0).toString(36)}${(h2 >>> 0).toString(36)}`;
 }
 
+const TRACKING_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function generateTrackingCode(): string {
+  let suffix = '';
+  for (let i = 0; i < 6; i += 1) {
+    const idx = Math.floor(Math.random() * TRACKING_CODE_ALPHABET.length);
+    suffix += TRACKING_CODE_ALPHABET[idx];
+  }
+  return `SND-${suffix}`;
+}
+
+export function normalizeTrackingCode(raw: string): string {
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20);
+}
+
+export function extractPhoneLast4(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length >= 4) return digits.slice(-4);
+  return digits.padStart(4, '0');
+}
+
 function toIsoTimestamp(val: unknown): string {
   if (
     val &&
@@ -207,6 +229,10 @@ function mapDocToBooking(d: QueryDocumentSnapshot<DocumentData>, includeOwner = 
     paidAmount: typeof data.paidAmount === 'number' ? data.paidAmount : 0,
     status: data.status as BookingStatus,
     source: data.source as PatientBooking['source'],
+    trackingCode:
+      typeof data.trackingCode === 'string' && data.trackingCode.trim()
+        ? data.trackingCode.trim()
+        : undefined,
     notes: typeof data.notes === 'string' ? data.notes : undefined,
     xrayImages: Array.isArray(data.xrayImages) ? (data.xrayImages as XrayImageItem[]) : undefined,
     whatsappReminderSent: Boolean(data.whatsappReminderSent),
@@ -295,6 +321,12 @@ function mapDocToAuthUser(d: QueryDocumentSnapshot<DocumentData>): AuthUser {
       : undefined;
   const workingSchedule =
     role === 'doctor' ? normalizeWorkingSchedule(data.workingSchedule) : undefined;
+  const autoConfirmOnlineBookings =
+    role === 'doctor'
+      ? typeof data.autoConfirmOnlineBookings === 'boolean'
+        ? data.autoConfirmOnlineBookings
+        : true
+      : undefined;
   return {
     id: String(data.uid || d.id),
     role,
@@ -313,6 +345,7 @@ function mapDocToAuthUser(d: QueryDocumentSnapshot<DocumentData>): AuthUser {
     workingDays,
     workingHours,
     workingSchedule,
+    autoConfirmOnlineBookings,
     approvalStatus: (data.approvalStatus as AccountApprovalStatus) || 'pending',
     rejectionReason: typeof data.rejectionReason === 'string' ? data.rejectionReason : undefined,
     createdAt: toIsoTimestamp(data.createdAt),
@@ -359,6 +392,7 @@ export interface FirestoreApprovalResult {
   workingDays?: string;
   workingHours?: string;
   workingSchedule?: WeeklyWorkingSchedule;
+  autoConfirmOnlineBookings?: boolean;
   rejectionReason?: string;
   workspaceSeeded?: boolean;
 }
@@ -458,6 +492,7 @@ export async function ensureUserProfiles(
   let resolvedWorkingDays: string | undefined;
   let resolvedWorkingHours: string | undefined;
   let resolvedWorkingSchedule: WeeklyWorkingSchedule | undefined;
+  let resolvedAutoConfirmOnlineBookings: boolean | undefined;
   let resolvedInvitedClinicOwnerId: string | undefined;
   let resolvedInvitedClinicName: string | undefined;
   let rejectionReason: string | undefined;
@@ -560,6 +595,12 @@ export async function ensureUserProfiles(
           : undefined;
       resolvedWorkingSchedule =
         resolvedRole === 'doctor' ? normalizeWorkingSchedule(data.workingSchedule) : undefined;
+      resolvedAutoConfirmOnlineBookings =
+        resolvedRole === 'doctor'
+          ? typeof data.autoConfirmOnlineBookings === 'boolean'
+            ? data.autoConfirmOnlineBookings
+            : true
+          : undefined;
       resolvedInvitedClinicOwnerId =
         resolvedRole === 'doctor' &&
         typeof data.invitedClinicOwnerId === 'string' &&
@@ -773,6 +814,7 @@ export async function ensureUserProfiles(
     workingDays: resolvedWorkingDays,
     workingHours: resolvedWorkingHours,
     workingSchedule: resolvedWorkingSchedule,
+    autoConfirmOnlineBookings: resolvedAutoConfirmOnlineBookings,
     rejectionReason,
     workspaceSeeded,
   };
@@ -960,6 +1002,7 @@ export async function updateFirestoreUserProfile(
     workingDays?: string;
     workingHours?: string;
     workingSchedule?: WeeklyWorkingSchedule;
+    autoConfirmOnlineBookings?: boolean;
     clinicType?: ClinicType;
     specialty?: string;
     targetSpecialty?: string;
@@ -977,6 +1020,7 @@ export async function updateFirestoreUserProfile(
   workingDays?: string;
   workingHours?: string;
   workingSchedule?: WeeklyWorkingSchedule;
+  autoConfirmOnlineBookings?: boolean;
   clinicType?: ClinicType;
   specialty?: string;
   targetSpecialty?: string;
@@ -1014,6 +1058,7 @@ export async function updateFirestoreUserProfile(
     workingDays?: string;
     workingHours?: string;
     workingSchedule?: WeeklyWorkingSchedule;
+    autoConfirmOnlineBookings?: boolean;
     clinicType?: ClinicType;
     specialty?: string;
     targetSpecialty?: string;
@@ -1065,6 +1110,13 @@ export async function updateFirestoreUserProfile(
       payload.workingSchedule = cleanSchedule;
       result.workingSchedule = cleanSchedule;
     }
+  }
+  if (
+    (!updates.role || updates.role === 'doctor') &&
+    typeof updates.autoConfirmOnlineBookings === 'boolean'
+  ) {
+    payload.autoConfirmOnlineBookings = updates.autoConfirmOnlineBookings;
+    result.autoConfirmOnlineBookings = updates.autoConfirmOnlineBookings;
   }
   if (
     (!updates.role || updates.role === 'doctor') &&
@@ -1120,6 +1172,7 @@ export async function updateFirestoreUserProfile(
         'workingDays',
         'workingHours',
         'workingSchedule',
+        'autoConfirmOnlineBookings',
         'role',
         'clinicType',
         'specialty',
@@ -1148,6 +1201,7 @@ export async function updateFirestoreUserProfile(
         'workingDays',
         'workingHours',
         'workingSchedule',
+        'autoConfirmOnlineBookings',
         'clinicType',
         'specialty',
         'targetSpecialty',
@@ -2115,14 +2169,19 @@ export async function createFirestoreBooking(
     paidAmount?: number;
     source: 'استقبال العيادة' | 'حجز إلكتروني';
     notes?: string;
+    autoConfirmOnline?: boolean;
+    clinicName?: string;
   }
 ): Promise<PatientBooking> {
   const id = sanitizeId(`bk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+  const isOnline = payload.source === 'حجز إلكتروني';
+  const autoConfirmed = !isOnline || payload.autoConfirmOnline !== false;
+  const initialStatus: BookingStatus = autoConfirmed ? 'مؤكد' : 'في الانتظار';
+  const trackingCode = isOnline ? generateTrackingCode() : undefined;
   const treatmentCost = Math.max(0, Math.min(1000000, payload.treatmentCost ?? 500));
-  const paidAmount =
-    payload.source === 'حجز إلكتروني'
-      ? 0
-      : Math.max(0, Math.min(treatmentCost, payload.paidAmount ?? 0));
+  const paidAmount = isOnline
+    ? 0
+    : Math.max(0, Math.min(treatmentCost, payload.paidAmount ?? 0));
   const docData: Record<string, unknown> = {
     id,
     ownerId: uid,
@@ -2135,12 +2194,15 @@ export async function createFirestoreBooking(
     procedure: clip(payload.procedure || payload.visitType || 'كشف جديد', 200),
     treatmentCost,
     paidAmount,
-    status: 'مؤكد',
+    status: initialStatus,
     source: payload.source,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
 
+  if (trackingCode) {
+    docData.trackingCode = trackingCode;
+  }
   if (payload.patientNationalId?.trim()) {
     docData.patientNationalId = clip(payload.patientNationalId, 30);
   }
@@ -2176,6 +2238,31 @@ export async function createFirestoreBooking(
     console.warn('bookedSlots mirror create warning:', err);
   }
 
+  if (trackingCode) {
+    try {
+      const trackerPayload: Record<string, unknown> = {
+        trackingCode,
+        bookingId: id,
+        ownerId: uid,
+        clinicName: clip(payload.clinicName || payload.doctorName, 140, 'عيادة مسجلة'),
+        doctorName: String(docData.doctorName),
+        chairNumber: String(docData.chairNumber),
+        date: String(docData.date),
+        timeSlot: String(docData.timeSlot),
+        status: initialStatus,
+        phoneLast4: extractPhoneLast4(String(docData.patientPhone)),
+        autoConfirmed,
+        updatedAt: serverTimestamp(),
+      };
+      if (typeof docData.specialty === 'string' && docData.specialty.trim()) {
+        trackerPayload.specialty = docData.specialty;
+      }
+      await setDoc(doc(db, 'bookingTrackers', trackingCode), trackerPayload);
+    } catch (err) {
+      console.warn('bookingTrackers mirror create warning:', err);
+    }
+  }
+
   return {
     id,
     patientName: String(docData.patientName),
@@ -2194,8 +2281,9 @@ export async function createFirestoreBooking(
     treatmentColor: docData.treatmentColor as string | undefined,
     treatmentCost,
     paidAmount,
-    status: 'مؤكد',
+    status: initialStatus,
     source: payload.source,
+    trackingCode,
     notes: docData.notes as string | undefined,
     createdAt: new Date().toISOString(),
   };
@@ -2277,13 +2365,7 @@ export async function updateFirestoreBooking(
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 
-  if (updates.status === 'ملغي') {
-    try {
-      await deleteDoc(doc(db, 'bookedSlots', id));
-    } catch {
-      // Non-fatal if slot mirror was absent
-    }
-  } else if (
+  if (
     updates.date !== undefined ||
     updates.timeSlot !== undefined ||
     updates.status !== undefined
@@ -2293,7 +2375,11 @@ export async function updateFirestoreBooking(
       if (bookingSnap.exists()) {
         const b = bookingSnap.data();
         if (b.status === 'ملغي') {
-          await deleteDoc(doc(db, 'bookedSlots', id));
+          try {
+            await deleteDoc(doc(db, 'bookedSlots', id));
+          } catch {
+            // Non-fatal if slot mirror was absent
+          }
         } else if (
           typeof b.ownerId === 'string' &&
           typeof b.doctorName === 'string' &&
@@ -2311,15 +2397,71 @@ export async function updateFirestoreBooking(
             updatedAt: serverTimestamp(),
           });
         }
+
+        if (typeof b.trackingCode === 'string' && b.trackingCode.trim()) {
+          const code = normalizeTrackingCode(b.trackingCode);
+          const trackerRef = doc(db, 'bookingTrackers', code);
+          try {
+            const trackerSnap = await getDoc(trackerRef);
+            if (trackerSnap.exists()) {
+              const prevTracker = trackerSnap.data();
+              const trackerUpdate: Record<string, unknown> = {
+                trackingCode: code,
+                bookingId: id,
+                ownerId: String(prevTracker.ownerId || b.ownerId),
+                clinicName: clip(
+                  typeof prevTracker.clinicName === 'string'
+                    ? prevTracker.clinicName
+                    : String(b.doctorName || 'عيادة'),
+                  140
+                ),
+                doctorName: clip(String(b.doctorName || prevTracker.doctorName || ''), 140),
+                chairNumber: clip(String(b.chairNumber || prevTracker.chairNumber || 'عيادة 1'), 60),
+                date: clip(String(b.date || prevTracker.date || ''), 20),
+                timeSlot: clip(String(b.timeSlot || prevTracker.timeSlot || ''), 10),
+                status: (b.status as BookingStatus) || 'مؤكد',
+                phoneLast4:
+                  typeof prevTracker.phoneLast4 === 'string' && /^\d{4}$/.test(prevTracker.phoneLast4)
+                    ? prevTracker.phoneLast4
+                    : extractPhoneLast4(String(b.patientPhone || '')),
+                autoConfirmed: Boolean(prevTracker.autoConfirmed),
+                updatedAt: serverTimestamp(),
+              };
+              const specVal =
+                typeof b.specialty === 'string' && b.specialty.trim()
+                  ? b.specialty.trim()
+                  : typeof prevTracker.specialty === 'string' && prevTracker.specialty.trim()
+                    ? prevTracker.specialty.trim()
+                    : '';
+              if (specVal) trackerUpdate.specialty = clip(specVal, 100);
+              await setDoc(trackerRef, trackerUpdate);
+            }
+          } catch (trackerErr) {
+            console.warn('bookingTrackers mirror update warning:', trackerErr);
+          }
+        }
       }
     } catch (err) {
-      console.warn('bookedSlots mirror update warning:', err);
+      console.warn('bookedSlots/tracker mirror update warning:', err);
     }
   }
 }
 
 export async function deleteFirestoreBooking(id: string): Promise<void> {
   const path = `bookings/${id}`;
+  let trackingCode = '';
+  try {
+    const snap = await getDoc(doc(db, 'bookings', id));
+    if (snap.exists()) {
+      const rawCode = snap.data().trackingCode;
+      if (typeof rawCode === 'string' && rawCode.trim()) {
+        trackingCode = normalizeTrackingCode(rawCode);
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+
   try {
     await deleteDoc(doc(db, 'bookings', id));
   } catch (err) {
@@ -2330,6 +2472,53 @@ export async function deleteFirestoreBooking(id: string): Promise<void> {
   } catch {
     // Non-fatal if slot mirror was absent
   }
+  if (trackingCode) {
+    try {
+      await deleteDoc(doc(db, 'bookingTrackers', trackingCode));
+    } catch {
+      // Non-fatal if tracker was absent
+    }
+  }
+}
+
+export async function lookupFirestoreBookingTracker(
+  rawCode: string,
+  rawPhoneLast4: string
+): Promise<BookingTrackerRecord | null> {
+  const code = normalizeTrackingCode(rawCode);
+  const last4 = rawPhoneLast4.replace(/\D/g, '').slice(-4);
+  if (!code || code.length < 6) {
+    throw new Error('يرجى إدخال رمز المتابعة الصحيح (مثل SND-XXXXXX).');
+  }
+  if (last4.length !== 4) {
+    throw new Error('يرجى إدخال آخر 4 أرقام من رقم الهاتف المسجّل في الحجز.');
+  }
+  const snap = await getDoc(doc(db, 'bookingTrackers', code));
+  if (!snap.exists()) {
+    return null;
+  }
+  const data = snap.data();
+  if (String(data.phoneLast4 || '') !== last4) {
+    throw new Error('آخر 4 أرقام من رقم الهاتف غير مطابقة لهذا الحجز.');
+  }
+  return {
+    trackingCode: String(data.trackingCode || code),
+    bookingId: String(data.bookingId || ''),
+    ownerId: String(data.ownerId || ''),
+    clinicName: String(data.clinicName || ''),
+    doctorName: String(data.doctorName || ''),
+    specialty:
+      typeof data.specialty === 'string' && data.specialty.trim()
+        ? data.specialty.trim()
+        : undefined,
+    chairNumber: String(data.chairNumber || 'عيادة 1'),
+    date: String(data.date || ''),
+    timeSlot: String(data.timeSlot || ''),
+    status: data.status as BookingStatus,
+    phoneLast4: String(data.phoneLast4 || last4),
+    autoConfirmed: Boolean(data.autoConfirmed),
+    updatedAt: toIsoTimestamp(data.updatedAt),
+  };
 }
 
 export function subscribePublicBookedSlots(
@@ -3454,6 +3643,10 @@ function mapDocToPublicDoctor(d: QueryDocumentSnapshot<DocumentData>): DoctorPro
   const clinicPhone =
     typeof data.clinicPhone === 'string' ? data.clinicPhone.trim() : '';
   const workingSchedule = normalizeWorkingSchedule(data.workingSchedule);
+  const autoConfirmOnlineBookings =
+    typeof data.autoConfirmOnlineBookings === 'boolean'
+      ? data.autoConfirmOnlineBookings
+      : true;
   return {
     id: String(data.id || d.id),
     ownerId: typeof data.ownerId === 'string' ? data.ownerId : undefined,
@@ -3473,6 +3666,7 @@ function mapDocToPublicDoctor(d: QueryDocumentSnapshot<DocumentData>): DoctorPro
     workingDays: String(data.workingDays || 'السبت — الخميس'),
     workingHours: String(data.workingHours || '10:00 ص — 08:00 م'),
     workingSchedule,
+    autoConfirmOnlineBookings,
     languages: ['العربية', 'الإنجليزية'],
     qualifications: String(data.qualifications || 'بكالوريوس الطب والجراحة'),
     bio: String(data.bio || 'رعاية طبية تشخيصية وعلاجية وفق أحدث المعايير المعتمدة.'),
@@ -3509,6 +3703,7 @@ export interface ClinicPublicDefaults {
   workingDays?: string;
   workingHours?: string;
   workingSchedule?: WeeklyWorkingSchedule;
+  autoConfirmOnlineBookings?: boolean;
 }
 
 function normalizeClinicPublicDefaults(input?: ClinicPublicDefaults): {
@@ -3518,6 +3713,7 @@ function normalizeClinicPublicDefaults(input?: ClinicPublicDefaults): {
   workingDays?: string;
   workingHours?: string;
   workingSchedule?: WeeklyWorkingSchedule;
+  autoConfirmOnlineBookings?: boolean;
 } {
   if (!input) return {};
   return {
@@ -3540,6 +3736,10 @@ function normalizeClinicPublicDefaults(input?: ClinicPublicDefaults): {
     workingSchedule: input.workingSchedule
       ? normalizeWorkingSchedule(input.workingSchedule)
       : undefined,
+    autoConfirmOnlineBookings:
+      typeof input.autoConfirmOnlineBookings === 'boolean'
+        ? input.autoConfirmOnlineBookings
+        : undefined,
   };
 }
 
@@ -3555,6 +3755,7 @@ export async function ensureFirestorePublicDoctorEntry(
     workingDays?: string;
     workingHours?: string;
     workingSchedule?: WeeklyWorkingSchedule;
+    autoConfirmOnlineBookings?: boolean;
     syncExisting?: boolean;
     throwOnError?: boolean;
   }
@@ -3622,6 +3823,9 @@ export async function ensureFirestorePublicDoctorEntry(
       if (clinicMeta.workingSchedule) {
         payload.workingSchedule = clinicMeta.workingSchedule;
       }
+      if (clinicMeta.autoConfirmOnlineBookings !== undefined) {
+        payload.autoConfirmOnlineBookings = clinicMeta.autoConfirmOnlineBookings;
+      }
       await setDoc(docRef, payload);
     } else {
       const prev = existingSnap.data();
@@ -3653,7 +3857,9 @@ export async function ensureFirestorePublicDoctorEntry(
         (clinicMeta.workingDays !== undefined && prev?.workingDays !== clinicMeta.workingDays) ||
         (clinicMeta.workingHours !== undefined && prev?.workingHours !== clinicMeta.workingHours) ||
         (clinicMeta.workingSchedule !== undefined &&
-          !areWorkingSchedulesEqual(prevSchedule, clinicMeta.workingSchedule));
+          !areWorkingSchedulesEqual(prevSchedule, clinicMeta.workingSchedule)) ||
+        (clinicMeta.autoConfirmOnlineBookings !== undefined &&
+          prev?.autoConfirmOnlineBookings !== clinicMeta.autoConfirmOnlineBookings);
       const needsSync =
         options.syncExisting ||
         prev?.verified !== true ||
@@ -3692,6 +3898,9 @@ export async function ensureFirestorePublicDoctorEntry(
         }
         if (clinicMeta.workingSchedule) {
           updatePayload.workingSchedule = clinicMeta.workingSchedule;
+        }
+        if (clinicMeta.autoConfirmOnlineBookings !== undefined) {
+          updatePayload.autoConfirmOnlineBookings = clinicMeta.autoConfirmOnlineBookings;
         }
         await updateDoc(docRef, updatePayload);
       }
@@ -3779,6 +3988,9 @@ export async function syncClinicDoctorToPublicDirectory(
       if (clinicMeta.workingSchedule) {
         payload.workingSchedule = clinicMeta.workingSchedule;
       }
+      if (clinicMeta.autoConfirmOnlineBookings !== undefined) {
+        payload.autoConfirmOnlineBookings = clinicMeta.autoConfirmOnlineBookings;
+      }
       await setDoc(docRef, payload);
     } else {
       const prev = existingSnap.data();
@@ -3810,7 +4022,9 @@ export async function syncClinicDoctorToPublicDirectory(
         (clinicMeta.workingDays !== undefined && prev?.workingDays !== clinicMeta.workingDays) ||
         (clinicMeta.workingHours !== undefined && prev?.workingHours !== clinicMeta.workingHours) ||
         (clinicMeta.workingSchedule !== undefined &&
-          !areWorkingSchedulesEqual(prevSchedule, clinicMeta.workingSchedule));
+          !areWorkingSchedulesEqual(prevSchedule, clinicMeta.workingSchedule)) ||
+        (clinicMeta.autoConfirmOnlineBookings !== undefined &&
+          prev?.autoConfirmOnlineBookings !== clinicMeta.autoConfirmOnlineBookings);
       const needsSync =
         prev?.verified !== true ||
         prev?.name !== fields.name ||
@@ -3850,6 +4064,9 @@ export async function syncClinicDoctorToPublicDirectory(
         }
         if (clinicMeta.workingSchedule) {
           updatePayload.workingSchedule = clinicMeta.workingSchedule;
+        }
+        if (clinicMeta.autoConfirmOnlineBookings !== undefined) {
+          updatePayload.autoConfirmOnlineBookings = clinicMeta.autoConfirmOnlineBookings;
         }
         await updateDoc(docRef, updatePayload);
       }

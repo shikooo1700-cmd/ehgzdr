@@ -32,6 +32,7 @@ import {
 } from './components/AccountSidePanel.tsx';
 import { AdminApprovals, type AdminViewMode } from './components/AdminApprovals.tsx';
 import { BookingModal } from './components/BookingModal.tsx';
+import { BookingTrackerModal } from './components/BookingTrackerModal.tsx';
 import { BookingsManager } from './components/BookingsManager.tsx';
 import { BottomClinicDock } from './components/BottomClinicDock.tsx';
 import { BottomCompanyDock } from './components/BottomCompanyDock.tsx';
@@ -310,6 +311,11 @@ export default function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
   const [bookingModalOpen, setBookingModalOpen] = useState(false);
+  const [trackerModal, setTrackerModal] = useState<{
+    open: boolean;
+    code: string;
+    phoneLast4: string;
+  }>({ open: false, code: '', phoneLast4: '' });
   const [bookingPrefill, setBookingPrefill] = useState<{
     patientName: string;
     patientPhone: string;
@@ -1474,6 +1480,8 @@ export default function App() {
     paidAmount?: number;
     source: 'استقبال العيادة' | 'حجز إلكتروني';
     notes?: string;
+    autoConfirmOnline?: boolean;
+    clinicName?: string;
   }): Promise<PatientBooking> {
     const isOnlineClinicBooking =
       payload.source === 'حجز إلكتروني' && Boolean(payload.targetOwnerId?.trim());
@@ -2058,6 +2066,7 @@ export default function App() {
     workingDays?: string;
     workingHours?: string;
     workingSchedule?: WeeklyWorkingSchedule;
+    autoConfirmOnlineBookings?: boolean;
     clinicType?: ClinicType;
     specialty?: string;
     targetSpecialty?: string;
@@ -2128,6 +2137,12 @@ export default function App() {
                     ? savedProfile.workingSchedule
                     : (savedProfile.workingSchedule ?? prev.workingSchedule))
                 : prev.workingSchedule,
+            autoConfirmOnlineBookings:
+              prev.role === 'doctor' && !prev.invitedClinicOwnerId
+                ? (savedProfile.autoConfirmOnlineBookings ??
+                  updates.autoConfirmOnlineBookings ??
+                  prev.autoConfirmOnlineBookings)
+                : prev.autoConfirmOnlineBookings,
             clinicType:
               prev.role === 'doctor' ? (updates.clinicType ?? prev.clinicType) : prev.clinicType,
             specialty:
@@ -2186,6 +2201,10 @@ export default function App() {
             updates.workingSchedule !== undefined
               ? savedProfile.workingSchedule
               : (savedProfile.workingSchedule ?? authUser.workingSchedule),
+          autoConfirmOnlineBookings:
+            savedProfile.autoConfirmOnlineBookings ??
+            updates.autoConfirmOnlineBookings ??
+            authUser.autoConfirmOnlineBookings,
         };
         await ensureFirestorePublicDoctorEntry(firebaseUser.uid, {
           fullName: savedProfile.displayName ?? updates.displayName,
@@ -3146,6 +3165,9 @@ export default function App() {
                         });
                         setBookingModalOpen(true);
                       }}
+                      onOpenBookingTracker={() =>
+                        setTrackerModal({ open: true, code: '', phoneLast4: '' })
+                      }
                     />
                   )}
                   {activeSection === 'approvals' && authUser?.role === 'admin' && (
@@ -3199,6 +3221,9 @@ export default function App() {
                   {activeSection === 'bookings' && authUser?.role === 'doctor' && (
                     <BookingsManager
                       bookings={workspace.bookings}
+                      clinicDoctors={clinicDoctors}
+                      currentDoctorName={authUser?.fullName}
+                      currentDoctorSpecialty={authUser?.specialty}
                       searchQuery={globalSearch}
                       onOpenNewBooking={() => {
                         setBookingPrefill(null);
@@ -3206,6 +3231,7 @@ export default function App() {
                         setBookingModalOpen(true);
                       }}
                       onSelectPatient={handleOpenPatientOverview}
+                      onUpdateBookingStatus={handleUpdateBookingStatus}
                       onRescheduleBooking={handleRescheduleBooking}
                       onDeleteBooking={handleDeleteBooking}
                       onOpenWhatsAppReminder={(booking, isConfirmation = true) =>
@@ -3458,8 +3484,18 @@ export default function App() {
           onTriggerWhatsAppReminder={(booking) =>
             setWhatsAppTarget({ booking, isConfirmation: true })
           }
+          onOpenTracking={(code, phoneLast4) =>
+            setTrackerModal({ open: true, code, phoneLast4 })
+          }
         />
       )}
+
+      <BookingTrackerModal
+        isOpen={trackerModal.open}
+        initialCode={trackerModal.code}
+        initialPhoneLast4={trackerModal.phoneLast4}
+        onClose={() => setTrackerModal({ open: false, code: '', phoneLast4: '' })}
+      />
 
       <WhatsAppReminderModal
         booking={whatsAppTarget?.booking || null}

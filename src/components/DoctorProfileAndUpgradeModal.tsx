@@ -59,6 +59,7 @@ interface DoctorProfileAndUpgradeModalProps {
     workingDays?: string;
     workingHours?: string;
     workingSchedule?: WeeklyWorkingSchedule;
+    autoConfirmOnlineBookings?: boolean;
     clinicType?: ClinicType;
     specialty?: string;
   }) => Promise<void>;
@@ -136,6 +137,9 @@ export function DoctorProfileAndUpgradeModal({
   const [clinicType, setClinicType] = useState<ClinicType>(
     currentUser.clinicType || 'single'
   );
+  const [autoConfirmOnlineBookings, setAutoConfirmOnlineBookings] = useState<boolean>(
+    currentUser.autoConfirmOnlineBookings !== false
+  );
   const [specialtyChoice, setSpecialtyChoice] = useState<string>(() => {
     if (!currentUser.specialty) return MEDICAL_SPECIALTIES[0];
     return isKnownMedicalSpecialty(currentUser.specialty)
@@ -190,6 +194,7 @@ export function DoctorProfileAndUpgradeModal({
         )
       );
       setClinicType(currentUser.clinicType || 'single');
+      setAutoConfirmOnlineBookings(currentUser.autoConfirmOnlineBookings !== false);
       if (!currentUser.specialty) {
         setSpecialtyChoice(MEDICAL_SPECIALTIES[0]);
         setCustomSpecialty('');
@@ -396,6 +401,7 @@ export function DoctorProfileAndUpgradeModal({
               workingDays: derivedWorkingDays,
               workingHours: derivedWorkingHours,
               workingSchedule: cleanSchedule,
+              autoConfirmOnlineBookings,
             }),
         specialty: resolvedSpecialty,
       });
@@ -1307,6 +1313,75 @@ export function DoctorProfileAndUpgradeModal({
                       <p className="border-t border-slate-100 bg-slate-50/50 px-3.5 py-2 text-[11px] text-slate-500">
                         يظهر للمريض الأيام والساعات المتاحة للحجز ضمن هذا الجدول فقط (فواصل كل 30 دقيقة).
                       </p>
+                    </div>
+
+                    {/* Online Booking Entry Mode Setting */}
+                    <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h4 className="text-xs font-bold text-slate-900">
+                            آلية قبول الحجوزات الإلكترونية من الموقع
+                          </h4>
+                          <p className="mt-0.5 text-[11px] text-slate-500">
+                            اختر كيف يدخل الحجز الجديد من الزوار إلى جدول مواعيد العيادة
+                          </p>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <button
+                          type="button"
+                          onClick={() => setAutoConfirmOnlineBookings(true)}
+                          aria-pressed={autoConfirmOnlineBookings}
+                          className={`rounded-xl border p-3 text-right transition-all ${
+                            autoConfirmOnlineBookings
+                              ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-600/20'
+                              : 'border-slate-200 bg-slate-50/40 hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-slate-900">
+                              تأكيد تلقائي فوري
+                            </span>
+                            <span
+                              className={`h-3.5 w-3.5 rounded-full border-2 ${
+                                autoConfirmOnlineBookings
+                                  ? 'border-blue-700 bg-blue-700 ring-2 ring-white ring-inset'
+                                  : 'border-slate-300 bg-white'
+                              }`}
+                            />
+                          </div>
+                          <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                            يُضاف الحجز مباشرةً بحالة «مؤكد» داخل حجوزات اليوم مع رمز متابعة للمريض.
+                          </p>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setAutoConfirmOnlineBookings(false)}
+                          aria-pressed={!autoConfirmOnlineBookings}
+                          className={`rounded-xl border p-3 text-right transition-all ${
+                            !autoConfirmOnlineBookings
+                              ? 'border-amber-600 bg-amber-50/70 ring-1 ring-amber-600/20'
+                              : 'border-slate-200 bg-slate-50/40 hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-slate-900">
+                              مراجعة وموافقة يدوية
+                            </span>
+                            <span
+                              className={`h-3.5 w-3.5 rounded-full border-2 ${
+                                !autoConfirmOnlineBookings
+                                  ? 'border-amber-600 bg-amber-600 ring-2 ring-white ring-inset'
+                                  : 'border-slate-300 bg-white'
+                              }`}
+                            />
+                          </div>
+                          <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                            يصل الحجز بحالة «في الانتظار» ويظهر تنبيه للاستقبال للموافقة عليه أو تعديله.
+                          </p>
+                        </button>
+                      </div>
                     </div>
                   </>
                 )}

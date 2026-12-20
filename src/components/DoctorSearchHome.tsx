@@ -78,6 +78,7 @@ interface DoctorSearchHomeProps {
     specialtiesCount: number;
   }) => void;
   onBookDoctor: (payload: VisitorBookDoctorPayload) => void;
+  onOpenBookingTracker?: () => void;
 }
 
 export function DoctorSearchHome({
@@ -90,6 +91,7 @@ export function DoctorSearchHome({
   visitorAction = null,
   onViewStateChange,
   onBookDoctor,
+  onOpenBookingTracker,
 }: DoctorSearchHomeProps) {
   const { todayIso, tomorrowIso } = useCurrentDateIso();
   const [searchInput, setSearchInput] = useState('');
@@ -614,6 +616,19 @@ export function DoctorSearchHome({
               </div>
             </div>
           </form>
+
+          {onOpenBookingTracker && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenBookingTracker}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/40 bg-white/15 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur-xs transition-colors hover:bg-white/25 whitespace-nowrap"
+              >
+                <CalendarClock className="h-3.5 w-3.5" />
+                <span>لديك حجز مسبق؟ متابعة حالة حجزي</span>
+              </button>
+            </div>
+          )}
         </div>
       </section>
 

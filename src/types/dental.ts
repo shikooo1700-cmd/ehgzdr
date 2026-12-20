@@ -126,6 +126,7 @@ export interface PatientBooking {
   paidAmount?: number;
   status: BookingStatus;
   source: 'استقبال العيادة' | 'حجز إلكتروني';
+  trackingCode?: string;
   notes?: string;
   xrayImages?: XrayImageItem[];
   whatsappReminderSent?: boolean;
@@ -301,6 +302,7 @@ export interface AuthUser {
   workingDays?: string;
   workingHours?: string;
   workingSchedule?: WeeklyWorkingSchedule;
+  autoConfirmOnlineBookings?: boolean;
   clinicType?: ClinicType;
   specialty?: string;
   targetSpecialty?: string;
@@ -346,6 +348,7 @@ export interface DoctorProfile {
   workingDays: string;
   workingHours: string;
   workingSchedule?: WeeklyWorkingSchedule;
+  autoConfirmOnlineBookings?: boolean;
   languages: string[];
   qualifications: string;
   bio: string;
@@ -438,4 +441,20 @@ export interface BookedSlotEntry {
   chairNumber: string;
   date: string;
   timeSlot: string;
+}
+
+export interface BookingTrackerRecord {
+  trackingCode: string;
+  bookingId: string;
+  ownerId: string;
+  clinicName: string;
+  doctorName: string;
+  specialty?: string;
+  chairNumber: string;
+  date: string;
+  timeSlot: string;
+  status: BookingStatus;
+  phoneLast4: string;
+  autoConfirmed: boolean;
+  updatedAt?: string;
 }
