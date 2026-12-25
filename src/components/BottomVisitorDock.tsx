@@ -1,28 +1,28 @@
 import {
+  CalendarCheck2,
   CalendarClock,
   Headphones,
   Search,
-  Stethoscope,
   UserCheck,
 } from 'lucide-react';
 
 interface BottomVisitorDockProps {
-  doctorsCount: number;
   specialtiesCount: number;
   showingResults: boolean;
+  trackerOpen?: boolean;
   onFocusSearch: () => void;
-  onShowAllDoctors: () => void;
+  onOpenBookingTracker: () => void;
   onQuickBook: () => void;
   onOpenAccountAuth: () => void;
   onOpenContact: () => void;
 }
 
 export function BottomVisitorDock({
-  doctorsCount,
   specialtiesCount,
   showingResults,
+  trackerOpen = false,
   onFocusSearch,
-  onShowAllDoctors,
+  onOpenBookingTracker,
   onQuickBook,
   onOpenAccountAuth,
   onOpenContact,
@@ -33,17 +33,16 @@ export function BottomVisitorDock({
       title: 'البحث عن طبيب',
       subtitle: `${specialtiesCount} قسماً وتخصصاً`,
       icon: Search,
-      active: !showingResults,
+      active: !showingResults && !trackerOpen,
       onClick: onFocusSearch,
     },
     {
-      id: 'visitor-doctors',
-      title: 'جميع الأطباء',
-      subtitle:
-        doctorsCount > 0 ? `${doctorsCount} طبيب متاح` : 'استعراض الدليل الطبي',
-      icon: Stethoscope,
-      active: showingResults,
-      onClick: onShowAllDoctors,
+      id: 'visitor-track-bookings',
+      title: 'متابعة حجوزاتي',
+      subtitle: 'استعلام برمز الحجز',
+      icon: CalendarCheck2,
+      active: trackerOpen,
+      onClick: onOpenBookingTracker,
     },
   ];
 

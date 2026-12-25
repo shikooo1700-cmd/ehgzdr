@@ -3536,20 +3536,17 @@ export default function App() {
               )}
             {workspace && !loading && !error && !authUser && activeSection === 'home' && (
               <BottomVisitorDock
-                doctorsCount={visitorHomeState.doctorsCount}
                 specialtiesCount={visitorHomeState.specialtiesCount}
                 showingResults={visitorHomeState.showingResults}
+                trackerOpen={trackerModal.open}
                 onFocusSearch={() =>
                   setVisitorAction((prev) => ({
                     type: 'focus-search',
                     seq: (prev?.seq ?? 0) + 1,
                   }))
                 }
-                onShowAllDoctors={() =>
-                  setVisitorAction((prev) => ({
-                    type: 'show-all',
-                    seq: (prev?.seq ?? 0) + 1,
-                  }))
+                onOpenBookingTracker={() =>
+                  setTrackerModal({ open: true, code: '', phoneLast4: '' })
                 }
                 onQuickBook={() => {
                   setBookingPrefill(null);
