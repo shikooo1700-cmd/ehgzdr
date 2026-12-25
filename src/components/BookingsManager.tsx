@@ -18,6 +18,8 @@ import {
   Stethoscope,
   Trash2,
   UserRound,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { getTodayIso, useCurrentDateIso } from '../utils/dateSync.ts';
@@ -196,6 +198,10 @@ interface BookingsManagerProps {
   hasMoreBookings?: boolean;
   loadingMoreBookings?: boolean;
   onLoadMoreBookings?: () => Promise<void>;
+  soundEnabled?: boolean;
+  onToggleSound?: () => void;
+  onTestSound?: () => void;
+  highlightedBookingId?: string | null;
 }
 
 export function BookingsManager({
@@ -213,6 +219,10 @@ export function BookingsManager({
   hasMoreBookings = false,
   loadingMoreBookings = false,
   onLoadMoreBookings,
+  soundEnabled = true,
+  onToggleSound,
+  onTestSound,
+  highlightedBookingId = null,
 }: BookingsManagerProps) {
   const { todayIso } = useCurrentDateIso();
   const prevTodayRef = useRef(todayIso);
@@ -429,11 +439,15 @@ export function BookingsManager({
       .sort((a, b) => `${a.date} ${a.timeSlot}`.localeCompare(`${b.date} ${b.timeSlot}`));
   }, [bookings]);
 
-  const selectedDayOnlineCount = useMemo(() => {
-    return bookings.filter(
-      (b) => b.date === selectedDayIso && b.source === 'حجز إلكتروني' && b.status !== 'ملغي'
-    ).length;
+  const selectedDayOnlineBookings = useMemo(() => {
+    return bookings
+      .filter(
+        (b) => b.date === selectedDayIso && b.source === 'حجز إلكتروني' && b.status !== 'ملغي'
+      )
+      .sort((a, b) => a.timeSlot.localeCompare(b.timeSlot));
   }, [bookings, selectedDayIso]);
+
+  const selectedDayOnlineCount = selectedDayOnlineBookings.length;
 
   const upcomingOtherDayOnlineBookings = useMemo(() => {
     return bookings
@@ -774,6 +788,42 @@ export function BookingsManager({
             </button>
           </div>
 
+          {onToggleSound && (
+            <div className="inline-flex items-center overflow-hidden rounded-xl border border-slate-200 bg-white">
+              <button
+                type="button"
+                onClick={onToggleSound}
+                aria-pressed={soundEnabled}
+                title={soundEnabled ? 'كتم تنبيه الحجوزات الصوتية' : 'تفعيل تنبيه الحجوزات الصوتية'}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  soundEnabled
+                    ? 'bg-blue-50 text-blue-800 hover:bg-blue-100'
+                    : 'bg-white text-slate-500 hover:bg-slate-50'
+                }`}
+              >
+                {soundEnabled ? (
+                  <Volume2 className="h-3.5 w-3.5" />
+                ) : (
+                  <VolumeX className="h-3.5 w-3.5" />
+                )}
+                <span className="hidden sm:inline">
+                  {soundEnabled ? 'التنبيه الصوتي' : 'صامت'}
+                </span>
+              </button>
+              {onTestSound && soundEnabled && (
+                <button
+                  type="button"
+                  onClick={onTestSound}
+                  title="تجربة صوت التنبيه"
+                  aria-label="تجربة صوت التنبيه"
+                  className="border-r border-slate-200 px-2.5 py-2 text-blue-700 transition-colors hover:bg-blue-50"
+                >
+                  <Bell className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             onClick={onOpenNewBooking}
@@ -785,119 +835,232 @@ export function BookingsManager({
         </div>
       </div>
 
-      {/* New / Pending Online Bookings Alert Banner */}
+      {/* New / Pending Online Bookings Alert Banner (Shows Every Request By Patient Name) */}
       {(pendingOnlineBookings.length > 0 ||
         selectedDayOnlineCount > 0 ||
         upcomingOtherDayOnlineBookings.length > 0) && (
         <div
           role="status"
           aria-live="polite"
-          className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs ${
+          className={`rounded-2xl border px-4 py-3 text-xs ${
             pendingOnlineBookings.length > 0
               ? 'border-amber-300 bg-amber-50/90 text-amber-950'
               : 'border-sky-200 bg-sky-50/75 text-sky-950'
           }`}
         >
-          <div className="flex items-center gap-2.5">
-            <div
-              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
-                pendingOnlineBookings.length > 0
-                  ? 'bg-amber-500/20 text-amber-800'
-                  : 'bg-sky-500/15 text-sky-800'
-              }`}
-            >
-              {pendingOnlineBookings.length > 0 ? (
-                <Bell className="h-4 w-4" />
-              ) : (
-                <Globe className="h-4 w-4" />
-              )}
-            </div>
-            <div>
-              {pendingOnlineBookings.length > 0 ? (
-                <>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                  pendingOnlineBookings.length > 0
+                    ? 'bg-amber-500/20 text-amber-800'
+                    : 'bg-sky-500/15 text-sky-800'
+                }`}
+              >
+                {pendingOnlineBookings.length > 0 ? (
+                  <Bell className="h-4 w-4" />
+                ) : (
+                  <Globe className="h-4 w-4" />
+                )}
+              </div>
+              <div>
+                {pendingOnlineBookings.length > 0 ? (
                   <p className="font-bold">
                     يوجد {pendingOnlineBookings.length}{' '}
                     {pendingOnlineBookings.length === 1
-                      ? 'حجز إلكتروني بانتظار موافقة العيادة'
-                      : 'حجوزات إلكترونية بانتظار موافقة العيادة'}
+                      ? 'طلب حجز إلكتروني بانتظار موافقة العيادة'
+                      : 'طلبات حجز إلكترونية بانتظار موافقة العيادة'}
                   </p>
-                  <p className="mt-0.5 text-[11px] opacity-85">
-                    أقرب طلب: «{pendingOnlineBookings[0].patientName}» · {pendingOnlineBookings[0].date} ({pendingOnlineBookings[0].timeSlot})
-                  </p>
-                </>
-              ) : selectedDayOnlineCount > 0 ? (
-                <p className="font-semibold">
-                  يوجد {selectedDayOnlineCount}{' '}
-                  {selectedDayOnlineCount === 1
-                    ? 'حجز إلكتروني عبر الموقع'
-                    : 'حجوزات إلكترونية عبر الموقع'}{' '}
-                  ضمن مواعيد هذا اليوم
-                </p>
-              ) : (
-                <>
+                ) : selectedDayOnlineCount > 0 ? (
                   <p className="font-semibold">
-                    يوجد {upcomingOtherDayOnlineBookings.length}{' '}
-                    {upcomingOtherDayOnlineBookings.length === 1
-                      ? 'حجز إلكتروني قادم في تاريخ آخر'
-                      : 'حجوزات إلكترونية قادمة في تواريخ أخرى'}
+                    يوجد {selectedDayOnlineCount}{' '}
+                    {selectedDayOnlineCount === 1
+                      ? 'حجز إلكتروني عبر الموقع'
+                      : 'حجوزات إلكترونية عبر الموقع'}{' '}
+                    ضمن مواعيد هذا اليوم
                   </p>
-                  <p className="mt-0.5 text-[11px] opacity-85">
-                    أقرب حجز: «{upcomingOtherDayOnlineBookings[0].patientName}» · {upcomingOtherDayOnlineBookings[0].date} ({upcomingOtherDayOnlineBookings[0].timeSlot})
-                  </p>
-                </>
+                ) : (
+                  <>
+                    <p className="font-semibold">
+                      يوجد {upcomingOtherDayOnlineBookings.length}{' '}
+                      {upcomingOtherDayOnlineBookings.length === 1
+                        ? 'حجز إلكتروني قادم في تاريخ آخر'
+                        : 'حجوزات إلكترونية قادمة في تواريخ أخرى'}
+                    </p>
+                    <p className="mt-0.5 text-[11px] opacity-85">
+                      أقرب حجز: «{upcomingOtherDayOnlineBookings[0].patientName}» ·{' '}
+                      {upcomingOtherDayOnlineBookings[0].date} (
+                      {upcomingOtherDayOnlineBookings[0].timeSlot})
+                    </p>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {pendingOnlineBookings.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScheduleDisplay('daily');
+                    setSelectedDayIso(pendingOnlineBookings[0].date);
+                    setSelectedSourceFilter('حجز إلكتروني');
+                    setSelectedStatusFilter('في الانتظار');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-amber-700 whitespace-nowrap"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>عرض كل الطلبات</span>
+                </button>
+              ) : selectedDayOnlineCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScheduleDisplay('daily');
+                    setSelectedSourceFilter((prev) =>
+                      prev === 'حجز إلكتروني' ? 'all' : 'حجز إلكتروني'
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-sky-300 bg-white px-3 py-1.5 text-xs font-semibold text-sky-900 transition-colors hover:bg-sky-100/60 whitespace-nowrap"
+                >
+                  <Globe className="h-3.5 w-3.5" />
+                  <span>
+                    {selectedSourceFilter === 'حجز إلكتروني'
+                      ? 'عرض كل المصادر'
+                      : 'عرض حجوزات الموقع'}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScheduleDisplay('daily');
+                    setSelectedDayIso(upcomingOtherDayOnlineBookings[0].date);
+                    setSelectedSourceFilter('حجز إلكتروني');
+                    setSelectedStatusFilter('all');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-sky-300 bg-white px-3 py-1.5 text-xs font-semibold text-sky-900 transition-colors hover:bg-sky-100/60 whitespace-nowrap"
+                >
+                  <Globe className="h-3.5 w-3.5" />
+                  <span>الانتقال إلى {upcomingOtherDayOnlineBookings[0].date}</span>
+                </button>
               )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {pendingOnlineBookings.length > 0 ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setScheduleDisplay('daily');
-                  setSelectedDayIso(pendingOnlineBookings[0].date);
-                  setSelectedSourceFilter('حجز إلكتروني');
-                  setSelectedStatusFilter('في الانتظار');
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-amber-700 whitespace-nowrap"
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>مراجعة الطلبات</span>
-              </button>
-            ) : selectedDayOnlineCount > 0 ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setScheduleDisplay('daily');
-                  setSelectedSourceFilter((prev) =>
-                    prev === 'حجز إلكتروني' ? 'all' : 'حجز إلكتروني'
-                  );
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-sky-300 bg-white px-3 py-1.5 text-xs font-semibold text-sky-900 transition-colors hover:bg-sky-100/60 whitespace-nowrap"
-              >
-                <Globe className="h-3.5 w-3.5" />
-                <span>
-                  {selectedSourceFilter === 'حجز إلكتروني'
-                    ? 'عرض كل المصادر'
-                    : 'عرض حجوزات الموقع'}
+          {pendingOnlineBookings.length > 0 && (
+            <ul className="mt-3 divide-y divide-amber-200/70 overflow-hidden rounded-xl border border-amber-200 bg-white/90">
+              {pendingOnlineBookings.slice(0, 6).map((req) => {
+                const isNewHighlight = highlightedBookingId === req.id;
+                return (
+                  <li
+                    key={`pending-req-${req.id}`}
+                    className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs ${
+                      isNewHighlight ? 'bg-blue-50/90 ring-2 ring-inset ring-blue-400' : ''
+                    }`}
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-slate-900">{req.patientName}</span>
+                        {req.trackingCode && (
+                          <span className="font-mono text-[10px] font-semibold text-slate-500">
+                            {req.trackingCode}
+                          </span>
+                        )}
+                        {req.date === todayIso && (
+                          <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-800">
+                            اليوم
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-600">
+                        <span className="font-mono font-semibold tabular-nums">
+                          {req.date} · {req.timeSlot}
+                        </span>{' '}
+                        · {req.doctorName.split('—')[0].trim()}
+                        {req.patientPhone ? (
+                          <>
+                            {' · '}
+                            <span dir="ltr" className="font-mono tabular-nums">
+                              {req.patientPhone}
+                            </span>
+                          </>
+                        ) : null}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {onUpdateBookingStatus && (
+                        <button
+                          type="button"
+                          disabled={updatingStatusId === req.id}
+                          onClick={() => void handleQuickStatusChange(req, 'مؤكد')}
+                          className="inline-flex items-center gap-1 rounded-lg bg-blue-700 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+                        >
+                          <Check className="h-3 w-3" />
+                          <span>تأكيد</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setScheduleDisplay('daily');
+                          setSelectedDayIso(req.date);
+                          setSelectedSourceFilter('all');
+                          setSelectedStatusFilter('all');
+                        }}
+                        className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+                      >
+                        عرض بالجدول
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenWhatsAppReminder(req, false)}
+                        className="rounded-lg border border-sky-200 bg-sky-50 px-2 py-1 text-[11px] font-semibold text-sky-800 hover:bg-sky-100 whitespace-nowrap"
+                      >
+                        واتساب
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+              {pendingOnlineBookings.length > 6 && (
+                <li className="px-3 py-1.5 text-center text-[11px] text-amber-900">
+                  وعدد {pendingOnlineBookings.length - 6} طلبات أخرى بانتظار المراجعة
+                </li>
+              )}
+            </ul>
+          )}
+
+          {pendingOnlineBookings.length === 0 && selectedDayOnlineBookings.length > 0 && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              {selectedDayOnlineBookings.slice(0, 5).map((b) => (
+                <button
+                  key={`today-online-${b.id}`}
+                  type="button"
+                  onClick={() =>
+                    onSelectPatient
+                      ? onSelectPatient(b.patientPhone.trim() || b.patientName.trim())
+                      : openCalendarBookingDetails(b)
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                    highlightedBookingId === b.id
+                      ? 'border-blue-600 bg-blue-100 text-blue-950'
+                      : 'border-sky-200 bg-white text-sky-950 hover:bg-sky-100/70'
+                  }`}
+                >
+                  <span>{b.patientName}</span>
+                  <span className="font-mono text-[10px] opacity-75 tabular-nums">
+                    {b.timeSlot}
+                  </span>
+                </button>
+              ))}
+              {selectedDayOnlineBookings.length > 5 && (
+                <span className="text-[11px] text-sky-800">
+                  +{selectedDayOnlineBookings.length - 5} آخرين
                 </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setScheduleDisplay('daily');
-                  setSelectedDayIso(upcomingOtherDayOnlineBookings[0].date);
-                  setSelectedSourceFilter('حجز إلكتروني');
-                  setSelectedStatusFilter('all');
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-sky-300 bg-white px-3 py-1.5 text-xs font-semibold text-sky-900 transition-colors hover:bg-sky-100/60 whitespace-nowrap"
-              >
-                <Globe className="h-3.5 w-3.5" />
-                <span>الانتقال إلى {upcomingOtherDayOnlineBookings[0].date}</span>
-              </button>
-            )}
-          </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1510,8 +1673,12 @@ export function BookingsManager({
                         return (
                           <div
                             key={`mob-${booking.id}`}
-                            className={`space-y-3 p-4 ${
-                              isPendingOnline ? 'bg-amber-50/45' : 'bg-white'
+                            className={`space-y-3 p-4 transition-colors ${
+                              highlightedBookingId === booking.id
+                                ? 'bg-blue-50/75 ring-2 ring-inset ring-blue-500'
+                                : isPendingOnline
+                                  ? 'bg-amber-50/45'
+                                  : 'bg-white'
                             }`}
                           >
                             <div className="flex items-start justify-between gap-2">
@@ -1697,9 +1864,11 @@ export function BookingsManager({
                               <tr
                                 key={booking.id}
                                 className={`transition-colors ${
-                                  isPendingOnline
-                                    ? 'bg-amber-50/45 hover:bg-amber-50/75'
-                                    : 'hover:bg-slate-50/80'
+                                  highlightedBookingId === booking.id
+                                    ? 'bg-blue-50/80 ring-2 ring-inset ring-blue-500'
+                                    : isPendingOnline
+                                      ? 'bg-amber-50/45 hover:bg-amber-50/75'
+                                      : 'hover:bg-slate-50/80'
                                 }`}
                               >
                                 <td className="px-4 py-3.5 align-middle whitespace-nowrap">

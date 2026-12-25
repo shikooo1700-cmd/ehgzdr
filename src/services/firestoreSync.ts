@@ -2148,6 +2148,9 @@ export async function loadMoreUserBookings(
   }
 }
 
+const BOOKING_DATE_REGEX = /^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/;
+const BOOKING_TIME_REGEX = /^([01]?[0-9]|2[0-3]):[0-5][0-9]$/;
+
 export async function createFirestoreBooking(
   uid: string,
   payload: {
@@ -2174,8 +2177,61 @@ export async function createFirestoreBooking(
   }
 ): Promise<PatientBooking> {
   const id = sanitizeId(`bk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+  const safeUid = sanitizeId(uid);
   const isOnline = payload.source === 'حجز إلكتروني';
-  const autoConfirmed = !isOnline || payload.autoConfirmOnline !== false;
+  const cleanPhone = clip(payload.patientPhone, 30);
+  if (cleanPhone.length < 5) {
+    throw new Error('يرجى إدخال رقم هاتف صحيح مكوّن من 5 أرقام على الأقل.');
+  }
+
+  let autoConfirmed = !isOnline || payload.autoConfirmOnline !== false;
+  let resolvedClinicName = payload.clinicName;
+  let pubDocChecked = false;
+  let pubDocExists = false;
+  let pubDocVerified = false;
+  let pubDocAutoConfirm: string = 'missing';
+
+  if (isOnline) {
+    const pubDocRef = doc(db, 'publicDoctors', sanitizeId(`doc_${safeUid}`));
+    try {
+      let pubSnap;
+      try {
+        pubSnap = await getDocFromServer(pubDocRef);
+      } catch {
+        pubSnap = await getDoc(pubDocRef);
+      }
+      pubDocChecked = true;
+      pubDocExists = pubSnap.exists();
+      if (!pubSnap.exists()) {
+        throw new Error(
+          'تعذر إتمام الحجز: هذه العيادة غير مفعّلة حالياً للحجز الإلكتروني المباشر. يرجى اختيار طبيب آخر أو الاتصال بالعيادة.'
+        );
+      }
+      const pubData = pubSnap.data();
+      pubDocVerified = pubData?.verified === true;
+      if (!pubDocVerified) {
+        throw new Error(
+          'تعذر إتمام الحجز: هذه العيادة قيد المراجعة حالياً ولا تقبل الحجز الإلكتروني بعد.'
+        );
+      }
+      if (typeof pubData?.autoConfirmOnlineBookings === 'boolean') {
+        autoConfirmed = pubData.autoConfirmOnlineBookings;
+        pubDocAutoConfirm = String(pubData.autoConfirmOnlineBookings);
+      } else {
+        autoConfirmed = true;
+        pubDocAutoConfirm = 'unset';
+      }
+      if (!resolvedClinicName && typeof pubData?.clinicName === 'string' && pubData.clinicName.trim()) {
+        resolvedClinicName = pubData.clinicName.trim();
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('تعذر إتمام الحجز:')) {
+        throw err;
+      }
+      console.warn('Could not verify publicDoctors doc before booking:', err);
+    }
+  }
+
   const initialStatus: BookingStatus = autoConfirmed ? 'مؤكد' : 'في الانتظار';
   const trackingCode = isOnline ? generateTrackingCode() : undefined;
   const treatmentCost = Math.max(0, Math.min(1000000, payload.treatmentCost ?? 500));
@@ -2184,9 +2240,9 @@ export async function createFirestoreBooking(
     : Math.max(0, Math.min(treatmentCost, payload.paidAmount ?? 0));
   const docData: Record<string, unknown> = {
     id,
-    ownerId: uid,
+    ownerId: safeUid,
     patientName: clip(payload.patientName, 120),
-    patientPhone: clip(payload.patientPhone, 30),
+    patientPhone: cleanPhone,
     doctorName: clip(payload.doctorName, 140),
     chairNumber: clip(payload.chairNumber || 'عيادة 1', 60),
     date: clip(payload.date, 20),
@@ -2221,13 +2277,15 @@ export async function createFirestoreBooking(
   try {
     await setDoc(doc(db, 'bookings', id), docData);
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `bookings/${id}`);
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const diag = ` | online=${isOnline} owner=${safeUid.slice(0, 12)} pubChecked=${pubDocChecked} pubExists=${pubDocExists} pubVerified=${pubDocVerified} pubAuto=${pubDocAutoConfirm} status=${initialStatus} phoneLen=${cleanPhone.length} dateOk=${BOOKING_DATE_REGEX.test(String(docData.date))} timeOk=${BOOKING_TIME_REGEX.test(String(docData.timeSlot))} trackOk=${!trackingCode || /^[A-Z0-9-]{6,20}$/.test(trackingCode)}`;
+    handleFirestoreError(new Error(`${rawMsg}${diag}`), OperationType.CREATE, `bookings/${id}`);
   }
 
   try {
     await setDoc(doc(db, 'bookedSlots', id), {
       id,
-      ownerId: uid,
+      ownerId: safeUid,
       doctorName: String(docData.doctorName),
       chairNumber: String(docData.chairNumber),
       date: String(docData.date),
@@ -2243,8 +2301,8 @@ export async function createFirestoreBooking(
       const trackerPayload: Record<string, unknown> = {
         trackingCode,
         bookingId: id,
-        ownerId: uid,
-        clinicName: clip(payload.clinicName || payload.doctorName, 140, 'عيادة مسجلة'),
+        ownerId: safeUid,
+        clinicName: clip(resolvedClinicName || payload.doctorName, 140, 'عيادة مسجلة'),
         doctorName: String(docData.doctorName),
         chairNumber: String(docData.chairNumber),
         date: String(docData.date),
@@ -2288,9 +2346,6 @@ export async function createFirestoreBooking(
     createdAt: new Date().toISOString(),
   };
 }
-
-const BOOKING_DATE_REGEX = /^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/;
-const BOOKING_TIME_REGEX = /^([01]?[0-9]|2[0-3]):[0-5][0-9]$/;
 
 export async function updateFirestoreBooking(
   id: string,

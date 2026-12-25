@@ -2,10 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType }
 import {
   Archive,
   BarChart3,
+  Bell,
   CalendarClock,
+  CheckCircle2,
   ClipboardList,
   Download,
   FlaskConical,
+  Globe,
   Headphones,
   Home,
   LogIn,
@@ -132,6 +135,12 @@ import {
 } from './services/firestoreSync.ts';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
 import { initServerClockSync, useCurrentDateIso } from './utils/dateSync.ts';
+import {
+  initBookingSoundUnlock,
+  isBookingSoundEnabled,
+  playNewBookingSound,
+  setBookingSoundEnabled,
+} from './utils/bookingSound.ts';
 import type { WeeklyWorkingSchedule } from './utils/workingSchedule.ts';
 import type {
   ArchivedDoctorRecord,
@@ -393,6 +402,31 @@ export default function App() {
   const { todayIso } = useCurrentDateIso();
 
   useEffect(() => initServerClockSync(), []);
+  useEffect(() => {
+    initBookingSoundUnlock();
+  }, []);
+
+  const [bookingSoundEnabled, setBookingSoundEnabledState] = useState<boolean>(() =>
+    isBookingSoundEnabled()
+  );
+  const [incomingBookingAlert, setIncomingBookingAlert] = useState<PatientBooking | null>(null);
+  const [highlightedBookingId, setHighlightedBookingId] = useState<string | null>(null);
+  const seenBookingIdsRef = useRef<Set<string>>(new Set());
+  const bookingsHydratedRef = useRef<boolean>(false);
+  const highlightTimerRef = useRef<number | null>(null);
+
+  const handleToggleBookingSound = useCallback(() => {
+    setBookingSoundEnabledState((prev) => {
+      const next = !prev;
+      setBookingSoundEnabled(next);
+      if (next) playNewBookingSound(true);
+      return next;
+    });
+  }, []);
+
+  const handleTestBookingSound = useCallback(() => {
+    playNewBookingSound(true);
+  }, []);
 
   const [workspace, setWorkspace] = useState<WorkspaceData | null>(null);
   const [bookingsCursor, setBookingsCursor] = useState<FirestoreCursor>(null);
@@ -418,6 +452,58 @@ export default function App() {
 
   useEffect(() => subscribePublicDoctors(setPublicDoctors), []);
   useEffect(() => subscribePublicBookedSlots(todayIso, setPublicBookedSlots), [todayIso]);
+
+  useEffect(() => {
+    seenBookingIdsRef.current.clear();
+    bookingsHydratedRef.current = false;
+    setIncomingBookingAlert(null);
+    setHighlightedBookingId(null);
+  }, [authUser?.id, authUser?.role]);
+
+  useEffect(() => {
+    if (authUser?.role !== 'doctor' || !workspace) return;
+    const currentBookings = workspace.bookings;
+    if (!bookingsHydratedRef.current) {
+      for (const b of currentBookings) {
+        seenBookingIdsRef.current.add(b.id);
+      }
+      bookingsHydratedRef.current = true;
+      return;
+    }
+
+    const newlyArrivedOnline: PatientBooking[] = [];
+    for (const b of currentBookings) {
+      if (!seenBookingIdsRef.current.has(b.id)) {
+        seenBookingIdsRef.current.add(b.id);
+        if (b.source === 'حجز إلكتروني' && b.status !== 'ملغي') {
+          newlyArrivedOnline.push(b);
+        }
+      }
+    }
+
+    if (newlyArrivedOnline.length > 0) {
+      const newest = newlyArrivedOnline[0];
+      setIncomingBookingAlert(newest);
+      setHighlightedBookingId(newest.id);
+      if (bookingSoundEnabled) {
+        playNewBookingSound();
+      }
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      highlightTimerRef.current = window.setTimeout(() => {
+        setHighlightedBookingId(null);
+      }, 14_000);
+    }
+  }, [authUser?.role, workspace, bookingSoundEnabled]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
 
   const { rejectedDoctorIds, rejectedDoctorNames } = useMemo(() => {
     const ids = new Set<string>();
@@ -474,7 +560,10 @@ export default function App() {
     };
 
     for (const d of publicDoctors) addDoctor(d);
-    for (const d of workspace?.registeredDoctors ?? []) addDoctor(d);
+    for (const d of workspace?.registeredDoctors ?? []) {
+      if (d.id.startsWith('local_doc_')) continue;
+      addDoctor(d);
+    }
 
     if (authUser?.role === 'doctor') {
       for (const m of clinicDoctors) {
@@ -3251,6 +3340,10 @@ export default function App() {
                       hasMoreBookings={hasMoreBookings}
                       loadingMoreBookings={loadingMoreBookings}
                       onLoadMoreBookings={handleLoadMoreUserBookings}
+                      soundEnabled={bookingSoundEnabled}
+                      onToggleSound={handleToggleBookingSound}
+                      onTestSound={handleTestBookingSound}
+                      highlightedBookingId={highlightedBookingId}
                     />
                   )}
                   {activeSection === 'patients' && authUser?.role === 'doctor' && (
@@ -3262,6 +3355,9 @@ export default function App() {
                       clinicDoctors={clinicDoctors}
                       currentDoctorName={authUser?.fullName}
                       currentDoctorSpecialty={authUser?.specialty}
+                      clinicName={authUser?.entityName}
+                      clinicPhone={authUser?.phone}
+                      clinicAddress={authUser?.clinicAddress}
                       isFirebaseSession={Boolean(firebaseUser)}
                       clinicOwnerId={effectiveClinicOwnerId || firebaseUser?.uid}
                       searchQuery={globalSearch}
@@ -3573,6 +3669,74 @@ export default function App() {
               : undefined
           }
         />
+      )}
+      {authUser?.role === 'doctor' && incomingBookingAlert && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="fixed top-4 left-4 right-4 z-[60] mx-auto max-w-md overflow-hidden rounded-2xl border border-amber-300 bg-white shadow-2xl ring-2 ring-amber-400/40 sm:right-auto"
+        >
+          <div className="flex items-start gap-3 bg-gradient-to-l from-amber-50 to-white p-4">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white shadow-xs">
+              <Bell className="h-5 w-5" />
+            </div>
+            <div className="min-w-0 flex-1 space-y-1 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-display text-sm font-extrabold text-amber-950">
+                  {incomingBookingAlert.status === 'في الانتظار'
+                    ? 'طلب حجز جديد للعيادة'
+                    : 'حجز إلكتروني جديد مؤكد'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setIncomingBookingAlert(null)}
+                  aria-label="إغلاق التنبيه"
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="text-sm font-bold text-slate-900">
+                المريض: {incomingBookingAlert.patientName}
+              </p>
+              <p className="text-[11px] text-slate-600">
+                <span className="font-mono font-semibold tabular-nums">
+                  {incomingBookingAlert.date} · {incomingBookingAlert.timeSlot}
+                </span>{' '}
+                · {incomingBookingAlert.doctorName.split('—')[0].trim()}
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                {incomingBookingAlert.status === 'في الانتظار' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetId = incomingBookingAlert.id;
+                      void handleUpdateBookingStatus(targetId, 'مؤكد');
+                      setIncomingBookingAlert(null);
+                      setActiveSection('bookings');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>تأكيد الطلب</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHighlightedBookingId(incomingBookingAlert.id);
+                    setActiveSection('bookings');
+                    setIncomingBookingAlert(null);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-100"
+                >
+                  <Globe className="h-3.5 w-3.5" />
+                  <span>عرض في حجوزات اليوم</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
       <PWAAutoInstallBanner />
       <OfflineIndicator />

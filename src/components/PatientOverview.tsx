@@ -14,6 +14,7 @@ import {
   MessageCircle,
   Pencil,
   Plus,
+  Printer,
   Scan,
   Search,
   Stethoscope,
@@ -25,6 +26,11 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import {
+  PatientPrintModal,
+  type PatientPrintTarget,
+  type PrintDocumentMode,
+} from './PatientPrintModal.tsx';
 import { resolveXrayUrl } from '../assets/media.ts';
 import {
   XRAY_ASSET_PREFIX,
@@ -273,6 +279,9 @@ interface PatientOverviewProps {
   clinicDoctors?: ClinicDoctorMember[];
   currentDoctorName?: string;
   currentDoctorSpecialty?: string;
+  clinicName?: string;
+  clinicPhone?: string;
+  clinicAddress?: string;
   isFirebaseSession?: boolean;
   clinicOwnerId?: string;
   searchQuery?: string;
@@ -426,6 +435,9 @@ export function PatientOverview({
   clinicDoctors = [],
   currentDoctorName = '',
   currentDoctorSpecialty = '',
+  clinicName = '',
+  clinicPhone = '',
+  clinicAddress = '',
   isFirebaseSession = false,
   clinicOwnerId = '',
   searchQuery = '',
@@ -444,6 +456,11 @@ export function PatientOverview({
 }: PatientOverviewProps) {
   const { todayIso } = useCurrentDateIso();
   const [localSearch, setLocalSearch] = useState('');
+  const [printModalState, setPrintModalState] = useState<{
+    open: boolean;
+    mode: PrintDocumentMode;
+    target: PatientPrintTarget | null;
+  }>({ open: false, mode: 'prescription', target: null });
   const [listFilter, setListFilter] = useState<'all' | 'repeat' | 'upcoming' | 'balance'>('all');
   const [visitHistoryFilter, setVisitHistoryFilter] = useState<'all' | 'completed' | 'cancelled'>(
     'all'
@@ -2552,6 +2569,37 @@ export function PatientOverview({
                   <button
                     type="button"
                     onClick={() =>
+                      setPrintModalState({
+                        open: true,
+                        mode: activeSpecialtyFile
+                          ? isDentalSpecialty(activeSpecialtyFile.specialty)
+                            ? 'treatment-plan'
+                            : 'prescription'
+                          : 'prescription',
+                        target: {
+                          patientName: activePatient.patientName,
+                          patientPhone: activePatient.patientPhone,
+                          patientAge: activePatient.patientAge,
+                          patientNationalId: activePatient.patientNationalId,
+                          generalProfile: activePatient.generalProfile,
+                          specialtyFile: activeSpecialtyFile || activePatient.specialtyFiles[0],
+                          fallbackDoctorName:
+                            activeSpecialtyFile?.attendingDoctor ||
+                            activePatient.primaryDoctor ||
+                            currentDoctorName,
+                          fallbackSpecialty:
+                            activeSpecialtyFile?.specialty || currentDoctorSpecialty,
+                        },
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-blue-800 transition-colors hover:border-blue-600 hover:bg-blue-50 whitespace-nowrap"
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    <span>طباعة / PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
                       onBookFollowUp({
                         patientName: activePatient.patientName,
                         patientPhone: activePatient.patientPhone,
@@ -3162,6 +3210,35 @@ export function PatientOverview({
                           ))}
                         </select>
                       )}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPrintModalState({
+                            open: true,
+                            mode: isDentalSpecialty(activeSpecialtyFile.specialty)
+                              ? 'treatment-plan'
+                              : 'prescription',
+                            target: {
+                              patientName: activePatient.patientName,
+                              patientPhone: activePatient.patientPhone,
+                              patientAge: activePatient.patientAge,
+                              patientNationalId: activePatient.patientNationalId,
+                              generalProfile: activePatient.generalProfile,
+                              specialtyFile: activeSpecialtyFile,
+                              fallbackDoctorName:
+                                activeSpecialtyFile.attendingDoctor ||
+                                activePatient.primaryDoctor ||
+                                currentDoctorName,
+                              fallbackSpecialty: activeSpecialtyFile.specialty,
+                            },
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2 text-xs font-semibold text-blue-800 transition-colors hover:border-blue-600 hover:bg-blue-100 whitespace-nowrap"
+                      >
+                        <Printer className="h-3.5 w-3.5" />
+                        <span>طباعة / تصدير PDF</span>
+                      </button>
 
                       {onSavePatientSpecialtyFile && (
                         <button
@@ -4207,15 +4284,71 @@ export function PatientOverview({
 
                       <div className="space-y-5 p-6">
                         <div>
-                          <p className="text-[11px] font-semibold text-slate-500">الخطة العلاجية</p>
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[11px] font-semibold text-slate-500">الخطة العلاجية</p>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPrintModalState({
+                                  open: true,
+                                  mode: 'treatment-plan',
+                                  target: {
+                                    patientName: activePatient.patientName,
+                                    patientPhone: activePatient.patientPhone,
+                                    patientAge: activePatient.patientAge,
+                                    patientNationalId: activePatient.patientNationalId,
+                                    generalProfile: activePatient.generalProfile,
+                                    specialtyFile: activeSpecialtyFile,
+                                    fallbackDoctorName:
+                                      activeSpecialtyFile.attendingDoctor ||
+                                      activePatient.primaryDoctor ||
+                                      currentDoctorName,
+                                    fallbackSpecialty: activeSpecialtyFile.specialty,
+                                  },
+                                })
+                              }
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline whitespace-nowrap"
+                            >
+                              <Printer className="h-3 w-3" />
+                              <span>طباعة PDF</span>
+                            </button>
+                          </div>
                           <p className="mt-1.5 text-xs leading-relaxed text-slate-900">
                             {activeSpecialtyFile.treatmentPlan || 'لم تُسجّل الخطة العلاجية بعد.'}
                           </p>
                         </div>
                         <div>
-                          <p className="text-[11px] font-semibold text-slate-500">
-                            الروشتة والأدوية الموصوفة
-                          </p>
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[11px] font-semibold text-slate-500">
+                              الروشتة والأدوية الموصوفة
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPrintModalState({
+                                  open: true,
+                                  mode: 'prescription',
+                                  target: {
+                                    patientName: activePatient.patientName,
+                                    patientPhone: activePatient.patientPhone,
+                                    patientAge: activePatient.patientAge,
+                                    patientNationalId: activePatient.patientNationalId,
+                                    generalProfile: activePatient.generalProfile,
+                                    specialtyFile: activeSpecialtyFile,
+                                    fallbackDoctorName:
+                                      activeSpecialtyFile.attendingDoctor ||
+                                      activePatient.primaryDoctor ||
+                                      currentDoctorName,
+                                    fallbackSpecialty: activeSpecialtyFile.specialty,
+                                  },
+                                })
+                              }
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline whitespace-nowrap"
+                            >
+                              <Printer className="h-3 w-3" />
+                              <span>طباعة الروشتة PDF</span>
+                            </button>
+                          </div>
                           <p className="mt-1.5 whitespace-pre-line text-xs leading-relaxed text-slate-900">
                             {activeSpecialtyFile.prescriptions || 'لم تُكتب روشتة دوائية بعد.'}
                           </p>
@@ -5549,6 +5682,16 @@ export function PatientOverview({
           }}
         />
       )}
+
+      <PatientPrintModal
+        isOpen={printModalState.open}
+        onClose={() => setPrintModalState((prev) => ({ ...prev, open: false }))}
+        target={printModalState.target}
+        initialMode={printModalState.mode}
+        clinicName={clinicName}
+        clinicPhone={clinicPhone}
+        clinicAddress={clinicAddress}
+      />
     </div>
   );
 }
