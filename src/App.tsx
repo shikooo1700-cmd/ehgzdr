@@ -315,6 +315,7 @@ const SECTION_TITLES: Record<NavSection, string> = {
 
 export default function App() {
   const [activeSection, setActiveSection] = useState<NavSection>('home');
+  const [supplierView, setSupplierView] = useState<'catalog' | 'analytics'>('catalog');
   const [selectedPatientKey, setSelectedPatientKey] = useState<string | null>(null);
   const [requestsTab, setRequestsTab] = useState<RequestsTab>('supplies');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -2547,15 +2548,18 @@ export default function App() {
                   <>
                     <button
                       type="button"
-                      onClick={() => handleSelectSection('suppliers')}
+                      onClick={() => {
+                        setSupplierView('catalog');
+                        handleSelectSection('suppliers');
+                      }}
                       className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-all duration-150 whitespace-nowrap ${
-                        activeSection === 'suppliers'
+                        activeSection === 'suppliers' && supplierView === 'catalog'
                           ? 'bg-gradient-to-l from-blue-50 to-blue-50/40 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
                           : 'font-medium text-slate-700 hover:bg-blue-50/70 hover:text-blue-900'
                       }`}
                     >
                       <Package className="h-4 w-4 shrink-0 text-blue-700" />
-                      <span>شركة الخامات والجدول</span>
+                      <span>جدول الخامات</span>
                       {supplierPendingOrdersCount > 0 && (
                         <span className="mr-auto rounded-md bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-amber-800">
                           {supplierPendingOrdersCount}
@@ -2566,14 +2570,14 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => {
+                        setSupplierView('analytics');
                         handleSelectSection('suppliers');
-                        window.setTimeout(() => {
-                          document
-                            .getElementById('supplier-sales-analytics')
-                            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                        }, 80);
                       }}
-                      className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-700 transition-all duration-150 hover:bg-blue-50/70 hover:text-blue-900 whitespace-nowrap"
+                      className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-all duration-150 whitespace-nowrap ${
+                        activeSection === 'suppliers' && supplierView === 'analytics'
+                          ? 'bg-gradient-to-l from-blue-50 to-blue-50/40 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
+                          : 'font-medium text-slate-700 hover:bg-blue-50/70 hover:text-blue-900'
+                      }`}
                     >
                       <BarChart3 className="h-4 w-4 shrink-0 text-blue-700" />
                       <span>إحصائيات المبيعات والأرباح</span>
@@ -2874,15 +2878,18 @@ export default function App() {
                       <>
                         <button
                           type="button"
-                          onClick={() => handleSelectSection('suppliers')}
+                          onClick={() => {
+                            setSupplierView('catalog');
+                            handleSelectSection('suppliers');
+                          }}
                           className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors whitespace-nowrap ${
-                            activeSection === 'suppliers'
+                            activeSection === 'suppliers' && supplierView === 'catalog'
                               ? 'bg-blue-50 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
                               : 'font-medium text-slate-700 hover:bg-blue-50/70 hover:text-blue-900'
                           }`}
                         >
                           <Package className="h-4 w-4 shrink-0 text-blue-700" />
-                          <span>شركة الخامات والجدول</span>
+                          <span>جدول الخامات</span>
                           {supplierPendingOrdersCount > 0 && (
                             <span className="mr-auto rounded-md bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-amber-800">
                               {supplierPendingOrdersCount}
@@ -2893,14 +2900,14 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => {
+                            setSupplierView('analytics');
                             handleSelectSection('suppliers');
-                            window.setTimeout(() => {
-                              document
-                                .getElementById('supplier-sales-analytics')
-                                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                            }, 80);
                           }}
-                          className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-blue-50/70 hover:text-blue-900 whitespace-nowrap"
+                          className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors whitespace-nowrap ${
+                            activeSection === 'suppliers' && supplierView === 'analytics'
+                              ? 'bg-blue-50 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
+                              : 'font-medium text-slate-700 hover:bg-blue-50/70 hover:text-blue-900'
+                          }`}
                         >
                           <BarChart3 className="h-4 w-4 shrink-0 text-blue-700" />
                           <span>إحصائيات المبيعات والأرباح</span>
@@ -3394,6 +3401,8 @@ export default function App() {
                       currentUserId={authUser?.id}
                       canReview={canReviewServices}
                       supplyOrders={workspace.supplyOrders}
+                      supplierView={supplierView}
+                      onChangeSupplierView={setSupplierView}
                       alerts={authUser?.role === 'doctor' ? visibleClinicAlerts : undefined}
                       hasDismissedAlerts={dismissedAlertIds.length > 0}
                       onDismissAlert={(id) =>
@@ -3517,18 +3526,18 @@ export default function App() {
                   workspace={workspace}
                   currentUser={authUser}
                   activeSection={activeSection}
-                  onNavigate={handleSelectSection}
+                  supplierView={supplierView}
+                  onNavigate={(section) => {
+                    if (section === 'suppliers') setSupplierView('catalog');
+                    handleSelectSection(section);
+                  }}
                   onOpenNewOrders={(tab) => {
                     setRequestsTab(tab);
                     handleSelectSection('requests');
                   }}
                   onOpenSupplierAnalytics={() => {
+                    setSupplierView('analytics');
                     handleSelectSection('suppliers');
-                    window.setTimeout(() => {
-                      document
-                        .getElementById('supplier-sales-analytics')
-                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    }, 80);
                   }}
                   onOpenAccountSettings={() => openAuthSidePanel(authUser.role)}
                   onOpenSupport={() => setContactAdminOpen(true)}

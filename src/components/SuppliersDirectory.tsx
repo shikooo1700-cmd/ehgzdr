@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
-  BellRing,
   Building2,
   Check,
-  CheckCircle2,
   ChevronDown,
   FlaskConical,
   ImagePlus,
@@ -11,7 +9,6 @@ import {
   Minus,
   Package,
   Pencil,
-  Phone,
   Plus,
   Search,
   ShoppingBag,
@@ -55,11 +52,9 @@ import {
   ServiceReviewsModal,
   type ReviewModalTarget,
 } from './ServiceReviewsModal.tsx';
-import { StatusText } from './StatusText.tsx';
 import { SupplierSalesAnalytics } from './SupplierSalesAnalytics.tsx';
 
 type ClinicCompanyCategory = 'all' | 'supplies' | 'labs' | 'maintenance';
-type OwnerOrderFilter = 'all' | 'pending' | 'active' | 'delivered';
 type ProductPriceBand = 'all' | 'under_500' | '500_2000' | 'over_2000';
 type ProductSortOrder = 'default' | 'price_asc' | 'price_desc';
 
@@ -292,15 +287,6 @@ function ProductTableFilterBar({
   );
 }
 
-const SUPPLY_STATUS_OPTIONS: SupplyOrderStatus[] = [
-  'جديد',
-  'مؤكد',
-  'قيد التجهيز',
-  'في الطريق',
-  'تم التسليم',
-  'ملغي',
-];
-
 const PRODUCT_CATEGORIES = [
   'حشوات وكمبوزيت',
   'تخدير ومستهلكات',
@@ -323,6 +309,8 @@ interface SuppliersDirectoryProps {
   currentUserId?: string;
   canReview?: boolean;
   supplyOrders?: SupplyOrder[];
+  supplierView?: 'catalog' | 'analytics';
+  onChangeSupplierView?: (view: 'catalog' | 'analytics') => void;
   alerts?: ClinicAlertItem[];
   hasDismissedAlerts?: boolean;
   onDismissAlert?: (id: string) => void;
@@ -420,6 +408,8 @@ export function SuppliersDirectory({
   currentUserId,
   canReview = false,
   supplyOrders = [],
+  supplierView = 'catalog',
+  onChangeSupplierView,
   alerts,
   hasDismissedAlerts = false,
   onDismissAlert,
@@ -491,12 +481,6 @@ export function SuppliersDirectory({
     [suppliers, isSupplierOwner, effectiveUserId]
   );
 
-  const [orderFilter, setOrderFilter] = useState<OwnerOrderFilter>('all');
-  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
-  const [orderActionNotice, setOrderActionNotice] = useState('');
-  const [orderActionError, setOrderActionError] = useState('');
-
-  const [profileExpanded, setProfileExpanded] = useState<boolean>(() => !ownSupplier);
   const [companyName, setCompanyName] = useState('');
   const [companyCity, setCompanyCity] = useState('القاهرة');
   const [companyArea, setCompanyArea] = useState('مدينة نصر');
@@ -508,7 +492,6 @@ export function SuppliersDirectory({
     COMPANY_TARGET_SPECIALTIES[0]
   );
   const [companyCustomTargetSpecialty, setCompanyCustomTargetSpecialty] = useState('');
-  const [savingCompany, setSavingCompany] = useState(false);
 
   // Product editor state
   const productFormRef = useRef<HTMLFormElement | null>(null);
@@ -568,7 +551,6 @@ export function SuppliersDirectory({
         setCompanyTargetSpecialtyChoice(CUSTOM_TARGET_SPECIALTY_VALUE);
         setCompanyCustomTargetSpecialty(preferredTarget);
       }
-      setProfileExpanded(true);
     }
   }, [isSupplierOwner, ownSupplier, currentUser]);
 
@@ -576,14 +558,32 @@ export function SuppliersDirectory({
   const [ownerProductFilter, setOwnerProductFilter] = useState<ProductFilterState>(
     DEFAULT_PRODUCT_FILTER
   );
+  const [ownerStockFilter, setOwnerStockFilter] = useState<'in_stock' | 'out_of_stock' | 'all'>(
+    'in_stock'
+  );
+  const [productFormOpen, setProductFormOpen] = useState(false);
   const [supplierTableFilters, setSupplierTableFilters] = useState<
     Record<string, ProductFilterState>
   >({});
 
-  const filteredOwnerCatalog = useMemo(
-    () => filterAndSortCatalog(ownerCatalog, ownerProductFilter),
-    [ownerCatalog, ownerProductFilter]
+  const ownerInStockCount = useMemo(
+    () => ownerCatalog.filter((p) => p.inStock).length,
+    [ownerCatalog]
   );
+  const ownerOutOfStockCount = useMemo(
+    () => ownerCatalog.filter((p) => !p.inStock).length,
+    [ownerCatalog]
+  );
+
+  const filteredOwnerCatalog = useMemo(() => {
+    const byStock =
+      ownerStockFilter === 'in_stock'
+        ? ownerCatalog.filter((p) => p.inStock)
+        : ownerStockFilter === 'out_of_stock'
+          ? ownerCatalog.filter((p) => !p.inStock)
+          : ownerCatalog;
+    return filterAndSortCatalog(byStock, ownerProductFilter);
+  }, [ownerCatalog, ownerProductFilter, ownerStockFilter]);
 
   const incomingOrders = useMemo(() => {
     if (!isSupplierOwner || !effectiveUserId) return [];
@@ -593,29 +593,6 @@ export function SuppliersDirectory({
         (ownSupplier ? o.supplierId === ownSupplier.id : false)
     );
   }, [supplyOrders, isSupplierOwner, effectiveUserId, ownSupplier]);
-
-  const newOrdersCount = useMemo(
-    () => incomingOrders.filter((o) => o.status === 'جديد').length,
-    [incomingOrders]
-  );
-
-  const filteredIncomingOrders = useMemo(() => {
-    switch (orderFilter) {
-      case 'pending':
-        return incomingOrders.filter((o) => o.status === 'جديد');
-      case 'active':
-        return incomingOrders.filter(
-          (o) =>
-            o.status === 'مؤكد' ||
-            o.status === 'قيد التجهيز' ||
-            o.status === 'في الطريق'
-        );
-      case 'delivered':
-        return incomingOrders.filter((o) => o.status === 'تم التسليم');
-      default:
-        return incomingOrders;
-    }
-  }, [incomingOrders, orderFilter]);
 
   const effectiveSearch = searchQuery.trim().toLowerCase();
 
@@ -873,32 +850,6 @@ export function SuppliersDirectory({
     };
   }
 
-  async function handleSaveCompanyInfo(e: FormEvent) {
-    e.preventDefault();
-    if (!onSaveSupplierCompany) return;
-    if (!resolvedCompanyTargetSpecialty) {
-      setCatalogError('يرجى تحديد التخصص المستهدف للشركة أو كتابته.');
-      return;
-    }
-    setCatalogError('');
-    setCatalogNotice('');
-    setSavingCompany(true);
-    try {
-      await onSaveSupplierCompany(buildCompanyPayload(ownerCatalog));
-      if (onUpdateCompanyTargetSpecialty) {
-        await onUpdateCompanyTargetSpecialty(resolvedCompanyTargetSpecialty);
-      }
-      setCatalogNotice('تم حفظ بيانات الشركة والتخصص المستهدف في الدليل بنجاح.');
-      setProfileExpanded(false);
-    } catch (err) {
-      setCatalogError(
-        err instanceof Error ? err.message : 'تعذر حفظ بيانات الشركة. يرجى المحاولة مرة أخرى.'
-      );
-    } finally {
-      setSavingCompany(false);
-    }
-  }
-
   function resetProductForm() {
     setEditingProductId(null);
     setProdName('');
@@ -917,6 +868,7 @@ export function SuppliersDirectory({
     setCatalogNotice('');
     setCatalogError('');
     setEditingProductId(product.id);
+    setProductFormOpen(true);
     setProdName(product.name);
     setProdBrand(product.brand);
     setProdCategory(product.category || PRODUCT_CATEGORIES[0]);
@@ -924,7 +876,9 @@ export function SuppliersDirectory({
     setProdPrice(String(product.price));
     setProdInStock(product.inStock);
     setProdImageUrl(product.imageUrl || 'preset:sup-1');
-    productFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    window.setTimeout(() => {
+      productFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
   }
 
   async function handleProductImageFile(e: ChangeEvent<HTMLInputElement>) {
@@ -1008,6 +962,7 @@ export function SuppliersDirectory({
         editingProductId ? 'تم تحديث بيانات المنتج والصورة بنجاح.' : 'تمت إضافة الخامة إلى الجدول بنجاح.'
       );
       resetProductForm();
+      setProductFormOpen(false);
     } catch (err) {
       setCatalogError(
         err instanceof Error ? err.message : 'تعذر حفظ المنتج. يرجى التحقق من البيانات.'
@@ -1050,25 +1005,6 @@ export function SuppliersDirectory({
       setCatalogError(err instanceof Error ? err.message : 'تعذر حذف المنتج.');
     } finally {
       setSavingCatalog(false);
-    }
-  }
-
-  async function handleOrderStatusChange(orderId: string, nextStatus: SupplyOrderStatus) {
-    if (!onUpdateSupplyOrderStatus) return;
-    setOrderActionError('');
-    setOrderActionNotice('');
-    setUpdatingOrderId(orderId);
-    try {
-      await onUpdateSupplyOrderStatus(orderId, nextStatus);
-      setOrderActionNotice(
-        nextStatus === 'مؤكد'
-          ? 'تم تأكيد الطلب وإرسال إشعار الحالة للعيادة.'
-          : `تم تحديث حالة الطلب إلى "${nextStatus}".`
-      );
-    } catch (err) {
-      setOrderActionError(err instanceof Error ? err.message : 'تعذر تحديث حالة الطلب.');
-    } finally {
-      setUpdatingOrderId(null);
     }
   }
 
@@ -1521,280 +1457,75 @@ export function SuppliersDirectory({
         </div>
       ) : (
         <>
-          {/* Supplier Owner: Incoming Order Alerts & Confirmation Panel */}
-          {isSupplierOwner && (
-            <section
-              aria-label="تنبيهات طلبات التوريد الواردة"
-              className="clinical-surface overflow-hidden rounded-2xl border-blue-200/80"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-gradient-to-l from-blue-50/80 to-white px-4 py-3.5 sm:px-5">
-                <div className="flex items-center gap-2.5">
-                  <div
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                      newOrdersCount > 0
-                        ? 'bg-amber-100 text-amber-800 ring-1 ring-amber-300'
-                        : 'bg-blue-100 text-blue-700'
-                    }`}
-                  >
-                    <BellRing className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <h2 className="font-display text-sm font-bold text-slate-900">
-                      تنبيهات الطلبات الواردة وتأكيدها
-                    </h2>
-                    <p className="text-xs text-slate-500">
-                      {newOrdersCount > 0
-                        ? `لديك ${newOrdersCount} طلب جديد من العيادات بانتظار التأكيد الفوري.`
-                        : 'استقبل طلبات العيادات هنا وأكّدها لتحديث حالتها مباشرة.'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
-                  {(
-                    [
-                      { id: 'all', label: `الكل (${incomingOrders.length})` },
-                      { id: 'pending', label: `جديد (${newOrdersCount})` },
-                      {
-                        id: 'active',
-                        label: `مؤكد وجاري (${
-                          incomingOrders.filter(
-                            (o) =>
-                              o.status === 'مؤكد' ||
-                              o.status === 'قيد التجهيز' ||
-                              o.status === 'في الطريق'
-                          ).length
-                        })`,
-                      },
-                      {
-                        id: 'delivered',
-                        label: `تم التسليم (${
-                          incomingOrders.filter((o) => o.status === 'تم التسليم').length
-                        })`,
-                      },
-                    ] as const
-                  ).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setOrderFilter(tab.id)}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                        orderFilter === tab.id
-                          ? 'bg-white text-blue-800 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {newOrdersCount > 0 && (
-                <div className="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs font-semibold text-amber-900 sm:px-5">
-                  <div className="flex items-center gap-2">
-                    <BellRing className="h-4 w-4 shrink-0 text-amber-700" />
-                    <span>
-                      تنبيه: يوجد <strong className="font-mono">{newOrdersCount}</strong> طلب توريد جديد لم يتم تأكيده بعد.
-                    </span>
-                  </div>
-                  {orderFilter !== 'pending' && (
-                    <button
-                      type="button"
-                      onClick={() => setOrderFilter('pending')}
-                      className="shrink-0 rounded-lg bg-amber-600 px-3 py-1 text-xs font-bold text-white hover:bg-amber-700"
-                    >
-                      عرض الطلبات الجديدة
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {(orderActionNotice || orderActionError) && (
-                <div
-                  className={`border-b px-4 py-2 text-xs font-semibold sm:px-5 ${
-                    orderActionError
-                      ? 'border-red-200 bg-red-50 text-red-800'
-                      : 'border-blue-200 bg-blue-50 text-blue-800'
-                  }`}
+          {/* Supplier Owner Analytics View (shown only when explicitly selected) */}
+          {isSupplierOwner && supplierView === 'analytics' && (
+            <div className="space-y-4">
+              {onChangeSupplierView && (
+                <button
+                  type="button"
+                  onClick={() => onChangeSupplierView('catalog')}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-blue-500/60 hover:text-blue-800"
                 >
-                  {orderActionError || orderActionNotice}
-                </div>
+                  <Package className="h-3.5 w-3.5 text-blue-700" />
+                  <span>العودة إلى جدول الخامات المتوفرة</span>
+                </button>
               )}
-
-              {filteredIncomingOrders.length === 0 ? (
-                <div className="px-4 py-7 text-center text-xs text-slate-500">
-                  {incomingOrders.length === 0
-                    ? 'لا توجد طلبات واردة على شركتك حتى الآن. بمجرد إضافة منتجاتك في الجدول أدناه سيتمكن الأطباء من الطلب مباشرة.'
-                    : 'لا توجد طلبات ضمن هذا التبويب حالياً.'}
-                </div>
-              ) : (
-                <div className="divide-y divide-slate-200/80">
-                  {filteredIncomingOrders.map((order) => {
-                    const isNew = order.status === 'جديد';
-                    const isTerminal = order.status === 'تم التسليم' || order.status === 'ملغي';
-                    const isBusy = updatingOrderId === order.id;
-                    return (
-                      <div
-                        key={order.id}
-                        className={`flex flex-col gap-3 px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center lg:justify-between ${
-                          isNew ? 'bg-amber-50/40' : 'bg-white'
-                        }`}
-                      >
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-xs font-bold text-slate-500">
-                              #{order.id.slice(-6)}
-                            </span>
-                            <span className="text-sm font-bold text-slate-900">
-                              {order.customerName || 'عيادة طبية'}
-                            </span>
-                            {order.customerPhone && (
-                              <span
-                                dir="ltr"
-                                className="inline-flex items-center gap-1 font-mono text-xs text-slate-600"
-                              >
-                                <Phone className="h-3 w-3 text-blue-700" />
-                                {order.customerPhone}
-                              </span>
-                            )}
-                            <StatusText status={order.status} />
-                          </div>
-
-                          <p className="text-xs text-slate-700">
-                            <span className="font-semibold text-slate-900">الأصناف: </span>
-                            {order.items
-                              .map(
-                                (item) =>
-                                  `${item.name} × ${item.qty} (${(
-                                    item.price * item.qty
-                                  ).toLocaleString('en-US')} ج.م)`
-                              )
-                              .join(' · ')}
-                          </p>
-
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
-                            <span>العنوان: {order.deliveryAddress}</span>
-                            {order.notes && <span>· ملاحظات: {order.notes}</span>}
-                            <span className="font-mono tabular-nums text-slate-400">
-                              {new Date(order.createdAt).toLocaleString('ar-EG', {
-                                dateStyle: 'short',
-                                timeStyle: 'short',
-                              })}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                          <span className="font-mono text-sm font-bold tabular-nums text-blue-800">
-                            {order.totalAmount.toLocaleString('en-US')} ج.م
-                          </span>
-
-                          {onUpdateSupplyOrderStatus && isNew && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => void handleOrderStatusChange(order.id, 'مؤكد')}
-                                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-60"
-                              >
-                                {isBusy ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  <CheckCircle2 className="h-3.5 w-3.5" />
-                                )}
-                                <span>تأكيد الطلب</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => void handleOrderStatusChange(order.id, 'ملغي')}
-                                className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-white px-2.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                                <span>رفض</span>
-                              </button>
-                            </>
-                          )}
-
-                          {onUpdateSupplyOrderStatus && (
-                            <select
-                              aria-label={`تغيير حالة الطلب ${order.id}`}
-                              disabled={isBusy || isTerminal}
-                              value={order.status}
-                              onChange={(e) =>
-                                void handleOrderStatusChange(
-                                  order.id,
-                                  e.target.value as SupplyOrderStatus
-                                )
-                              }
-                              className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500"
-                            >
-                              {SUPPLY_STATUS_OPTIONS.map((statusOption) => (
-                                <option key={statusOption} value={statusOption}>
-                                  {statusOption}
-                                </option>
-                              ))}
-                            </select>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+              <SupplierSalesAnalytics
+                supplierId={ownSupplier?.id || (effectiveUserId ? `sup_${effectiveUserId}` : undefined)}
+                supplierName={
+                  ownSupplier?.name ||
+                  currentUser?.entityName ||
+                  currentUser?.fullName ||
+                  'شركة توريد الخامات'
+                }
+                orders={incomingOrders}
+                catalog={ownerCatalog}
+                onJumpToCatalog={() => {
+                  onChangeSupplierView?.('catalog');
+                  setProductFormOpen(true);
+                }}
+              />
+            </div>
           )}
 
-          {/* Supplier Owner: Detailed Recharts Sales & Monthly Profits */}
-          {isSupplierOwner && (
-            <SupplierSalesAnalytics
-              supplierId={ownSupplier?.id || (effectiveUserId ? `sup_${effectiveUserId}` : undefined)}
-              supplierName={
-                ownSupplier?.name ||
-                currentUser?.entityName ||
-                currentUser?.fullName ||
-                'شركة توريد الخامات'
-              }
-              orders={incomingOrders}
-              catalog={ownerCatalog}
-              onJumpToCatalog={() =>
-                productFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-              }
-            />
-          )}
-
-          {/* Supplier Owner: Company Profile & Products Table Management */}
-          {isSupplierOwner && onSaveSupplierCompany && (
+          {/* Supplier Owner: Clean Available Materials Table ONLY (other tables removed from this view) */}
+          {isSupplierOwner && supplierView === 'catalog' && onSaveSupplierCompany && (
             <section
-              aria-label="إدارة متجر الشركة وجدول الخامات"
+              aria-label="جدول الخامات المتوفرة"
               className="clinical-surface overflow-hidden rounded-2xl"
             >
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-4 py-3.5 sm:px-5">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 ring-1 ring-blue-200">
-                    <Building2 className="h-4 w-4" />
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-4 py-4 sm:px-5">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 ring-1 ring-blue-200">
+                    <Package className="h-5 w-5" />
                   </div>
                   <div>
-                    <h2 className="font-display text-sm font-bold text-slate-900">
-                      إدارة جدول الخامات والأسعار والصور
+                    <h2 className="font-display text-base font-bold text-slate-900">
+                      جدول الخامات المتوفرة
                     </h2>
                     <p className="text-xs text-slate-500">
                       {ownSupplier
-                        ? `متجرك "${ownSupplier.name}" ظاهر الآن للأطباء (${ownerCatalog.length} / 50 صنف).`
-                        : 'أضف بيانات شركتك وأول خامة ليظهر جدول منتجاتك فوراً لجميع الأطباء.'}
+                        ? `${ownerInStockCount} خامة متوفرة للطلب · إجمالي ${ownerCatalog.length} / 50 صنف`
+                        : 'أضف أول خامة ليظهر جدول منتجاتك فوراً لجميع الأطباء.'}
                     </p>
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setProfileExpanded((prev) => !prev)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-blue-500/60 hover:text-blue-800"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                  <span>{profileExpanded ? 'إخفاء بيانات الشركة' : 'تعديل بيانات الشركة'}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (productFormOpen && editingProductId) {
+                        resetProductForm();
+                      }
+                      setProductFormOpen((prev) => !prev);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{productFormOpen ? 'إغلاق نموذج الإضافة' : 'إضافة خامة جديدة'}</span>
+                  </button>
+                </div>
               </div>
 
               {(catalogNotice || catalogError) && (
@@ -1809,152 +1540,8 @@ export function SuppliersDirectory({
                 </div>
               )}
 
-              {profileExpanded && (
-                <form
-                  onSubmit={handleSaveCompanyInfo}
-                  className="grid grid-cols-1 gap-3 border-b border-slate-200/80 bg-slate-50/70 p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-3"
-                >
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">
-                      اسم شركة الخامات
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={companyName}
-                      onChange={(e) => setCompanyName(e.target.value)}
-                      placeholder="أدخل اسم شركة الخامات"
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">
-                      المدينة
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={companyCity}
-                      onChange={(e) => setCompanyCity(e.target.value)}
-                      placeholder="القاهرة"
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">
-                      المنطقة
-                    </label>
-                    <input
-                      type="text"
-                      value={companyArea}
-                      onChange={(e) => setCompanyArea(e.target.value)}
-                      placeholder="مدينة نصر"
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">
-                      رقم الهاتف للتواصل
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      dir="ltr"
-                      value={companyPhone}
-                      onChange={(e) => setCompanyPhone(e.target.value)}
-                      placeholder="01000000000"
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">
-                      سرعة التوصيل
-                    </label>
-                    <input
-                      type="text"
-                      value={companySpeed}
-                      onChange={(e) => setCompanySpeed(e.target.value)}
-                      placeholder="خلال 24 ساعة"
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">
-                      الحد الأدنى للطلب (ج.م)
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      dir="ltr"
-                      autoComplete="off"
-                      value={companyMinOrder}
-                      onChange={(e) => setCompanyMinOrder(sanitizeDecimalInput(e.target.value))}
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="supplier-profile-target-specialty"
-                      className="mb-1 block text-xs font-semibold text-slate-700"
-                    >
-                      التخصص المستهدف
-                    </label>
-                    <select
-                      id="supplier-profile-target-specialty"
-                      value={companyTargetSpecialtyChoice}
-                      onChange={(e) => setCompanyTargetSpecialtyChoice(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                    >
-                      {COMPANY_TARGET_SPECIALTIES.map((spec) => (
-                        <option key={spec} value={spec}>
-                          {spec}
-                        </option>
-                      ))}
-                      <option value={CUSTOM_TARGET_SPECIALTY_VALUE}>
-                        تخصص مستهدف آخر (كتابة يدوية)...
-                      </option>
-                    </select>
-                    {companyTargetSpecialtyChoice === CUSTOM_TARGET_SPECIALTY_VALUE && (
-                      <input
-                        type="text"
-                        value={companyCustomTargetSpecialty}
-                        onChange={(e) => setCompanyCustomTargetSpecialty(e.target.value)}
-                        maxLength={100}
-                        placeholder="اكتب التخصص المستهدف..."
-                        className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                      />
-                    )}
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">
-                      نبذة عن الشركة
-                    </label>
-                    <input
-                      type="text"
-                      value={companyDescription}
-                      onChange={(e) => setCompanyDescription(e.target.value)}
-                      placeholder="توريد خامات ومستلزمات طب الأسنان بأسعار الجملة"
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                    />
-                  </div>
-                  <div className="flex justify-end sm:col-span-2 lg:col-span-3">
-                    <button
-                      type="submit"
-                      disabled={savingCompany}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-blue-800 disabled:opacity-60"
-                    >
-                      {savingCompany ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Check className="h-3.5 w-3.5" />
-                      )}
-                      <span>حفظ بيانات الشركة</span>
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {/* Add / Edit Product Form */}
+              {/* Add / Edit Product Form (shown when toggled or editing or catalog empty) */}
+              {(productFormOpen || Boolean(editingProductId) || ownerCatalog.length === 0) && (
               <form
                 ref={productFormRef}
                 onSubmit={handleSubmitProduct}
@@ -2158,6 +1745,51 @@ export function SuppliersDirectory({
                   </div>
                 </div>
               </form>
+              )}
+
+              {/* Stock Availability Filter Strip */}
+              {ownerCatalog.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white px-4 py-2.5 sm:px-5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setOwnerStockFilter('in_stock')}
+                      aria-pressed={ownerStockFilter === 'in_stock'}
+                      className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        ownerStockFilter === 'in_stock'
+                          ? 'bg-blue-700 text-white shadow-xs'
+                          : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-blue-50 hover:text-blue-800'
+                      }`}
+                    >
+                      الخامات المتوفرة ({ownerInStockCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOwnerStockFilter('out_of_stock')}
+                      aria-pressed={ownerStockFilter === 'out_of_stock'}
+                      className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        ownerStockFilter === 'out_of_stock'
+                          ? 'bg-blue-700 text-white shadow-xs'
+                          : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-blue-50 hover:text-blue-800'
+                      }`}
+                    >
+                      غير متوفرة ({ownerOutOfStockCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOwnerStockFilter('all')}
+                      aria-pressed={ownerStockFilter === 'all'}
+                      className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        ownerStockFilter === 'all'
+                          ? 'bg-blue-700 text-white shadow-xs'
+                          : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-blue-50 hover:text-blue-800'
+                      }`}
+                    >
+                      كل الأصناف ({ownerCatalog.length})
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Owner Products Search & Filter Bar */}
               {ownerCatalog.length > 0 && (
@@ -2170,95 +1802,148 @@ export function SuppliersDirectory({
                 />
               )}
 
-              {/* Owner Products Management Table */}
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[720px] text-right text-xs">
-                  <thead className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-bold text-slate-600">
-                    <tr>
-                      <th className="px-4 py-3">الصورة</th>
-                      <th className="px-4 py-3">اسم الخامة والماركة</th>
-                      <th className="px-4 py-3">التصنيف</th>
-                      <th className="px-4 py-3">الوحدة</th>
-                      <th className="px-4 py-3">السعر</th>
-                      <th className="px-4 py-3">التوفر</th>
-                      <th className="px-4 py-3">إجراءات</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200/70 bg-white">
-                    {ownerCatalog.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="px-4 py-8 text-center text-xs text-slate-500">
-                          الجدول فارغ حالياً. استخدم النموذج أعلاه لإضافة خاماتك وأسعارها وصورها.
-                        </td>
-                      </tr>
-                    ) : filteredOwnerCatalog.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="px-4 py-8 text-center text-xs text-slate-500">
-                          <p>لا توجد خامات مطابقة لمعايير البحث أو الفلترة الحالية.</p>
-                          <button
-                            type="button"
-                            onClick={() => setOwnerProductFilter(DEFAULT_PRODUCT_FILTER)}
-                            className="mt-2 font-semibold text-blue-700 hover:underline"
-                          >
-                            عرض كل المنتجات
-                          </button>
-                        </td>
-                      </tr>
-                    ) : (
-                      filteredOwnerCatalog.map((product) => {
-                        const imgSrc = resolveProductImageUrl(product.imageUrl);
-                        const imgFailed = Boolean(failedProductImgs[product.id]);
-                        return (
-                          <tr key={product.id} className="transition-colors hover:bg-slate-50/70">
-                            <td className="px-4 py-2.5">
-                              <div className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
-                                {imgSrc && !imgFailed ? (
-                                  <img
-                                    src={imgSrc}
-                                    alt={product.name}
-                                    referrerPolicy="no-referrer"
-                                    onError={() =>
-                                      setFailedProductImgs((prev) => ({
-                                        ...prev,
-                                        [product.id]: true,
-                                      }))
-                                    }
-                                    className="h-full w-full object-cover"
-                                  />
-                                ) : (
-                                  <Package className="h-4 w-4 text-blue-700" />
-                                )}
+              {/* Owner Available Materials Square Cards Grid */}
+              <div className="bg-slate-50/40 p-4 sm:p-5">
+                {ownerCatalog.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-200 bg-white px-4 py-10 text-center text-xs text-slate-500">
+                    لا توجد خامات مضافة حالياً. استخدم نموذج الإضافة أعلاه لإضافة خاماتك المتوفرة مع صورها وأسعارها.
+                  </div>
+                ) : filteredOwnerCatalog.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-200 bg-white px-4 py-10 text-center text-xs text-slate-500">
+                    <p>
+                      {ownerStockFilter === 'in_stock'
+                        ? 'لا توجد خامات متوفرة حالياً مطابقة للبحث أو التصفية.'
+                        : 'لا توجد خامات مطابقة لمعايير البحث أو الفلترة الحالية.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOwnerStockFilter('all');
+                        setOwnerProductFilter(DEFAULT_PRODUCT_FILTER);
+                      }}
+                      className="mt-2 font-semibold text-blue-700 hover:underline"
+                    >
+                      عرض كل المنتجات
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4">
+                    {filteredOwnerCatalog.map((product) => {
+                      const imgSrc = resolveProductImageUrl(product.imageUrl);
+                      const imgFailed = Boolean(failedProductImgs[product.id]);
+                      const inCart =
+                        ownSupplier && cartSupplierId === ownSupplier.id
+                          ? cartItems.find((i) => i.productId === product.id)
+                          : undefined;
+
+                      return (
+                        <article
+                          key={product.id}
+                          className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs transition-all duration-150 hover:border-blue-300 hover:shadow-md"
+                        >
+                          <div className="relative aspect-square w-full overflow-hidden bg-slate-100">
+                            {imgSrc && !imgFailed ? (
+                              <img
+                                src={imgSrc}
+                                alt={product.name}
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setFailedProductImgs((prev) => ({
+                                    ...prev,
+                                    [product.id]: true,
+                                  }))
+                                }
+                                className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center">
+                                <Package className="h-10 w-10 text-blue-600/60" />
                               </div>
-                            </td>
-                            <td className="px-4 py-2.5">
-                              <p className="font-bold text-slate-900">{product.name}</p>
-                              <p className="text-[11px] text-slate-500">{product.brand}</p>
-                            </td>
-                            <td className="px-4 py-2.5 text-slate-700">{product.category}</td>
-                            <td className="px-4 py-2.5 text-slate-700">{product.unit}</td>
-                            <td className="px-4 py-2.5 font-mono font-bold tabular-nums text-blue-800">
-                              {product.price.toLocaleString('en-US')} ج.م
-                            </td>
-                            <td className="px-4 py-2.5">
-                              <button
-                                type="button"
-                                disabled={savingCatalog}
-                                onClick={() => void handleToggleProductStock(product)}
-                                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                                  product.inStock
-                                    ? 'bg-sky-50 text-sky-800 ring-1 ring-sky-200 hover:bg-sky-100'
-                                    : 'bg-red-50 text-red-700 ring-1 ring-red-200 hover:bg-red-100'
-                                }`}
-                              >
-                                {product.inStock ? 'متوفر' : 'غير متوفر'}
-                              </button>
-                            </td>
-                            <td className="px-4 py-2.5">
-                              <div className="flex items-center gap-1.5">
+                            )}
+
+                            <button
+                              type="button"
+                              disabled={savingCatalog}
+                              onClick={() => void handleToggleProductStock(product)}
+                              title="تغيير حالة التوفر"
+                              className={`absolute top-2.5 right-2.5 rounded-lg px-2 py-1 text-[10px] font-bold shadow-xs backdrop-blur-xs transition-colors ${
+                                product.inStock
+                                  ? 'bg-sky-600/90 text-white hover:bg-sky-700'
+                                  : 'bg-rose-600/90 text-white hover:bg-rose-700'
+                              }`}
+                            >
+                              {product.inStock ? 'متوفر' : 'غير متوفر'}
+                            </button>
+                          </div>
+
+                          <div className="flex flex-1 flex-col gap-2 p-3">
+                            <div className="min-h-[2.4rem]">
+                              <h3 className="line-clamp-2 text-xs font-bold leading-snug text-slate-900 sm:text-sm">
+                                {product.name}
+                              </h3>
+                              {(product.brand || product.unit) && (
+                                <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                                  {[product.brand, product.unit].filter(Boolean).join(' · ')}
+                                </p>
+                              )}
+                            </div>
+
+                            <p className="font-mono text-sm font-extrabold tabular-nums text-blue-800 sm:text-base">
+                              {product.price.toLocaleString('en-US')}{' '}
+                              <span className="font-sans text-xs font-semibold text-blue-700">
+                                ج.م
+                              </span>
+                            </p>
+
+                            <div className="mt-auto space-y-2 pt-1">
+                              {!product.inStock ? (
+                                <button
+                                  type="button"
+                                  disabled
+                                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-400"
+                                >
+                                  <span>غير متوفر</span>
+                                </button>
+                              ) : inCart ? (
+                                <div className="flex w-full items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-1.5 py-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => updateQty(product.id, 1)}
+                                    className="rounded-lg bg-white p-1.5 text-blue-800 shadow-xs hover:bg-blue-100"
+                                    aria-label="زيادة الكمية"
+                                  >
+                                    <Plus className="h-3.5 w-3.5" />
+                                  </button>
+                                  <span className="font-mono text-xs font-bold tabular-nums text-blue-900">
+                                    {inCart.qty} في السلة
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => updateQty(product.id, -1)}
+                                    className="rounded-lg bg-white p-1.5 text-blue-800 shadow-xs hover:bg-blue-100"
+                                    aria-label="تقليل الكمية"
+                                  >
+                                    <Minus className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (ownSupplier) addToCart(ownSupplier, product);
+                                  }}
+                                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-blue-700 px-3 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-blue-800"
+                                >
+                                  <ShoppingBag className="h-3.5 w-3.5" />
+                                  <span>إضافة للسلة</span>
+                                </button>
+                              )}
+
+                              <div className="grid grid-cols-2 gap-1.5 border-t border-slate-100 pt-2">
                                 <button
                                   type="button"
                                   onClick={() => startEditProduct(product)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-blue-500 hover:text-blue-800"
+                                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50/60 px-2 py-1.5 text-[11px] font-semibold text-slate-700 transition-colors hover:border-blue-500 hover:bg-white hover:text-blue-800"
                                 >
                                   <Pencil className="h-3 w-3" />
                                   <span>تعديل</span>
@@ -2268,30 +1953,58 @@ export function SuppliersDirectory({
                                   disabled={savingCatalog}
                                   onClick={() => void handleDeleteProduct(product.id)}
                                   aria-label={`حذف ${product.name}`}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-red-200/80 bg-red-50/50 px-2 py-1.5 text-[11px] font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:opacity-50"
                                 >
                                   <Trash2 className="h-3 w-3" />
                                   <span>حذف</span>
                                 </button>
                               </div>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
+
+              {/* Compact Cart Summary Strip for Supplier Preview */}
+              {hasCart && ownSupplier && cartSupplierId === ownSupplier.id && (
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-blue-200 bg-blue-50/80 px-4 py-3 sm:px-5">
+                  <div className="flex items-center gap-2 text-xs font-bold text-blue-900">
+                    <ShoppingBag className="h-4 w-4 text-blue-700" />
+                    <span>
+                      السلة ({cartItems.reduce((sum, i) => sum + i.qty, 0)} صنف) — الإجمالي:{' '}
+                      <span className="font-mono tabular-nums">
+                        {cartTotal.toLocaleString('en-US')}
+                      </span>{' '}
+                      ج.م
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCartItems([]);
+                      setCartSupplierId(null);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>تفريغ السلة</span>
+                  </button>
+                </div>
+              )}
             </section>
           )}
 
-          {orderSuccess && (
+          {orderSuccess && !isSupplierOwner && (
             <div className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-medium text-sky-800">
               <Check className="h-4 w-4 shrink-0" />
               <span>{orderSuccess}</span>
             </div>
           )}
 
+          {!isSupplierOwner && (
           <div className={`grid grid-cols-1 gap-5 ${hasCart ? 'lg:grid-cols-12' : ''}`}>
             {/* Dropdown Companies & Expandable Product Tables */}
             <section
@@ -2584,137 +2297,139 @@ export function SuppliersDirectory({
                                         }))
                                       }
                                     />
-                                    <div className="overflow-x-auto">
-                                      <table className="w-full min-w-[560px] text-right text-xs">
-                                        <thead className="border-b border-slate-200/80 bg-slate-100/70 text-[11px] font-bold text-slate-600">
-                                          <tr>
-                                            <th className="px-4 py-2.5">الصورة</th>
-                                            <th className="px-4 py-2.5">الخامة والماركة</th>
-                                            <th className="px-4 py-2.5">التصنيف والوحدة</th>
-                                            <th className="px-4 py-2.5">السعر</th>
-                                            <th className="px-4 py-2.5">الطلب</th>
-                                          </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-slate-200/60 bg-white/70">
-                                          {filteredProducts.length === 0 ? (
-                                            <tr>
-                                              <td
-                                                colSpan={5}
-                                                className="px-4 py-6 text-center text-xs text-slate-500"
-                                              >
-                                                <p>لا توجد خامات مطابقة للبحث أو الفلترة المختارة.</p>
-                                                <button
-                                                  type="button"
-                                                  onClick={() =>
-                                                    setSupplierTableFilters((prev) => ({
-                                                      ...prev,
-                                                      [supplier.id]: DEFAULT_PRODUCT_FILTER,
-                                                    }))
-                                                  }
-                                                  className="mt-1.5 font-semibold text-blue-700 hover:underline"
-                                                >
-                                                  إعادة ضبط الفلاتر
-                                                </button>
-                                              </td>
-                                            </tr>
-                                          ) : (
-                                            filteredProducts.map((product) => {
-                                      const inCart =
-                                        cartSupplierId === supplier.id
-                                          ? cartItems.find((i) => i.productId === product.id)
-                                          : undefined;
-                                      const prodImgSrc = resolveProductImageUrl(product.imageUrl);
-                                      const prodImgFailed = Boolean(
-                                        failedProductImgs[`${supplier.id}_${product.id}`]
-                                      );
+                                    <div className="p-4 sm:p-5">
+                                      {filteredProducts.length === 0 ? (
+                                        <div className="rounded-2xl border border-dashed border-slate-200 bg-white px-4 py-8 text-center text-xs text-slate-500">
+                                          <p>لا توجد خامات مطابقة للبحث أو الفلترة المختارة.</p>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setSupplierTableFilters((prev) => ({
+                                                ...prev,
+                                                [supplier.id]: DEFAULT_PRODUCT_FILTER,
+                                              }))
+                                            }
+                                            className="mt-1.5 font-semibold text-blue-700 hover:underline"
+                                          >
+                                            إعادة ضبط الفلاتر
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4">
+                                          {filteredProducts.map((product) => {
+                                            const inCart =
+                                              cartSupplierId === supplier.id
+                                                ? cartItems.find((i) => i.productId === product.id)
+                                                : undefined;
+                                            const prodImgSrc = resolveProductImageUrl(
+                                              product.imageUrl
+                                            );
+                                            const prodImgFailed = Boolean(
+                                              failedProductImgs[`${supplier.id}_${product.id}`]
+                                            );
 
-                                      return (
-                                        <tr
-                                          key={product.id}
-                                          className="transition-colors hover:bg-white"
-                                        >
-                                          <td className="px-4 py-2.5">
-                                            <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
-                                              {prodImgSrc && !prodImgFailed ? (
-                                                <img
-                                                  src={prodImgSrc}
-                                                  alt={product.name}
-                                                  referrerPolicy="no-referrer"
-                                                  onError={() =>
-                                                    setFailedProductImgs((prev) => ({
-                                                      ...prev,
-                                                      [`${supplier.id}_${product.id}`]: true,
-                                                    }))
-                                                  }
-                                                  className="h-full w-full object-cover"
-                                                />
-                                              ) : (
-                                                <Package className="h-4 w-4 text-blue-700" />
-                                              )}
-                                            </div>
-                                          </td>
-                                          <td className="px-4 py-2.5">
-                                            <p className="font-semibold text-slate-900">
-                                              {product.name}
-                                            </p>
-                                            <p className="text-[11px] text-slate-500">
-                                              {product.brand}
-                                            </p>
-                                          </td>
-                                          <td className="px-4 py-2.5 text-slate-600">
-                                            <span>{product.category}</span>
-                                            <span className="mx-1 text-slate-400">·</span>
-                                            <span>{product.unit}</span>
-                                          </td>
-                                          <td className="px-4 py-2.5 font-mono font-semibold tabular-nums text-slate-900">
-                                            {product.price.toLocaleString('en-US')} ج.م
-                                          </td>
-                                          <td className="px-4 py-2.5">
-                                            {!product.inStock ? (
-                                              <span className="text-[11px] font-semibold text-red-600">
-                                                غير متوفر
-                                              </span>
-                                            ) : inCart ? (
-                                              <div className="inline-flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 p-0.5">
-                                                <button
-                                                  type="button"
-                                                  onClick={() => updateQty(product.id, 1)}
-                                                  className="rounded-lg p-1 text-blue-800 hover:bg-blue-100"
-                                                  aria-label="زيادة الكمية"
-                                                >
-                                                  <Plus className="h-3 w-3" />
-                                                </button>
-                                                <span className="min-w-[18px] text-center font-mono text-xs font-semibold tabular-nums text-blue-900">
-                                                  {inCart.qty}
-                                                </span>
-                                                <button
-                                                  type="button"
-                                                  onClick={() => updateQty(product.id, -1)}
-                                                  className="rounded-lg p-1 text-blue-800 hover:bg-blue-100"
-                                                  aria-label="تقليل الكمية"
-                                                >
-                                                  <Minus className="h-3 w-3" />
-                                                </button>
-                                              </div>
-                                            ) : (
-                                              <button
-                                                type="button"
-                                                onClick={() => addToCart(supplier, product)}
-                                                className="inline-flex items-center gap-1 rounded-xl border border-blue-700/70 bg-white px-3 py-1.5 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-700 hover:text-white whitespace-nowrap"
+                                            return (
+                                              <article
+                                                key={product.id}
+                                                className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs transition-all duration-150 hover:border-blue-300 hover:shadow-md"
                                               >
-                                                <Plus className="h-3 w-3" />
-                                                <span>أضف</span>
-                                              </button>
-                                            )}
-                                          </td>
-                                        </tr>
-                                      );
-                                    })
-                                  )}
-                                    </tbody>
-                                  </table>
-                                </div>
-                              </>
+                                                <div className="relative aspect-square w-full overflow-hidden bg-slate-100">
+                                                  {prodImgSrc && !prodImgFailed ? (
+                                                    <img
+                                                      src={prodImgSrc}
+                                                      alt={product.name}
+                                                      referrerPolicy="no-referrer"
+                                                      onError={() =>
+                                                        setFailedProductImgs((prev) => ({
+                                                          ...prev,
+                                                          [`${supplier.id}_${product.id}`]: true,
+                                                        }))
+                                                      }
+                                                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                                                    />
+                                                  ) : (
+                                                    <div className="flex h-full w-full items-center justify-center">
+                                                      <Package className="h-10 w-10 text-blue-600/60" />
+                                                    </div>
+                                                  )}
+                                                  {!product.inStock && (
+                                                    <span className="absolute top-2.5 right-2.5 rounded-lg bg-rose-600/90 px-2 py-1 text-[10px] font-bold text-white shadow-xs">
+                                                      غير متوفر
+                                                    </span>
+                                                  )}
+                                                </div>
+
+                                                <div className="flex flex-1 flex-col gap-2 p-3">
+                                                  <div className="min-h-[2.4rem]">
+                                                    <p className="line-clamp-2 text-xs font-bold leading-snug text-slate-900 sm:text-sm">
+                                                      {product.name}
+                                                    </p>
+                                                    {(product.brand || product.unit) && (
+                                                      <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                                                        {[product.brand, product.unit]
+                                                          .filter(Boolean)
+                                                          .join(' · ')}
+                                                      </p>
+                                                    )}
+                                                  </div>
+
+                                                  <p className="font-mono text-sm font-extrabold tabular-nums text-blue-800 sm:text-base">
+                                                    {product.price.toLocaleString('en-US')}{' '}
+                                                    <span className="font-sans text-xs font-semibold text-blue-700">
+                                                      ج.م
+                                                    </span>
+                                                  </p>
+
+                                                  <div className="mt-auto pt-1">
+                                                    {!product.inStock ? (
+                                                      <button
+                                                        type="button"
+                                                        disabled
+                                                        className="flex w-full items-center justify-center rounded-xl bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-400"
+                                                      >
+                                                        غير متوفر
+                                                      </button>
+                                                    ) : inCart ? (
+                                                      <div className="flex w-full items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-1.5 py-1">
+                                                        <button
+                                                          type="button"
+                                                          onClick={() => updateQty(product.id, 1)}
+                                                          className="rounded-lg bg-white p-1.5 text-blue-800 shadow-xs hover:bg-blue-100"
+                                                          aria-label="زيادة الكمية"
+                                                        >
+                                                          <Plus className="h-3.5 w-3.5" />
+                                                        </button>
+                                                        <span className="font-mono text-xs font-bold tabular-nums text-blue-900">
+                                                          {inCart.qty} في السلة
+                                                        </span>
+                                                        <button
+                                                          type="button"
+                                                          onClick={() => updateQty(product.id, -1)}
+                                                          className="rounded-lg bg-white p-1.5 text-blue-800 shadow-xs hover:bg-blue-100"
+                                                          aria-label="تقليل الكمية"
+                                                        >
+                                                          <Minus className="h-3.5 w-3.5" />
+                                                        </button>
+                                                      </div>
+                                                    ) : (
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => addToCart(supplier, product)}
+                                                        className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-blue-700 px-3 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-blue-800"
+                                                      >
+                                                        <ShoppingBag className="h-3.5 w-3.5" />
+                                                        <span>إضافة للسلة</span>
+                                                      </button>
+                                                    )}
+                                                  </div>
+                                                </div>
+                                              </article>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </>
                                 );
                               })()
                             )}
@@ -2803,6 +2518,7 @@ export function SuppliersDirectory({
               </div>
             )}
           </div>
+          )}
         </>
       )}
 

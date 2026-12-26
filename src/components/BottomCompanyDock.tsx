@@ -17,6 +17,7 @@ interface BottomCompanyDockProps {
   workspace: WorkspaceData;
   currentUser: AuthUser;
   activeSection: NavSection;
+  supplierView?: 'catalog' | 'analytics';
   onNavigate: (section: NavSection) => void;
   onOpenNewOrders: (tab: RequestsTab) => void;
   onOpenSupplierAnalytics: () => void;
@@ -28,6 +29,7 @@ export function BottomCompanyDock({
   workspace,
   currentUser,
   activeSection,
+  supplierView = 'catalog',
   onNavigate,
   onOpenNewOrders,
   onOpenSupplierAnalytics,
@@ -54,7 +56,7 @@ export function BottomCompanyDock({
       const newOrdersCount = scopedOrders.filter((o) => o.status === 'جديد').length;
 
       return {
-        catalogCount: ownSupplier?.catalog.length ?? 0,
+        catalogCount: ownSupplier?.catalog.filter((p) => p.inStock).length ?? 0,
         totalOrdersCount: scopedOrders.length,
         newOrdersCount,
         activeProgressCount: 0,
@@ -111,7 +113,7 @@ export function BottomCompanyDock({
           title: 'جدول الخامات',
           subtitle: `${metrics.catalogCount} منتج متاح`,
           icon: Package,
-          active: activeSection === 'suppliers',
+          active: activeSection === 'suppliers' && supplierView === 'catalog',
           badgeCount: 0,
           onClick: () => onNavigate('suppliers'),
         },
@@ -120,7 +122,7 @@ export function BottomCompanyDock({
           title: 'إحصائيات الأرباح',
           subtitle: 'المبيعات الشهرية',
           icon: BarChart3,
-          active: false,
+          active: activeSection === 'suppliers' && supplierView === 'analytics',
           badgeCount: 0,
           onClick: onOpenSupplierAnalytics,
         },
