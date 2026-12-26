@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   ArrowRight,
   ArrowUpCircle,
@@ -9,14 +9,35 @@ import {
   ChevronLeft,
   Compass,
   GitMerge,
+  Globe,
   GraduationCap,
   MapPin,
+  MessageCircle,
+  Phone,
   Plus,
   Presentation,
   Stethoscope,
   Tag,
+  Trash2,
 } from 'lucide-react';
-import type { AuthUser, ClinicType, NavSection } from '../types/dental.ts';
+import { auth } from '../firebase.ts';
+import { EGYPT_LOCATIONS, inferGovernorateFromAddress } from '../data/egyptLocations.ts';
+import {
+  createFirestoreMergerOffer,
+  deleteFirestoreMergerOffer,
+  subscribeActiveMergerOffers,
+  subscribeMyMergerOffers,
+  updateFirestoreMergerOfferStatus,
+} from '../services/firestoreSync.ts';
+import type {
+  AuthUser,
+  ClinicType,
+  MergerOffer,
+  MergerType,
+  MergerVisibilityScope,
+  NavSection,
+} from '../types/dental.ts';
+import { buildWhatsAppUrl } from '../utils/whatsapp.ts';
 
 type DevelopmentMenuSection =
   | 'menu'
@@ -126,6 +147,11 @@ export function ClinicDevelopmentHub({
   onNavigate,
   onSaveProfile,
 }: ClinicDevelopmentHubProps) {
+  const inferredCity = useMemo(
+    () => inferGovernorateFromAddress(currentUser.clinicAddress),
+    [currentUser.clinicAddress]
+  );
+
   const [activeView, setActiveView] = useState<DevelopmentMenuSection>('menu');
   const [entityNameDraft, setEntityNameDraft] = useState(currentUser.entityName);
   const [clinicTypeDraft, setClinicTypeDraft] = useState<ClinicType>(
@@ -133,18 +159,141 @@ export function ClinicDevelopmentHub({
   );
   const [saving, setSaving] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
   const [registeredItems, setRegisteredItems] = useState<Record<string, boolean>>({});
-  const [mergerCity, setMergerCity] = useState('القاهرة');
-  const [mergerType, setMergerType] = useState('اندماج مع عيادات تخصصية');
+
+  // Shared merger offers state
+  const [activeMergerOffers, setActiveMergerOffers] = useState<MergerOffer[]>([]);
+  const [myMergerOffers, setMyMergerOffers] = useState<MergerOffer[]>([]);
+  const [mergerLoading, setMergerLoading] = useState(false);
+  const [showMergerForm, setShowMergerForm] = useState(false);
+  const [mergerCity, setMergerCity] = useState(inferredCity);
+  const [mergerArea, setMergerArea] = useState('');
+  const [mergerType, setMergerType] = useState<MergerType>('اندماج مع عيادات تخصصية');
+  const [mergerScope, setMergerScope] = useState<MergerVisibilityScope>('all-governorates');
+  const [mergerChairs, setMergerChairs] = useState('');
+  const [mergerPhone, setMergerPhone] = useState(currentUser.phone || '');
   const [mergerNotes, setMergerNotes] = useState('');
+  const [submittingMerger, setSubmittingMerger] = useState(false);
+  const [busyOfferId, setBusyOfferId] = useState<string | null>(null);
+  const [confirmDeleteOfferId, setConfirmDeleteOfferId] = useState<string | null>(null);
+
+  // Merger discovery filters
+  const [mergerViewFilter, setMergerViewFilter] = useState<'all' | 'same-gov' | 'mine'>('all');
+  const [selectedGovernorateFilter, setSelectedGovernorateFilter] = useState('الكل');
+  const [selectedMergerTypeFilter, setSelectedMergerTypeFilter] = useState('الكل');
+
   const [usedItems, setUsedItems] = useState<UsedMarketItem[]>(INITIAL_USED_MARKET_ITEMS);
   const [showAddUsedForm, setShowAddUsedForm] = useState(false);
   const [usedTitle, setUsedTitle] = useState('');
   const [usedCondition, setUsedCondition] = useState('ممتازة');
-  const [usedCity, setUsedCity] = useState('القاهرة');
+  const [usedCity, setUsedCity] = useState(inferredCity);
   const [usedPrice, setUsedPrice] = useState('');
 
   const isPolyclinic = currentUser.clinicType === 'polyclinic';
+
+  useEffect(() => {
+    setMergerCity(inferredCity);
+    setUsedCity(inferredCity);
+  }, [inferredCity]);
+
+  useEffect(() => {
+    setMergerPhone(currentUser.phone || '');
+  }, [currentUser.phone]);
+
+  useEffect(() => {
+    const firebaseUser = auth.currentUser;
+    if (!firebaseUser || !currentUser.id) return;
+    if (
+      currentUser.role !== 'admin' &&
+      currentUser.approvalStatus !== 'approved' &&
+      !currentUser.invitedClinicOwnerId
+    ) {
+      return;
+    }
+
+    setMergerLoading(true);
+    let activeResolved = false;
+    let mineResolved = false;
+    const markDone = () => {
+      if (activeResolved && mineResolved) setMergerLoading(false);
+    };
+
+    const unsubActive = subscribeActiveMergerOffers(
+      (offers) => {
+        activeResolved = true;
+        setActiveMergerOffers(offers);
+        markDone();
+      },
+      () => {
+        activeResolved = true;
+        setErrorMessage('تعذر تحميل عروض الاندماج حالياً. يرجى التحقق من الاتصال.');
+        markDone();
+      }
+    );
+
+    const unsubMine = subscribeMyMergerOffers(
+      currentUser.id,
+      (offers) => {
+        mineResolved = true;
+        setMyMergerOffers(offers);
+        markDone();
+      },
+      () => {
+        mineResolved = true;
+        markDone();
+      }
+    );
+
+    return () => {
+      unsubActive();
+      unsubMine();
+    };
+  }, [currentUser.id, currentUser.role, currentUser.approvalStatus, currentUser.invitedClinicOwnerId]);
+
+  const allMergedOffers = useMemo(() => {
+    const map = new Map<string, MergerOffer>();
+    for (const offer of myMergerOffers) map.set(offer.id, offer);
+    for (const offer of activeMergerOffers) map.set(offer.id, offer);
+    return Array.from(map.values()).sort((a, b) =>
+      (b.createdAt || '').localeCompare(a.createdAt || '')
+    );
+  }, [activeMergerOffers, myMergerOffers]);
+
+  const sameGovOffersCount = useMemo(
+    () => activeMergerOffers.filter((offer) => offer.city === inferredCity).length,
+    [activeMergerOffers, inferredCity]
+  );
+
+  const filteredMergerOffers = useMemo(() => {
+    const base =
+      mergerViewFilter === 'mine'
+        ? myMergerOffers
+        : mergerViewFilter === 'same-gov'
+          ? activeMergerOffers.filter((offer) => offer.city === inferredCity)
+          : activeMergerOffers;
+
+    return base.filter((offer) => {
+      if (
+        mergerViewFilter === 'all' &&
+        selectedGovernorateFilter !== 'الكل' &&
+        offer.city !== selectedGovernorateFilter
+      ) {
+        return false;
+      }
+      if (selectedMergerTypeFilter !== 'الكل' && offer.mergerType !== selectedMergerTypeFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [
+    activeMergerOffers,
+    myMergerOffers,
+    mergerViewFilter,
+    inferredCity,
+    selectedGovernorateFilter,
+    selectedMergerTypeFilter,
+  ]);
 
   const menuItems = [
     {
@@ -237,10 +386,84 @@ export function ClinicDevelopmentHub({
     setRegisteredItems((prev) => ({ ...prev, [id]: !prev[id] }));
   }
 
-  function handleMergerSubmit(e: FormEvent) {
+  async function handleMergerSubmit(e: FormEvent) {
     e.preventDefault();
-    setStatusMessage('تم تسجيل طلب الاندماج والتواصل مع فريق الشراكات الطبية بنجاح.');
-    setMergerNotes('');
+    setErrorMessage('');
+    setStatusMessage('');
+    if (!auth.currentUser) {
+      setErrorMessage('يرجى تسجيل الدخول بحساب طبيب مفعّل لنشر عرض الاندماج.');
+      return;
+    }
+    const parsedChairs = mergerChairs.trim() ? Number(mergerChairs.trim()) : undefined;
+    setSubmittingMerger(true);
+    try {
+      await createFirestoreMergerOffer(currentUser.id, {
+        doctorName: currentUser.fullName || 'طبيب',
+        clinicName: currentUser.entityName || currentUser.fullName || 'عيادة طبية',
+        specialty: currentUser.specialty,
+        mergerType,
+        city: mergerCity,
+        area: mergerArea.trim() || undefined,
+        scope: mergerScope,
+        chairsCount:
+          parsedChairs && Number.isFinite(parsedChairs) && parsedChairs >= 1
+            ? parsedChairs
+            : undefined,
+        notes: mergerNotes.trim() || undefined,
+        contactPhone: mergerPhone.trim() || undefined,
+      });
+      setStatusMessage(
+        mergerScope === 'same-governorate'
+          ? `تم نشر عرض الاندماج لمحافظة ${mergerCity} وإظهاره لجميع الأطباء.`
+          : 'تم نشر عرض الاندماج وإظهاره لجميع الأطباء في كل المحافظات.'
+      );
+      setMergerNotes('');
+      setMergerArea('');
+      setMergerChairs('');
+      setShowMergerForm(false);
+      setMergerViewFilter('all');
+      setSelectedGovernorateFilter('الكل');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error && err.message
+          ? err.message
+          : 'تعذر نشر عرض الاندماج حالياً. يرجى المحاولة مرة أخرى.'
+      );
+    } finally {
+      setSubmittingMerger(false);
+    }
+  }
+
+  async function handleToggleOfferStatus(offer: MergerOffer) {
+    setBusyOfferId(offer.id);
+    setErrorMessage('');
+    setStatusMessage('');
+    try {
+      const nextStatus = offer.status === 'نشط' ? 'مغلق' : 'نشط';
+      await updateFirestoreMergerOfferStatus(offer.id, nextStatus);
+      setStatusMessage(
+        nextStatus === 'مغلق' ? 'تم إغلاق عرض الاندماج.' : 'تمت إعادة فتح عرض الاندماج.'
+      );
+    } catch {
+      setErrorMessage('تعذر تحديث حالة عرض الاندماج.');
+    } finally {
+      setBusyOfferId(null);
+    }
+  }
+
+  async function handleDeleteOffer(offerId: string) {
+    setBusyOfferId(offerId);
+    setErrorMessage('');
+    setStatusMessage('');
+    try {
+      await deleteFirestoreMergerOffer(offerId);
+      setConfirmDeleteOfferId(null);
+      setStatusMessage('تم حذف عرض الاندماج بنجاح.');
+    } catch {
+      setErrorMessage('تعذر حذف عرض الاندماج.');
+    } finally {
+      setBusyOfferId(null);
+    }
   }
 
   function handleAddUsedItem(e: FormEvent) {
@@ -280,16 +503,23 @@ export function ClinicDevelopmentHub({
                 onClick={item.onClick}
                 className="group flex w-full items-center justify-between gap-3 px-5 py-4 text-right transition-colors hover:bg-blue-50/55"
               >
-                <div className="flex items-center gap-3.5">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200/80 bg-slate-50 text-blue-700 transition-colors group-hover:border-blue-300 group-hover:bg-white">
-                    <Icon className="h-5 w-5" />
+                  <div className="flex items-center gap-3.5">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200/80 bg-slate-50 text-blue-700 transition-colors group-hover:border-blue-300 group-hover:bg-white">
+                      <Icon className="h-5 w-5" />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-bold text-slate-900">{item.title}</span>
+                      {item.id === 'merger' && activeMergerOffers.length > 0 && (
+                        <span className="rounded-lg bg-blue-100 px-2 py-0.5 text-[11px] font-bold text-blue-800 tabular-nums">
+                          {activeMergerOffers.length}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <span className="text-sm font-bold text-slate-900">{item.title}</span>
-                </div>
-                <ChevronLeft className="h-4 w-4 shrink-0 text-slate-400 transition-transform duration-150 group-hover:-translate-x-0.5 group-hover:text-blue-700" />
-              </button>
-            );
-          })}
+                  <ChevronLeft className="h-4 w-4 shrink-0 text-slate-400 transition-transform duration-150 group-hover:-translate-x-0.5 group-hover:text-blue-700" />
+                </button>
+              );
+            })}
         </div>
       </section>
     );
@@ -313,6 +543,15 @@ export function ClinicDevelopmentHub({
         <div className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs font-semibold text-sky-800">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>{statusMessage}</span>
+        </div>
+      )}
+
+      {errorMessage && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-800"
+        >
+          <span>{errorMessage}</span>
         </div>
       )}
 
@@ -482,66 +721,415 @@ export function ClinicDevelopmentHub({
       )}
 
       {activeView === 'merger' && (
-        <form
-          onSubmit={handleMergerSubmit}
-          className="clinical-surface space-y-4 rounded-2xl p-5 sm:p-6"
-        >
-          <div className="border-b border-slate-200/80 pb-3">
-            <h3 className="font-display text-sm font-bold text-slate-900">
-              برامج الاندماج والشراكات الطبية
-            </h3>
-            <p className="mt-0.5 text-xs text-slate-500">
-              اربط عيادتك بشبكات المجموعات الطبية أو قدّم طلب شراكة وتوسع مشترك
-            </p>
+        <section className="clinical-surface overflow-hidden rounded-2xl">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-5 py-4">
+            <div>
+              <h3 className="font-display text-sm font-bold text-slate-900">
+                عروض الاندماج والشراكات الطبية
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                تظهر عروض الاندماج لجميع الأطباء المعتمدين مع إمكانية التصفية لنفس المحافظة أو كل المحافظات
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMessage('');
+                setStatusMessage('');
+                setShowMergerForm((prev) => !prev);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{showMergerForm ? 'إلغاء النشر' : 'نشر عرض اندماج'}</span>
+            </button>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">نوع الاندماج</label>
-              <select
-                value={mergerType}
-                onChange={(e) => setMergerType(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+          {showMergerForm && (
+            <form
+              onSubmit={handleMergerSubmit}
+              className="space-y-4 border-b border-slate-200/80 bg-slate-50/70 p-5"
+            >
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    نوع الاندماج
+                  </label>
+                  <select
+                    value={mergerType}
+                    onChange={(e) => setMergerType(e.target.value as MergerType)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                  >
+                    <option value="اندماج مع عيادات تخصصية">اندماج مع عيادات تخصصية</option>
+                    <option value="انضمام لشبكة بولي كلينيك">انضمام لشبكة بولي كلينيك</option>
+                    <option value="شراكة تشغيل وإدارة">شراكة تشغيل وإدارة</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    المحافظة
+                  </label>
+                  <select
+                    value={mergerCity}
+                    onChange={(e) => setMergerCity(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                  >
+                    {EGYPT_LOCATIONS.map((loc) => (
+                      <option key={loc.city} value={loc.city}>
+                        {loc.city}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    نطاق العرض المستهدف
+                  </label>
+                  <select
+                    value={mergerScope}
+                    onChange={(e) => setMergerScope(e.target.value as MergerVisibilityScope)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                  >
+                    <option value="all-governorates">كل المحافظات</option>
+                    <option value="same-governorate">نفس المحافظة فقط</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    المنطقة / الحي (اختياري)
+                  </label>
+                  <input
+                    type="text"
+                    value={mergerArea}
+                    maxLength={80}
+                    onChange={(e) => setMergerArea(e.target.value)}
+                    placeholder="مثال: مصر الجديدة / سموحة"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    عدد الكراسي (اختياري)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={mergerChairs}
+                    onChange={(e) => setMergerChairs(e.target.value)}
+                    placeholder="مثال: 3"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    رقم التواصل (واتساب / اتصال)
+                  </label>
+                  <input
+                    type="tel"
+                    maxLength={30}
+                    value={mergerPhone}
+                    onChange={(e) => setMergerPhone(e.target.value)}
+                    placeholder="01XXXXXXXXX"
+                    dir="ltr"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-right text-xs text-slate-900 outline-none focus:border-blue-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  تفاصيل العرض (التخصصات المطلوبة وأهداف الشراكة)
+                </label>
+                <textarea
+                  rows={3}
+                  maxLength={1000}
+                  value={mergerNotes}
+                  onChange={(e) => setMergerNotes(e.target.value)}
+                  placeholder="اكتب نبذة عن حجم العيادة والتخصصات المطلوبة ونمط الاندماج..."
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                />
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={submittingMerger}
+                  className="rounded-xl bg-blue-700 px-5 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-60"
+                >
+                  {submittingMerger ? 'جاري النشر...' : 'نشر عرض الاندماج'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Filter Strip: Same Governorate vs All Governorates vs My Offers */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200/80 bg-white px-5 py-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setMergerViewFilter('all');
+                  setSelectedGovernorateFilter('الكل');
+                }}
+                aria-pressed={mergerViewFilter === 'all' && selectedGovernorateFilter === 'الكل'}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  mergerViewFilter === 'all' && selectedGovernorateFilter === 'الكل'
+                    ? 'bg-blue-700 text-white shadow-xs'
+                    : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-blue-50 hover:text-blue-800'
+                }`}
               >
+                <Globe className="h-3.5 w-3.5" />
+                <span>كل المحافظات</span>
+                <span className="tabular-nums opacity-85">({activeMergerOffers.length})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMergerViewFilter('same-gov')}
+                aria-pressed={mergerViewFilter === 'same-gov'}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  mergerViewFilter === 'same-gov'
+                    ? 'bg-blue-700 text-white shadow-xs'
+                    : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-blue-50 hover:text-blue-800'
+                }`}
+              >
+                <MapPin className="h-3.5 w-3.5" />
+                <span>نفس محافظتي ({inferredCity})</span>
+                <span className="tabular-nums opacity-85">({sameGovOffersCount})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMergerViewFilter('mine')}
+                aria-pressed={mergerViewFilter === 'mine'}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  mergerViewFilter === 'mine'
+                    ? 'bg-blue-700 text-white shadow-xs'
+                    : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-blue-50 hover:text-blue-800'
+                }`}
+              >
+                <span>عروضي</span>
+                <span className="tabular-nums opacity-85">({myMergerOffers.length})</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {mergerViewFilter === 'all' && (
+                <select
+                  aria-label="تصفية حسب المحافظة"
+                  value={selectedGovernorateFilter}
+                  onChange={(e) => setSelectedGovernorateFilter(e.target.value)}
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:border-blue-600"
+                >
+                  <option value="الكل">تصفية محافظة: الكل</option>
+                  {EGYPT_LOCATIONS.map((loc) => (
+                    <option key={loc.city} value={loc.city}>
+                      {loc.city}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <select
+                aria-label="تصفية حسب نوع الاندماج"
+                value={selectedMergerTypeFilter}
+                onChange={(e) => setSelectedMergerTypeFilter(e.target.value)}
+                className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:border-blue-600"
+              >
+                <option value="الكل">كل الأنواع</option>
                 <option value="اندماج مع عيادات تخصصية">اندماج مع عيادات تخصصية</option>
                 <option value="انضمام لشبكة بولي كلينيك">انضمام لشبكة بولي كلينيك</option>
                 <option value="شراكة تشغيل وإدارة">شراكة تشغيل وإدارة</option>
               </select>
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">النطاق الجغرافي</label>
-              <input
-                type="text"
-                required
-                value={mergerCity}
-                onChange={(e) => setMergerCity(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-              />
-            </div>
           </div>
 
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
-              تفاصيل إضافية (عدد الكراسي أو التخصصات المطلوبة)
-            </label>
-            <textarea
-              rows={3}
-              value={mergerNotes}
-              onChange={(e) => setMergerNotes(e.target.value)}
-              placeholder="اكتب نبذة عن حجم العيادة وأهداف الشراكة..."
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-            />
-          </div>
+          <div className="divide-y divide-slate-100">
+            {mergerLoading && allMergedOffers.length === 0 ? (
+              <div className="px-5 py-10 text-center text-xs font-medium text-slate-500">
+                جاري تحميل عروض الاندماج...
+              </div>
+            ) : filteredMergerOffers.length === 0 ? (
+              <div className="space-y-3 px-5 py-10 text-center">
+                <p className="text-xs font-semibold text-slate-600">
+                  {mergerViewFilter === 'mine'
+                    ? 'لم تقم بنشر أي عروض اندماج بعد.'
+                    : mergerViewFilter === 'same-gov'
+                      ? `لا توجد عروض اندماج نشطة حالياً في محافظة ${inferredCity}. يمكنك استعراض «كل المحافظات» أو نشر أول عرض.`
+                      : 'لا توجد عروض اندماج مطابقة للتصفية الحالية.'}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {mergerViewFilter === 'same-gov' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMergerViewFilter('all');
+                        setSelectedGovernorateFilter('الكل');
+                      }}
+                      className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      عرض كل المحافظات
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowMergerForm(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>نشر عرض اندماج</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              filteredMergerOffers.map((offer) => {
+                const isMine = offer.ownerId === currentUser.id;
+                const isSameGov = offer.city === inferredCity;
+                const isBusy = busyOfferId === offer.id;
+                const waUrl = offer.contactPhone
+                  ? buildWhatsAppUrl(
+                      offer.contactPhone,
+                      `مرحباً د. ${offer.doctorName}، بخصوص عرض الاندماج الخاص بـ ${offer.clinicName} (${offer.city}) على منصة احجز.`
+                    )
+                  : '';
+                const dateLabel = offer.createdAt
+                  ? offer.createdAt.slice(0, 10)
+                  : '';
 
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              className="rounded-xl bg-blue-700 px-5 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-blue-800"
-            >
-              إرسال طلب الاندماج
-            </button>
+                return (
+                  <article key={offer.id} className="space-y-2.5 px-5 py-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4 className="text-sm font-bold text-slate-900">
+                            {offer.clinicName}
+                          </h4>
+                          <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-800">
+                            {offer.mergerType}
+                          </span>
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                              offer.scope === 'all-governorates'
+                                ? 'bg-sky-50 text-sky-800'
+                                : 'bg-amber-50 text-amber-800'
+                            }`}
+                          >
+                            {offer.scope === 'all-governorates'
+                              ? 'كل المحافظات'
+                              : 'نفس المحافظة فقط'}
+                          </span>
+                          {offer.status === 'مغلق' && (
+                            <span className="rounded-md bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                              مغلق
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+                          <span className="font-semibold text-slate-800">
+                            د. {offer.doctorName}
+                          </span>
+                          {offer.specialty && <span>· {offer.specialty}</span>}
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin className="h-3.5 w-3.5 text-blue-700" />
+                            {offer.city}
+                            {offer.area ? ` — ${offer.area}` : ''}
+                            {isSameGov ? ' (نفس محافظتك)' : ''}
+                          </span>
+                          {offer.chairsCount && (
+                            <span className="tabular-nums">· {offer.chairsCount} كراسي</span>
+                          )}
+                          {dateLabel && (
+                            <span className="font-mono text-[11px] text-slate-400">
+                              {dateLabel}
+                            </span>
+                          )}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {offer.contactPhone && !isMine && (
+                          <>
+                            <a
+                              href={waUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-xl bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
+                            >
+                              <MessageCircle className="h-3.5 w-3.5" />
+                              <span>واتساب</span>
+                            </a>
+                            <a
+                              href={`tel:${offer.contactPhone.replace(/[^\d+]/g, '')}`}
+                              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+                            >
+                              <Phone className="h-3.5 w-3.5 text-blue-700" />
+                              <span>اتصال</span>
+                            </a>
+                          </>
+                        )}
+
+                        {isMine && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleToggleOfferStatus(offer)}
+                              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                            >
+                              {offer.status === 'نشط' ? 'إغلاق العرض' : 'إعادة فتح'}
+                            </button>
+                            {confirmDeleteOfferId === offer.id ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleDeleteOffer(offer.id)}
+                                  className="rounded-xl bg-rose-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 whitespace-nowrap"
+                                >
+                                  تأكيد الحذف
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteOfferId(null)}
+                                  className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                                >
+                                  إلغاء
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setConfirmDeleteOfferId(offer.id)}
+                                aria-label="حذف عرض الاندماج"
+                                className="inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50/70 p-1.5 text-rose-700 transition-colors hover:bg-rose-100 disabled:opacity-50"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {offer.notes && (
+                      <p className="text-xs leading-relaxed text-slate-600 whitespace-pre-line">
+                        {offer.notes}
+                      </p>
+                    )}
+                  </article>
+                );
+              })
+            )}
           </div>
-        </form>
+        </section>
       )}
 
       {activeView === 'used-market' && (

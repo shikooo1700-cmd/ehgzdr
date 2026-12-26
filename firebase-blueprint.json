@@ -1584,6 +1584,97 @@
         }
       },
       "required": ["id", "ownerId", "bookingId", "title", "dataUrl", "createdAt", "updatedAt"]
+    },
+    "MergerOffer": {
+      "title": "MergerOffer",
+      "description": "Doctor-to-doctor clinic merger and partnership offer visible to approved doctors across the same governorate or all governorates",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "doctorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "clinicName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "specialty": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "mergerType": {
+          "type": "string",
+          "enum": [
+            "اندماج مع عيادات تخصصية",
+            "انضمام لشبكة بولي كلينيك",
+            "شراكة تشغيل وإدارة"
+          ]
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "area": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["same-governorate", "all-governorates"]
+        },
+        "chairsCount": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "contactPhone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "status": {
+          "type": "string",
+          "enum": ["نشط", "مغلق"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "doctorName",
+        "clinicName",
+        "mergerType",
+        "city",
+        "scope",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1658,6 +1749,10 @@
     "/xrayAssets/{xrayId}": {
       "schema": { "$ref": "#/entities/XrayAsset" },
       "description": "Persistent private diagnostic X-ray image assets scoped by clinic ownerId"
+    },
+    "/mergerOffers/{offerId}": {
+      "schema": { "$ref": "#/entities/MergerOffer" },
+      "description": "Clinic merger and partnership offers shared among approved doctors by governorate or nationwide"
     }
   }
 }

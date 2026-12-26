@@ -732,6 +732,37 @@ service cloud.firestore {
         && (!('originalCreatedAt' in data) || (data.originalCreatedAt is string && data.originalCreatedAt.size() <= 40));
     }
 
+    function isValidMergerOffer(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'doctorName', 'clinicName', 'mergerType',
+          'city', 'scope', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'doctorName', 'clinicName', 'specialty',
+          'mergerType', 'city', 'area', 'scope', 'chairsCount',
+          'notes', 'contactPhone', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.doctorName is string && data.doctorName.size() >= 1 && data.doctorName.size() <= 120
+        && data.clinicName is string && data.clinicName.size() >= 1 && data.clinicName.size() <= 140
+        && (!('specialty' in data) || (data.specialty is string && data.specialty.size() <= 100))
+        && data.mergerType in [
+          'اندماج مع عيادات تخصصية',
+          'انضمام لشبكة بولي كلينيك',
+          'شراكة تشغيل وإدارة'
+        ]
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && (!('area' in data) || (data.area is string && data.area.size() <= 80))
+        && data.scope in ['same-governorate', 'all-governorates']
+        && (!('chairsCount' in data) || (data.chairsCount is number && data.chairsCount >= 1 && data.chairsCount <= 50))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && (!('contactPhone' in data) || (data.contactPhone is string && data.contactPhone.size() <= 30))
+        && data.status in ['نشط', 'مغلق']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Admins Registry
     match /admins/{adminId} {
       allow get: if isVerifiedUser() && isValidId(adminId) && (request.auth.uid == adminId || isBootstrappedAdmin());
@@ -1441,6 +1472,45 @@ service cloud.firestore {
       allow delete: if isApprovedUser()
         && isValidId(trackingCode)
         && (isClinicMember(existing().ownerId) || isAdmin());
+    }
+
+    // Clinic Merger & Partnership Offers (Shared among approved doctors; same governorate or nationwide)
+    match /mergerOffers/{offerId} {
+      allow get: if isApprovedDoctorOrAdmin()
+        && isValidId(offerId)
+        && (resource == null || existing().status == 'نشط' || isOwner(existing().ownerId) || isAdmin());
+      allow list: if isApprovedDoctorOrAdmin()
+        && (
+          existing().status == 'نشط'
+          || existing().ownerId == request.auth.uid
+          || isBootstrappedAdmin()
+        );
+      allow create: if isApprovedDoctorOrAdmin()
+        && isValidId(offerId)
+        && isValidMergerOffer(incoming())
+        && incoming().id == offerId
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'نشط'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isApprovedDoctorOrAdmin()
+        && isValidId(offerId)
+        && isValidMergerOffer(incoming())
+        && (isAdmin() || (
+          isOwner(existing().ownerId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'doctorName', 'clinicName', 'specialty', 'mergerType', 'city',
+            'area', 'scope', 'chairsCount', 'notes', 'contactPhone',
+            'status', 'updatedAt'
+          ])
+        ))
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isApprovedDoctorOrAdmin()
+        && isValidId(offerId)
+        && (isOwner(existing().ownerId) || isAdmin());
     }
   }
 }

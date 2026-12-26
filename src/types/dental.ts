@@ -458,3 +458,31 @@ export interface BookingTrackerRecord {
   autoConfirmed: boolean;
   updatedAt?: string;
 }
+
+export type MergerType =
+  | 'اندماج مع عيادات تخصصية'
+  | 'انضمام لشبكة بولي كلينيك'
+  | 'شراكة تشغيل وإدارة';
+
+export type MergerVisibilityScope = 'same-governorate' | 'all-governorates';
+
+export type MergerOfferStatus = 'نشط' | 'مغلق';
+
+export interface MergerOffer {
+  id: string;
+  ownerId: string;
+  doctorName: string;
+  clinicName: string;
+  specialty?: string;
+  mergerType: MergerType;
+  city: string;
+  area?: string;
+  scope: MergerVisibilityScope;
+  chairsCount?: number;
+  notes?: string;
+  contactPhone?: string;
+  status: MergerOfferStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+

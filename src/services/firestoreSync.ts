@@ -44,6 +44,10 @@ import type {
   MaintenanceStatus,
   MaintenanceTicket,
   MaintenanceUrgency,
+  MergerOffer,
+  MergerOfferStatus,
+  MergerType,
+  MergerVisibilityScope,
   PatientBooking,
   PatientGender,
   PatientGeneralProfile,
@@ -5051,4 +5055,173 @@ export async function deleteFirestoreXrayAsset(xrayId: string): Promise<void> {
   }
 }
 
+export const MERGER_OFFERS_PAGE_SIZE = 100;
 
+const VALID_MERGER_TYPES: MergerType[] = [
+  'اندماج مع عيادات تخصصية',
+  'انضمام لشبكة بولي كلينيك',
+  'شراكة تشغيل وإدارة',
+];
+
+function mapDocToMergerOffer(d: QueryDocumentSnapshot<DocumentData>): MergerOffer {
+  const data = d.data();
+  const rawType = String(data.mergerType || '');
+  const mergerType: MergerType = VALID_MERGER_TYPES.includes(rawType as MergerType)
+    ? (rawType as MergerType)
+    : 'اندماج مع عيادات تخصصية';
+  const scope: MergerVisibilityScope =
+    data.scope === 'same-governorate' ? 'same-governorate' : 'all-governorates';
+  const status: MergerOfferStatus = data.status === 'مغلق' ? 'مغلق' : 'نشط';
+
+  return {
+    id: String(data.id || d.id),
+    ownerId: String(data.ownerId || ''),
+    doctorName: String(data.doctorName || 'طبيب'),
+    clinicName: String(data.clinicName || 'عيادة طبية'),
+    specialty: typeof data.specialty === 'string' && data.specialty.trim() ? data.specialty : undefined,
+    mergerType,
+    city: String(data.city || 'القاهرة'),
+    area: typeof data.area === 'string' && data.area.trim() ? data.area : undefined,
+    scope,
+    chairsCount:
+      typeof data.chairsCount === 'number' && Number.isFinite(data.chairsCount)
+        ? Math.max(1, Math.min(50, Math.round(data.chairsCount)))
+        : undefined,
+    notes: typeof data.notes === 'string' && data.notes.trim() ? data.notes : undefined,
+    contactPhone:
+      typeof data.contactPhone === 'string' && data.contactPhone.trim()
+        ? data.contactPhone
+        : undefined,
+    status,
+    createdAt: toIsoTimestamp(data.createdAt),
+    updatedAt: toIsoTimestamp(data.updatedAt),
+  };
+}
+
+export function subscribeActiveMergerOffers(
+  onUpdate: (offers: MergerOffer[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'mergerOffers'),
+    where('status', '==', 'نشط'),
+    limit(MERGER_OFFERS_PAGE_SIZE)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const offers = snap.docs
+        .map(mapDocToMergerOffer)
+        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      onUpdate(offers);
+    },
+    (err) => {
+      if (onError) onError(err);
+      else handleFirestoreError(err, OperationType.LIST, 'mergerOffers');
+    }
+  );
+}
+
+export function subscribeMyMergerOffers(
+  ownerUid: string,
+  onUpdate: (offers: MergerOffer[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const safeUid = sanitizeId(ownerUid);
+  const q = query(
+    collection(db, 'mergerOffers'),
+    where('ownerId', '==', safeUid),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const offers = snap.docs
+        .map(mapDocToMergerOffer)
+        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      onUpdate(offers);
+    },
+    (err) => {
+      if (onError) onError(err);
+      else handleFirestoreError(err, OperationType.LIST, 'mergerOffers');
+    }
+  );
+}
+
+export async function createFirestoreMergerOffer(
+  uid: string,
+  payload: {
+    doctorName: string;
+    clinicName: string;
+    specialty?: string;
+    mergerType: MergerType;
+    city: string;
+    area?: string;
+    scope: MergerVisibilityScope;
+    chairsCount?: number;
+    notes?: string;
+    contactPhone?: string;
+  }
+): Promise<string> {
+  const randomPart = Math.random().toString(36).slice(2, 7);
+  const id = sanitizeId(`mrg-${Date.now()}-${randomPart}`);
+  const safeUid = sanitizeId(uid);
+
+  const docPayload: Record<string, unknown> = {
+    id,
+    ownerId: safeUid,
+    doctorName: clip(payload.doctorName, 120, 'طبيب العيادة'),
+    clinicName: clip(payload.clinicName, 140, 'عيادة طبية'),
+    mergerType: VALID_MERGER_TYPES.includes(payload.mergerType)
+      ? payload.mergerType
+      : 'اندماج مع عيادات تخصصية',
+    city: clip(payload.city, 80, 'القاهرة'),
+    scope: payload.scope === 'same-governorate' ? 'same-governorate' : 'all-governorates',
+    status: 'نشط',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (payload.specialty?.trim()) docPayload.specialty = clip(payload.specialty, 100);
+  if (payload.area?.trim()) docPayload.area = clip(payload.area, 80);
+  if (
+    typeof payload.chairsCount === 'number' &&
+    Number.isFinite(payload.chairsCount) &&
+    payload.chairsCount >= 1
+  ) {
+    docPayload.chairsCount = Math.min(50, Math.round(payload.chairsCount));
+  }
+  if (payload.notes?.trim()) docPayload.notes = clip(payload.notes, 1000);
+  if (payload.contactPhone?.trim()) docPayload.contactPhone = clip(payload.contactPhone, 30);
+
+  try {
+    await setDoc(doc(db, 'mergerOffers', id), docPayload);
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `mergerOffers/${id}`);
+  }
+}
+
+export async function updateFirestoreMergerOfferStatus(
+  offerId: string,
+  status: MergerOfferStatus
+): Promise<void> {
+  const safeId = sanitizeId(offerId);
+  try {
+    await updateDoc(doc(db, 'mergerOffers', safeId), {
+      status: status === 'مغلق' ? 'مغلق' : 'نشط',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `mergerOffers/${safeId}`);
+  }
+}
+
+export async function deleteFirestoreMergerOffer(offerId: string): Promise<void> {
+  const safeId = sanitizeId(offerId);
+  try {
+    await deleteDoc(doc(db, 'mergerOffers', safeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `mergerOffers/${safeId}`);
+  }
+}

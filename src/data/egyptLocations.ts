@@ -506,3 +506,18 @@ export function getAreasForCity(city: string): string[] {
   const found = EGYPT_LOCATIONS.find((item) => item.city === city);
   return found ? found.areas : [];
 }
+
+export function inferGovernorateFromAddress(address?: string): string {
+  const clean = (address || '').trim();
+  if (!clean) return 'القاهرة';
+  for (const loc of EGYPT_LOCATIONS) {
+    if (clean.includes(loc.city)) return loc.city;
+  }
+  for (const loc of EGYPT_LOCATIONS) {
+    for (const area of loc.areas) {
+      if (area.length >= 4 && clean.includes(area)) return loc.city;
+    }
+  }
+  return 'القاهرة';
+}
+
