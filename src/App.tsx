@@ -1944,6 +1944,7 @@ export default function App() {
   }
 
   async function handleUpdateSupplyStatus(id: string, status: SupplyOrderStatus) {
+    if (authUser?.role !== 'supplier' && authUser?.role !== 'admin') return;
     if (firebaseUser) {
       await updateFirestoreSupplyStatus(id, status);
       return;
@@ -3440,7 +3441,11 @@ export default function App() {
                             }
                           : undefined
                       }
-                      onUpdateSupplyOrderStatus={handleUpdateSupplyStatus}
+                      onUpdateSupplyOrderStatus={
+                        authUser?.role === 'supplier' || authUser?.role === 'admin'
+                          ? handleUpdateSupplyStatus
+                          : undefined
+                      }
                     />
                   )}
                   {activeSection === 'maintenance' && allowedSections.includes('maintenance') && (
@@ -3483,6 +3488,9 @@ export default function App() {
                                 (authUser?.role === 'company' && authUser.companyType !== 'lab')
                               ? ['maintenance']
                               : ['supplies', 'maintenance', 'labs']
+                      }
+                      canUpdateSupplyStatus={
+                        authUser?.role === 'supplier' || authUser?.role === 'admin'
                       }
                       onUpdateSupplyStatus={handleUpdateSupplyStatus}
                       onUpdateMaintenanceStatus={handleUpdateMaintenanceStatus}

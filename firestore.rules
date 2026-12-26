@@ -1207,17 +1207,14 @@ service cloud.firestore {
         && isValidId(orderId)
         && isValidSupplyOrder(incoming())
         && (isAdmin() || (
-          existing().status != 'تم التسليم'
+          isApprovedSupplierOrAdmin()
+          && existing().status != 'تم التسليم'
           && existing().status != 'ملغي'
+          && 'supplierOwnerId' in existing()
+          && isOwner(existing().supplierOwnerId)
           && (
-            (isClinicMember(existing().ownerId)
-              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
-            ('supplierOwnerId' in existing()
-              && isOwner(existing().supplierOwnerId)
-              && (
-                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
-                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'confirmedAt', 'updatedAt'])
-              ))
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'confirmedAt', 'updatedAt'])
           )
         ))
         && incoming().id == existing().id

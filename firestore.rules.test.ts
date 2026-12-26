@@ -305,5 +305,13 @@ export const DIRTY_DOZEN_CASES: RuleTestCase[] = [
     payload: { status: 'مؤكد' },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    name: '32. Ordering doctor attempting to change supply order status',
+    operation: 'update',
+    path: 'supplyOrders/ord-target',
+    auth: { uid: 'doctorUid', email: 'doc@example.com', email_verified: true },
+    payload: { status: 'تم التسليم' },
+    expected: 'PERMISSION_DENIED',
+  },
 ];
 

@@ -17,6 +17,7 @@ interface RequestsTrackerProps {
   labOrders: LabOrder[];
   initialTab?: RequestsTab;
   allowedTabs?: RequestsTab[];
+  canUpdateSupplyStatus?: boolean;
   onUpdateSupplyStatus: (id: string, status: SupplyOrderStatus) => Promise<void>;
   onUpdateMaintenanceStatus: (id: string, status: MaintenanceStatus) => Promise<void>;
   onUpdateLabStatus: (id: string, status: LabOrderStatus) => Promise<void>;
@@ -30,6 +31,7 @@ export function RequestsTracker({
   labOrders,
   initialTab = 'supplies',
   allowedTabs = ALL_REQUEST_TABS,
+  canUpdateSupplyStatus = false,
   onUpdateSupplyStatus,
   onUpdateMaintenanceStatus,
   onUpdateLabStatus,
@@ -90,6 +92,11 @@ export function RequestsTracker({
       {/* Supply Orders Table */}
       {activeTab === 'supplies' && (
         <div className="clinical-surface overflow-hidden rounded-2xl">
+          {!canUpdateSupplyStatus && supplyOrders.length > 0 && (
+            <div className="border-b border-slate-200/80 bg-slate-50/60 px-4 py-2.5 text-xs text-slate-600">
+              يتم تحديث حالة طلبات الخامات من قِبل شركة الخامات فقط.
+            </div>
+          )}
           {supplyOrders.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-500">
               لا توجد طلبات توريد حالياً.
@@ -103,7 +110,9 @@ export function RequestsTracker({
                     <th className="px-4 py-3.5 whitespace-nowrap">الأصناف</th>
                     <th className="px-4 py-3.5 whitespace-nowrap">الإجمالي</th>
                     <th className="px-4 py-3.5 whitespace-nowrap">الحالة</th>
-                    <th className="px-4 py-3.5 whitespace-nowrap">تحديث</th>
+                    {canUpdateSupplyStatus && (
+                      <th className="px-4 py-3.5 whitespace-nowrap">تحديث</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -126,34 +135,36 @@ export function RequestsTracker({
                       <td className="px-4 py-3.5 whitespace-nowrap">
                         <StatusText status={order.status} />
                       </td>
-                      <td className="px-4 py-3.5 whitespace-nowrap">
-                        <div className="flex items-center gap-2">
-                          {order.status === 'جديد' && (
-                            <button
-                              type="button"
-                              onClick={() => void onUpdateSupplyStatus(order.id, 'مؤكد')}
-                              className="rounded-lg bg-blue-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
+                      {canUpdateSupplyStatus && (
+                        <td className="px-4 py-3.5 whitespace-nowrap">
+                          <div className="flex items-center gap-2">
+                            {order.status === 'جديد' && (
+                              <button
+                                type="button"
+                                onClick={() => void onUpdateSupplyStatus(order.id, 'مؤكد')}
+                                className="rounded-lg bg-blue-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
+                              >
+                                تأكيد الطلب
+                              </button>
+                            )}
+                            <select
+                              value={order.status}
+                              onChange={(e) =>
+                                onUpdateSupplyStatus(order.id, e.target.value as SupplyOrderStatus)
+                              }
+                              aria-label={`تحديث حالة طلب ${order.id}`}
+                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-blue-600"
                             >
-                              تأكيد الطلب
-                            </button>
-                          )}
-                          <select
-                            value={order.status}
-                            onChange={(e) =>
-                              onUpdateSupplyStatus(order.id, e.target.value as SupplyOrderStatus)
-                            }
-                            aria-label={`تحديث حالة طلب ${order.id}`}
-                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-blue-600"
-                          >
-                            <option value="جديد">جديد</option>
-                            <option value="مؤكد">مؤكد</option>
-                            <option value="قيد التجهيز">قيد التجهيز</option>
-                            <option value="في الطريق">في الطريق</option>
-                            <option value="تم التسليم">تم التسليم</option>
-                            <option value="ملغي">ملغي</option>
-                          </select>
-                        </div>
-                      </td>
+                              <option value="جديد">جديد</option>
+                              <option value="مؤكد">مؤكد</option>
+                              <option value="قيد التجهيز">قيد التجهيز</option>
+                              <option value="في الطريق">في الطريق</option>
+                              <option value="تم التسليم">تم التسليم</option>
+                              <option value="ملغي">ملغي</option>
+                            </select>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>

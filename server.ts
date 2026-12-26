@@ -944,9 +944,11 @@ const app = express();
       return;
     }
     const existing = db.supplyOrders[idx];
-    const isOwner = Boolean(existing.ownerId && existing.ownerId === authUser.id);
-    if (authUser.role !== 'supplier' && !isOwner) {
-      res.status(403).json({ error: 'غير مصرح لك بتحديث هذا الطلب.' });
+    const isTargetSupplier =
+      authUser.role === 'supplier' &&
+      (!existing.supplierOwnerId || existing.supplierOwnerId === authUser.id);
+    if (authUser.role !== 'admin' && !isTargetSupplier) {
+      res.status(403).json({ error: 'تحديد حالة طلب الخامات مسموح لشركة الخامات فقط.' });
       return;
     }
     const body = req.body as { status?: SupplyOrderStatus };
