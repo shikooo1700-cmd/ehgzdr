@@ -11,6 +11,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   startAfter,
@@ -1626,6 +1627,12 @@ function sanitizeSupplyCatalog(items: SupplyProduct[]): SupplyProduct[] {
   if (!Array.isArray(items)) return [];
   return items.slice(0, 50).map((item, idx) => {
     const cleanImg = sanitizeProductImageUrl(item.imageUrl);
+    const hasStockQty =
+      typeof item.stockQty === 'number' && Number.isFinite(item.stockQty) && item.stockQty >= 0;
+    const hasThreshold =
+      typeof item.lowStockThreshold === 'number' &&
+      Number.isFinite(item.lowStockThreshold) &&
+      item.lowStockThreshold >= 0;
     const product: SupplyProduct = {
       id: sanitizeId(item.id || `prod-${Date.now()}-${idx}`),
       name: clip(item.name, 120, 'منتج خامات'),
@@ -1635,6 +1642,12 @@ function sanitizeSupplyCatalog(items: SupplyProduct[]): SupplyProduct[] {
       price: Math.max(0, Math.min(10000000, Number(item.price) || 0)),
       inStock: Boolean(item.inStock),
     };
+    if (hasStockQty) {
+      product.stockQty = Math.floor(Math.min(1000000, item.stockQty as number));
+    }
+    if (hasThreshold) {
+      product.lowStockThreshold = Math.floor(Math.min(10000, item.lowStockThreshold as number));
+    }
     if (cleanImg) {
       product.imageUrl = cleanImg;
     }
@@ -1813,6 +1826,8 @@ function mapDocToSupplyOrder(d: QueryDocumentSnapshot<DocumentData>): SupplyOrde
     deliveryAddress: String(data.deliveryAddress || ''),
     notes: typeof data.notes === 'string' ? data.notes : undefined,
     confirmedAt: typeof data.confirmedAt === 'string' ? data.confirmedAt : undefined,
+    stockDeducted: data.stockDeducted === true ? true : undefined,
+    stockRestoredAt: typeof data.stockRestoredAt === 'string' ? data.stockRestoredAt : undefined,
     createdAt: toIsoTimestamp(data.createdAt),
   };
 }
@@ -3052,20 +3067,120 @@ export async function createFirestoreSupplyOrder(
   }
 }
 
+const INSUFFICIENT_STOCK_ERROR_CODE = 'INSUFFICIENT_STOCK';
+
 export async function updateFirestoreSupplyStatus(
   id: string,
   status: SupplyOrderStatus
 ): Promise<void> {
-  const payload: Record<string, unknown> = {
-    status,
-    updatedAt: serverTimestamp(),
-  };
-  if (status === 'مؤكد') {
-    payload.confirmedAt = new Date().toISOString();
-  }
+  const orderRef = doc(db, 'supplyOrders', id);
+  const isFulfillmentStatus =
+    status === 'مؤكد' ||
+    status === 'قيد التجهيز' ||
+    status === 'في الطريق' ||
+    status === 'تم التسليم';
+
   try {
-    await updateDoc(doc(db, 'supplyOrders', id), payload);
+    await runTransaction(db, async (tx) => {
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists()) {
+        const notFound = new Error('الطلب غير موجود.') as Error & { code?: string };
+        notFound.code = INSUFFICIENT_STOCK_ERROR_CODE;
+        throw notFound;
+      }
+
+      const orderData = orderSnap.data();
+      const supplierId = typeof orderData.supplierId === 'string' ? orderData.supplierId : '';
+      const orderItems = Array.isArray(orderData.items)
+        ? (orderData.items as SupplyOrderItem[])
+        : [];
+      const alreadyDeducted = orderData.stockDeducted === true;
+      const alreadyRestored = typeof orderData.stockRestoredAt === 'string' && Boolean(orderData.stockRestoredAt);
+
+      const needSupplierForDeduct = isFulfillmentStatus && !alreadyDeducted && Boolean(supplierId);
+      const needSupplierForRestore =
+        status === 'ملغي' && alreadyDeducted && !alreadyRestored && Boolean(supplierId);
+
+      let supplierRef = null;
+      let nextCatalog: SupplyProduct[] | null = null;
+      let touchedTrackedItem = false;
+
+      if (needSupplierForDeduct || needSupplierForRestore) {
+        supplierRef = doc(db, 'suppliers', supplierId);
+        const supplierSnap = await tx.get(supplierRef);
+        if (supplierSnap.exists()) {
+          const supplierData = supplierSnap.data();
+          const currentCatalog = sanitizeSupplyCatalog(
+            Array.isArray(supplierData.catalog) ? (supplierData.catalog as SupplyProduct[]) : []
+          );
+          const qtyByProductId = new Map<string, number>();
+          const nameByProductId = new Map<string, string>();
+          for (const item of orderItems) {
+            if (!item || !item.productId) continue;
+            qtyByProductId.set(item.productId, (qtyByProductId.get(item.productId) || 0) + Math.max(0, Number(item.qty) || 0));
+            if (item.name) nameByProductId.set(item.productId, item.name);
+          }
+
+          if (needSupplierForDeduct) {
+            nextCatalog = currentCatalog.map((prod) => {
+              const reqQty = qtyByProductId.get(prod.id);
+              if (!reqQty || typeof prod.stockQty !== 'number') return prod;
+              if (prod.stockQty < reqQty) {
+                const err = new Error(
+                  `المخزون غير كافٍ للصنف «${nameByProductId.get(prod.id) || prod.name}» (المتاح: ${prod.stockQty}، المطلوب: ${reqQty}).`
+                ) as Error & { code?: string };
+                err.code = INSUFFICIENT_STOCK_ERROR_CODE;
+                throw err;
+              }
+              touchedTrackedItem = true;
+              const updatedQty = prod.stockQty - reqQty;
+              return {
+                ...prod,
+                stockQty: updatedQty,
+                inStock: updatedQty > 0,
+              };
+            });
+          } else if (needSupplierForRestore) {
+            nextCatalog = currentCatalog.map((prod) => {
+              const reqQty = qtyByProductId.get(prod.id);
+              if (!reqQty || typeof prod.stockQty !== 'number') return prod;
+              touchedTrackedItem = true;
+              const updatedQty = Math.min(1000000, prod.stockQty + reqQty);
+              return {
+                ...prod,
+                stockQty: updatedQty,
+                inStock: updatedQty > 0,
+              };
+            });
+          }
+        }
+      }
+
+      const orderPayload: Record<string, unknown> = {
+        status,
+        updatedAt: serverTimestamp(),
+      };
+      if (status === 'مؤكد' && !orderData.confirmedAt) {
+        orderPayload.confirmedAt = new Date().toISOString();
+      }
+      if (touchedTrackedItem && supplierRef && nextCatalog) {
+        tx.update(supplierRef, {
+          catalog: sanitizeSupplyCatalog(nextCatalog),
+          updatedAt: serverTimestamp(),
+        });
+        if (needSupplierForDeduct) {
+          orderPayload.stockDeducted = true;
+        } else if (needSupplierForRestore) {
+          orderPayload.stockRestoredAt = new Date().toISOString();
+        }
+      }
+
+      tx.update(orderRef, orderPayload);
+    });
   } catch (err) {
+    if (err && typeof err === 'object' && 'code' in err && (err as { code?: string }).code === INSUFFICIENT_STOCK_ERROR_CODE) {
+      throw err;
+    }
     handleFirestoreError(err, OperationType.UPDATE, `supplyOrders/${id}`);
   }
 }

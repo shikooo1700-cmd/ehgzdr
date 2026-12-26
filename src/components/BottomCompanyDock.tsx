@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import {
   BarChart3,
   Bell,
+  Boxes,
   ClipboardList,
   Clock,
   FlaskConical,
@@ -17,9 +18,10 @@ interface BottomCompanyDockProps {
   workspace: WorkspaceData;
   currentUser: AuthUser;
   activeSection: NavSection;
-  supplierView?: 'catalog' | 'analytics';
+  supplierView?: 'catalog' | 'inventory' | 'analytics';
   onNavigate: (section: NavSection) => void;
   onOpenNewOrders: (tab: RequestsTab) => void;
+  onOpenSupplierInventory?: () => void;
   onOpenSupplierAnalytics: () => void;
   onOpenAccountSettings: () => void;
   onOpenSupport?: () => void;
@@ -32,6 +34,7 @@ export function BottomCompanyDock({
   supplierView = 'catalog',
   onNavigate,
   onOpenNewOrders,
+  onOpenSupplierInventory,
   onOpenSupplierAnalytics,
   onOpenAccountSettings,
   onOpenSupport,
@@ -55,10 +58,20 @@ export function BottomCompanyDock({
         matchingOrders.length > 0 || ownSupplier ? matchingOrders : workspace.supplyOrders;
       const newOrdersCount = scopedOrders.filter((o) => o.status === 'جديد').length;
 
+      const ownCatalog = ownSupplier?.catalog ?? [];
+      const lowStockCount = ownCatalog.filter((p) => {
+        if (typeof p.stockQty === 'number') {
+          const thr = typeof p.lowStockThreshold === 'number' ? p.lowStockThreshold : 5;
+          return p.stockQty <= thr;
+        }
+        return !p.inStock;
+      }).length;
+
       return {
-        catalogCount: ownSupplier?.catalog.filter((p) => p.inStock).length ?? 0,
+        catalogCount: ownCatalog.filter((p) => p.inStock).length,
         totalOrdersCount: scopedOrders.length,
         newOrdersCount,
+        lowStockCount,
         activeProgressCount: 0,
         defaultRequestsTab: 'supplies' as RequestsTab,
       };
@@ -118,13 +131,16 @@ export function BottomCompanyDock({
           onClick: () => onNavigate('suppliers'),
         },
         {
-          id: 'supplier-analytics',
-          title: 'إحصائيات الأرباح',
-          subtitle: 'المبيعات الشهرية',
-          icon: BarChart3,
-          active: activeSection === 'suppliers' && supplierView === 'analytics',
-          badgeCount: 0,
-          onClick: onOpenSupplierAnalytics,
+          id: 'supplier-inventory',
+          title: 'المخزون',
+          subtitle:
+            (metrics.lowStockCount ?? 0) > 0
+              ? `${metrics.lowStockCount} تنبيه نقص`
+              : 'مربوط بالطلبات',
+          icon: Boxes,
+          active: activeSection === 'suppliers' && supplierView === 'inventory',
+          badgeCount: metrics.lowStockCount ?? 0,
+          onClick: () => onOpenSupplierInventory?.(),
         },
       ]
     : isLab
@@ -186,12 +202,12 @@ export function BottomCompanyDock({
           onClick: () => onOpenNewOrders('supplies'),
         },
         {
-          id: 'account-settings',
-          title: 'إعدادات الحساب',
-          subtitle: currentUser.entityName || currentUser.fullName,
-          icon: UserCheck,
-          active: false,
-          onClick: onOpenAccountSettings,
+          id: 'supplier-analytics',
+          title: 'إحصائيات الأرباح',
+          subtitle: 'المبيعات الشهرية',
+          icon: BarChart3,
+          active: activeSection === 'suppliers' && supplierView === 'analytics',
+          onClick: onOpenSupplierAnalytics,
         },
       ]
     : [

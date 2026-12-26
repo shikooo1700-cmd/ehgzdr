@@ -437,7 +437,7 @@ service cloud.firestore {
           'id', 'ownerId', 'customerName', 'customerPhone',
           'supplierId', 'supplierOwnerId', 'supplierName', 'items',
           'totalAmount', 'status', 'deliveryAddress', 'notes', 'confirmedAt',
-          'createdAt', 'updatedAt'
+          'stockDeducted', 'stockRestoredAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.ownerId)
@@ -453,6 +453,8 @@ service cloud.firestore {
         && data.deliveryAddress is string && data.deliveryAddress.size() >= 2 && data.deliveryAddress.size() <= 240
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 800))
         && (!('confirmedAt' in data) || (data.confirmedAt is string && data.confirmedAt.size() <= 64))
+        && (!('stockDeducted' in data) || data.stockDeducted is bool)
+        && (!('stockRestoredAt' in data) || (data.stockRestoredAt is string && data.stockRestoredAt.size() <= 64))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1214,7 +1216,10 @@ service cloud.firestore {
           && isOwner(existing().supplierOwnerId)
           && (
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'confirmedAt', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'confirmedAt', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'stockDeducted', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'confirmedAt', 'stockDeducted', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'stockRestoredAt', 'updatedAt'])
           )
         ))
         && incoming().id == existing().id

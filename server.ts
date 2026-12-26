@@ -908,6 +908,20 @@ const app = express();
       return;
     }
 
+    const supplierIdx = db.suppliers.findIndex((s) => s.id === body.supplierId);
+    if (supplierIdx !== -1) {
+      const catalog = db.suppliers[supplierIdx].catalog || [];
+      for (const item of body.items) {
+        const prod = catalog.find((p) => p.id === item.productId);
+        if (prod && typeof prod.stockQty === 'number' && Number(item.qty) > prod.stockQty) {
+          res.status(409).json({
+            error: `الكمية المطلوبة من «${prod.name}» تتجاوز المتاح بالمخزون (${prod.stockQty}).`,
+          });
+          return;
+        }
+      }
+    }
+
     const totalAmount = body.items.reduce((sum, item) => sum + Number(item.price) * Number(item.qty), 0);
     const newOrder: SupplyOrder = {
       id: `ord-${Date.now()}`,
@@ -953,6 +967,47 @@ const app = express();
     }
     const body = req.body as { status?: SupplyOrderStatus };
     if (body.status) {
+      const isFulfillment =
+        body.status === 'مؤكد' ||
+        body.status === 'قيد التجهيز' ||
+        body.status === 'في الطريق' ||
+        body.status === 'تم التسليم';
+      const supplierIdx = db.suppliers.findIndex((s) => s.id === existing.supplierId);
+
+      if (supplierIdx !== -1) {
+        const catalog = db.suppliers[supplierIdx].catalog || [];
+        if (isFulfillment && !existing.stockDeducted) {
+          for (const item of existing.items) {
+            const prod = catalog.find((p) => p.id === item.productId);
+            if (prod && typeof prod.stockQty === 'number' && prod.stockQty < item.qty) {
+              res.status(409).json({
+                error: `المخزون غير كافٍ للصنف «${item.name}» (المتاح: ${prod.stockQty}، المطلوب: ${item.qty}).`,
+              });
+              return;
+            }
+          }
+          let touched = false;
+          db.suppliers[supplierIdx].catalog = catalog.map((prod) => {
+            const match = existing.items.find((it) => it.productId === prod.id);
+            if (!match || typeof prod.stockQty !== 'number') return prod;
+            touched = true;
+            const nextQty = Math.max(0, prod.stockQty - match.qty);
+            return { ...prod, stockQty: nextQty, inStock: nextQty > 0 };
+          });
+          if (touched) db.supplyOrders[idx].stockDeducted = true;
+        } else if (body.status === 'ملغي' && existing.stockDeducted && !existing.stockRestoredAt) {
+          let touched = false;
+          db.suppliers[supplierIdx].catalog = catalog.map((prod) => {
+            const match = existing.items.find((it) => it.productId === prod.id);
+            if (!match || typeof prod.stockQty !== 'number') return prod;
+            touched = true;
+            const nextQty = prod.stockQty + match.qty;
+            return { ...prod, stockQty: nextQty, inStock: nextQty > 0 };
+          });
+          if (touched) db.supplyOrders[idx].stockRestoredAt = new Date().toISOString();
+        }
+      }
+
       db.supplyOrders[idx].status = body.status;
       if (body.status === 'مؤكد' && !db.supplyOrders[idx].confirmedAt) {
         db.supplyOrders[idx].confirmedAt = new Date().toISOString();

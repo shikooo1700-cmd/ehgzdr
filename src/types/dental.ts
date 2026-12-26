@@ -26,6 +26,8 @@ export interface SupplyProduct {
   unit: string;
   price: number;
   inStock: boolean;
+  stockQty?: number;
+  lowStockThreshold?: number;
   imageUrl?: string;
 }
 
@@ -226,6 +228,8 @@ export interface SupplyOrder {
   deliveryAddress: string;
   notes?: string;
   confirmedAt?: string;
+  stockDeducted?: boolean;
+  stockRestoredAt?: string;
   createdAt: string;
 }
 

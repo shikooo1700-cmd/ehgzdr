@@ -52,6 +52,7 @@ import {
   ServiceReviewsModal,
   type ReviewModalTarget,
 } from './ServiceReviewsModal.tsx';
+import { SupplierInventoryPanel } from './SupplierInventoryPanel.tsx';
 import { SupplierSalesAnalytics } from './SupplierSalesAnalytics.tsx';
 
 type ClinicCompanyCategory = 'all' | 'supplies' | 'labs' | 'maintenance';
@@ -309,8 +310,8 @@ interface SuppliersDirectoryProps {
   currentUserId?: string;
   canReview?: boolean;
   supplyOrders?: SupplyOrder[];
-  supplierView?: 'catalog' | 'analytics';
-  onChangeSupplierView?: (view: 'catalog' | 'analytics') => void;
+  supplierView?: 'catalog' | 'inventory' | 'analytics';
+  onChangeSupplierView?: (view: 'catalog' | 'inventory' | 'analytics') => void;
   alerts?: ClinicAlertItem[];
   hasDismissedAlerts?: boolean;
   onDismissAlert?: (id: string) => void;
@@ -502,12 +503,15 @@ export function SuppliersDirectory({
   const [prodCategory, setProdCategory] = useState(PRODUCT_CATEGORIES[0]);
   const [prodUnit, setProdUnit] = useState('');
   const [prodPrice, setProdPrice] = useState('');
+  const [prodStockQty, setProdStockQty] = useState('');
+  const [prodLowStockThreshold, setProdLowStockThreshold] = useState('5');
   const [prodInStock, setProdInStock] = useState(true);
   const [prodImageUrl, setProdImageUrl] = useState('preset:sup-1');
   const [uploadingImage, setUploadingImage] = useState(false);
   const [savingCatalog, setSavingCatalog] = useState(false);
   const [catalogNotice, setCatalogNotice] = useState('');
   const [catalogError, setCatalogError] = useState('');
+  const [cartNotice, setCartNotice] = useState('');
 
   const syncedOwnerRef = useRef<string | null>(null);
   useEffect(() => {
@@ -857,6 +861,8 @@ export function SuppliersDirectory({
     setProdCategory(PRODUCT_CATEGORIES[0]);
     setProdUnit('');
     setProdPrice('');
+    setProdStockQty('');
+    setProdLowStockThreshold('5');
     setProdInStock(true);
     setProdImageUrl('preset:sup-1');
     if (fileInputRef.current) {
@@ -874,6 +880,10 @@ export function SuppliersDirectory({
     setProdCategory(product.category || PRODUCT_CATEGORIES[0]);
     setProdUnit(product.unit);
     setProdPrice(String(product.price));
+    setProdStockQty(typeof product.stockQty === 'number' ? String(product.stockQty) : '');
+    setProdLowStockThreshold(
+      typeof product.lowStockThreshold === 'number' ? String(product.lowStockThreshold) : '5'
+    );
     setProdInStock(product.inStock);
     setProdImageUrl(product.imageUrl || 'preset:sup-1');
     window.setTimeout(() => {
@@ -940,6 +950,12 @@ export function SuppliersDirectory({
     }
 
     const cleanImg = prodImageUrl.trim();
+    const rawStockDigits = prodStockQty.replace(/[^0-9]/g, '');
+    const parsedStockQty = rawStockDigits ? Math.min(1000000, parseInt(rawStockDigits, 10) || 0) : undefined;
+    const rawThresholdDigits = prodLowStockThreshold.replace(/[^0-9]/g, '');
+    const parsedThreshold = rawThresholdDigits
+      ? Math.min(10000, parseInt(rawThresholdDigits, 10) || 0)
+      : undefined;
     const nextItem: SupplyProduct = {
       id: editingProductId || `prod-${Date.now()}`,
       name: cleanName,
@@ -947,7 +963,9 @@ export function SuppliersDirectory({
       category: prodCategory.trim() || 'خامات ومستلزمات عامة',
       unit: prodUnit.trim() || 'عبوة',
       price: Math.round(numericPrice * 100) / 100,
-      inStock: prodInStock,
+      inStock: parsedStockQty !== undefined ? parsedStockQty > 0 && prodInStock : prodInStock,
+      ...(parsedStockQty !== undefined ? { stockQty: parsedStockQty } : {}),
+      ...(parsedThreshold !== undefined ? { lowStockThreshold: parsedThreshold } : {}),
       ...(cleanImg && !cleanImg.startsWith('data:') ? { imageUrl: cleanImg.slice(0, 400) } : {}),
     };
 
@@ -1037,8 +1055,11 @@ export function SuppliersDirectory({
   }
 
   function addToCart(supplier: SupplierCompany, product: SupplyProduct) {
-    if (!product.inStock) return;
+    const outOfStock =
+      !product.inStock || (typeof product.stockQty === 'number' && product.stockQty <= 0);
+    if (outOfStock) return;
     setOrderSuccess('');
+    setCartNotice('');
     if (cartSupplierId && cartSupplierId !== supplier.id) {
       setCartSupplierId(supplier.id);
       setCartItems([
@@ -1057,6 +1078,10 @@ export function SuppliersDirectory({
     setCartItems((prev) => {
       const existing = prev.find((i) => i.productId === product.id);
       if (existing) {
+        if (typeof product.stockQty === 'number' && existing.qty >= product.stockQty) {
+          setCartNotice(`الحد الأقصى المتاح بالمخزون لصنف «${product.name}» هو ${product.stockQty}.`);
+          return prev;
+        }
         return prev.map((i) => (i.productId === product.id ? { ...i, qty: i.qty + 1 } : i));
       }
       return [
@@ -1073,9 +1098,21 @@ export function SuppliersDirectory({
   }
 
   function updateQty(productId: string, delta: number) {
+    setCartNotice('');
     setCartItems((prev) =>
       prev
-        .map((i) => (i.productId === productId ? { ...i, qty: i.qty + delta } : i))
+        .map((i) => {
+          if (i.productId !== productId) return i;
+          const nextQty = i.qty + delta;
+          if (delta > 0 && cartSupplier) {
+            const prod = cartSupplier.catalog.find((p) => p.id === productId);
+            if (prod && typeof prod.stockQty === 'number' && nextQty > prod.stockQty) {
+              setCartNotice(`الحد الأقصى المتاح بالمخزون لصنف «${prod.name}» هو ${prod.stockQty}.`);
+              return i;
+            }
+          }
+          return { ...i, qty: nextQty };
+        })
         .filter((i) => i.qty > 0)
     );
   }
@@ -1457,6 +1494,19 @@ export function SuppliersDirectory({
         </div>
       ) : (
         <>
+          {/* Supplier Owner Inventory View */}
+          {isSupplierOwner && supplierView === 'inventory' && onSaveSupplierCompany && (
+            <SupplierInventoryPanel
+              supplier={ownSupplier}
+              catalog={ownerCatalog}
+              orders={incomingOrders}
+              onSaveCatalog={async (nextCatalog) => {
+                await onSaveSupplierCompany(buildCompanyPayload(nextCatalog));
+              }}
+              onJumpToCatalog={() => onChangeSupplierView?.('catalog')}
+            />
+          )}
+
           {/* Supplier Owner Analytics View (shown only when explicitly selected) */}
           {isSupplierOwner && supplierView === 'analytics' && (
             <div className="space-y-4">
@@ -1634,6 +1684,40 @@ export function SuppliersDirectory({
                       value={prodPrice}
                       onChange={(e) => setProdPrice(sanitizeDecimalInput(e.target.value))}
                       placeholder="450"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      كمية المخزون
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      dir="ltr"
+                      autoComplete="off"
+                      value={prodStockQty}
+                      onChange={(e) => setProdStockQty(e.target.value.replace(/[^0-9]/g, ''))}
+                      placeholder="مثال: 50"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      حد تنبيه النقص
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      dir="ltr"
+                      autoComplete="off"
+                      value={prodLowStockThreshold}
+                      onChange={(e) =>
+                        setProdLowStockThreshold(e.target.value.replace(/[^0-9]/g, ''))
+                      }
+                      placeholder="5"
                       className="w-full rounded-xl border border-slate-300 px-3 py-2 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
                     />
                   </div>
@@ -1888,12 +1972,27 @@ export function SuppliersDirectory({
                               )}
                             </div>
 
-                            <p className="font-mono text-sm font-extrabold tabular-nums text-blue-800 sm:text-base">
-                              {product.price.toLocaleString('en-US')}{' '}
-                              <span className="font-sans text-xs font-semibold text-blue-700">
-                                ج.م
-                              </span>
-                            </p>
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="font-mono text-sm font-extrabold tabular-nums text-blue-800 sm:text-base">
+                                {product.price.toLocaleString('en-US')}{' '}
+                                <span className="font-sans text-xs font-semibold text-blue-700">
+                                  ج.م
+                                </span>
+                              </p>
+                              {typeof product.stockQty === 'number' && (
+                                <span
+                                  className={`font-mono text-[11px] font-bold tabular-nums ${
+                                    product.stockQty <= 0
+                                      ? 'text-rose-700'
+                                      : product.stockQty <= (product.lowStockThreshold ?? 5)
+                                        ? 'text-amber-700'
+                                        : 'text-slate-500'
+                                  }`}
+                                >
+                                  المخزون: {product.stockQty}
+                                </span>
+                              )}
+                            </div>
 
                             <div className="mt-auto space-y-2 pt-1">
                               {!product.inStock ? (
@@ -2373,21 +2472,44 @@ export function SuppliersDirectory({
                                                     )}
                                                   </div>
 
-                                                  <p className="font-mono text-sm font-extrabold tabular-nums text-blue-800 sm:text-base">
-                                                    {product.price.toLocaleString('en-US')}{' '}
-                                                    <span className="font-sans text-xs font-semibold text-blue-700">
-                                                      ج.م
-                                                    </span>
-                                                  </p>
+                                                  <div className="flex items-center justify-between gap-2">
+                                                    <p className="font-mono text-sm font-extrabold tabular-nums text-blue-800 sm:text-base">
+                                                      {product.price.toLocaleString('en-US')}{' '}
+                                                      <span className="font-sans text-xs font-semibold text-blue-700">
+                                                        ج.م
+                                                      </span>
+                                                    </p>
+                                                    {typeof product.stockQty === 'number' && (
+                                                      <span
+                                                        className={`font-mono text-[11px] font-bold tabular-nums ${
+                                                          product.stockQty <= 0
+                                                            ? 'text-rose-700'
+                                                            : product.stockQty <=
+                                                                (product.lowStockThreshold ?? 5)
+                                                              ? 'text-amber-700'
+                                                              : 'text-slate-500'
+                                                        }`}
+                                                      >
+                                                        {product.stockQty <= 0
+                                                          ? 'نفدت الكمية'
+                                                          : `متاح: ${product.stockQty}`}
+                                                      </span>
+                                                    )}
+                                                  </div>
 
                                                   <div className="mt-auto pt-1">
-                                                    {!product.inStock ? (
+                                                    {!product.inStock ||
+                                                    (typeof product.stockQty === 'number' &&
+                                                      product.stockQty <= 0) ? (
                                                       <button
                                                         type="button"
                                                         disabled
                                                         className="flex w-full items-center justify-center rounded-xl bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-400"
                                                       >
-                                                        غير متوفر
+                                                        {typeof product.stockQty === 'number' &&
+                                                        product.stockQty <= 0
+                                                          ? 'نفدت الكمية'
+                                                          : 'غير متوفر'}
                                                       </button>
                                                     ) : inCart ? (
                                                       <div className="flex w-full items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-1.5 py-1">
@@ -2488,6 +2610,12 @@ export function SuppliersDirectory({
                       {cartTotal.toLocaleString('en-US')} ج.م
                     </span>
                   </div>
+
+                  {cartNotice && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">
+                      {cartNotice}
+                    </div>
+                  )}
 
                   <div className="space-y-2.5">
                     <input

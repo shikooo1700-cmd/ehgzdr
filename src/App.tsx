@@ -3,6 +3,7 @@ import {
   Archive,
   BarChart3,
   Bell,
+  Boxes,
   CalendarClock,
   CheckCircle2,
   ClipboardList,
@@ -315,7 +316,7 @@ const SECTION_TITLES: Record<NavSection, string> = {
 
 export default function App() {
   const [activeSection, setActiveSection] = useState<NavSection>('home');
-  const [supplierView, setSupplierView] = useState<'catalog' | 'analytics'>('catalog');
+  const [supplierView, setSupplierView] = useState<'catalog' | 'inventory' | 'analytics'>('catalog');
   const [selectedPatientKey, setSelectedPatientKey] = useState<string | null>(null);
   const [requestsTab, setRequestsTab] = useState<RequestsTab>('supplies');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -666,6 +667,21 @@ export default function App() {
         o.status === 'جديد' &&
         (o.supplierOwnerId === authUser.id || (ownSup ? o.supplierId === ownSup.id : false))
     ).length;
+  }, [workspace, authUser]);
+
+  const supplierLowStockCount = useMemo(() => {
+    if (!workspace || authUser?.role !== 'supplier') return 0;
+    const ownSup = workspace.suppliers.find(
+      (s) => s.ownerId === authUser.id || s.id === `sup_${authUser.id}`
+    );
+    if (!ownSup) return 0;
+    return ownSup.catalog.filter((p) => {
+      if (typeof p.stockQty === 'number') {
+        const thr = typeof p.lowStockThreshold === 'number' ? p.lowStockThreshold : 5;
+        return p.stockQty <= thr;
+      }
+      return !p.inStock;
+    }).length;
   }, [workspace, authUser]);
 
   const labPendingOrdersCount = useMemo(() => {
@@ -1954,7 +1970,10 @@ export default function App() {
       headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
       body: JSON.stringify({ status }),
     });
-    if (!res.ok) return;
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errBody.error || 'تعذر تحديث حالة الطلب.');
+    }
     const updated = await res.json();
     setWorkspace((prev) =>
       prev
@@ -2571,6 +2590,27 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => {
+                        setSupplierView('inventory');
+                        handleSelectSection('suppliers');
+                      }}
+                      className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-all duration-150 whitespace-nowrap ${
+                        activeSection === 'suppliers' && supplierView === 'inventory'
+                          ? 'bg-gradient-to-l from-blue-50 to-blue-50/40 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
+                          : 'font-medium text-slate-700 hover:bg-blue-50/70 hover:text-blue-900'
+                      }`}
+                    >
+                      <Boxes className="h-4 w-4 shrink-0 text-blue-700" />
+                      <span>المخزون</span>
+                      {supplierLowStockCount > 0 && (
+                        <span className="mr-auto rounded-md bg-rose-100 px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-rose-800">
+                          {supplierLowStockCount}
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
                         setSupplierView('analytics');
                         handleSelectSection('suppliers');
                       }}
@@ -2894,6 +2934,27 @@ export default function App() {
                           {supplierPendingOrdersCount > 0 && (
                             <span className="mr-auto rounded-md bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-amber-800">
                               {supplierPendingOrdersCount}
+                            </span>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSupplierView('inventory');
+                            handleSelectSection('suppliers');
+                          }}
+                          className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors whitespace-nowrap ${
+                            activeSection === 'suppliers' && supplierView === 'inventory'
+                              ? 'bg-blue-50 font-semibold text-blue-900 ring-1 ring-inset ring-blue-600/20'
+                              : 'font-medium text-slate-700 hover:bg-blue-50/70 hover:text-blue-900'
+                          }`}
+                        >
+                          <Boxes className="h-4 w-4 shrink-0 text-blue-700" />
+                          <span>المخزون</span>
+                          {supplierLowStockCount > 0 && (
+                            <span className="mr-auto rounded-md bg-rose-100 px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-rose-800">
+                              {supplierLowStockCount}
                             </span>
                           )}
                         </button>
@@ -3477,6 +3538,7 @@ export default function App() {
                       supplyOrders={workspace.supplyOrders}
                       maintenanceTickets={workspace.maintenanceTickets}
                       labOrders={workspace.labOrders}
+                      suppliers={workspace.suppliers}
                       initialTab={requestsTab}
                       allowedTabs={
                         authUser?.role === 'supplier'
@@ -3542,6 +3604,10 @@ export default function App() {
                   onOpenNewOrders={(tab) => {
                     setRequestsTab(tab);
                     handleSelectSection('requests');
+                  }}
+                  onOpenSupplierInventory={() => {
+                    setSupplierView('inventory');
+                    handleSelectSection('suppliers');
                   }}
                   onOpenSupplierAnalytics={() => {
                     setSupplierView('analytics');
