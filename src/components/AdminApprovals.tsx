@@ -201,10 +201,8 @@ export function AdminApprovals({
     }
     const adminOffset = currentAdmin ? 1 : 0;
     return {
-      all: platformCounts
-        ? Math.max(registrations.length, platformCounts.totalUsers - adminOffset)
-        : registrations.length,
-      pending: platformCounts ? Math.max(pending, platformCounts.pendingUsers) : pending,
+      all: registrations.length,
+      pending,
       approved: platformCounts
         ? Math.max(approved, platformCounts.approvedUsers - adminOffset)
         : approved,
@@ -617,7 +615,7 @@ export function AdminApprovals({
                     ? 'ملف أرشيف محفوظ لجميع الأطباء الذين تم حذفهم من المنصة، مع إمكانية تصدير الملف بصيغة CSV أو استعادة أي حساب للمراجعة.'
                     : viewMode === 'directory'
                       ? 'استعراض شامل لجميع الأطباء المسجلين وشركات الصيانة والتوريد والمعامل الفنية على المنصة مع متابعة حالة التفعيل.'
-                      : 'أي حساب جديد يتم تسجيله (طبيب، شركة صيانة، معمل، أو مورد) يظل معلقاً حتى يتم تفعيله بموافقة الأدمن.'}
+                      : 'طلبات فتح الحسابات الرئيسية (مالك عيادة، شركة صيانة، معمل، أو مورد) تخضع لموافقة الأدمن. أما أعضاء فريق العمل (طبيب بالعيادة، تمريض، ريسبشن) فتكفيهم موافقة مدير العيادة فقط دون موافقة الأدمن.'}
               </p>
             </div>
           </div>

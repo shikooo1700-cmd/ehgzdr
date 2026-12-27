@@ -357,6 +357,7 @@ function mapDocToAuthUser(d: QueryDocumentSnapshot<DocumentData>): AuthUser {
     companyType: legacyCompanyType,
     invitedClinicOwnerId,
     invitedClinicName,
+    isClinicStaffSignup: role === 'doctor' && Boolean(data.isClinicStaffSignup),
     fullName: String(data.displayName || 'مستخدم'),
     entityName: String(data.entityName || 'عيادة مسجلة عبر Google'),
     email: '',
@@ -410,6 +411,7 @@ export interface FirestoreApprovalResult {
   clinicStaffApprovalStatus?: ClinicStaffApprovalStatus;
   ownClinicApproved?: boolean;
   ownEntityName?: string;
+  isClinicStaffSignup?: boolean;
   clinicMemberships?: ClinicMembershipSummary[];
   entityName?: string;
   phone?: string;
@@ -432,6 +434,7 @@ export interface EnsureUserProfileOptions {
   companyType?: 'maintenance' | 'lab';
   entityName?: string;
   phone?: string;
+  isClinicStaffSignup?: boolean;
 }
 
 export async function ensureUserProfiles(
@@ -523,6 +526,8 @@ export async function ensureUserProfiles(
   let resolvedInvitedClinicName: string | undefined;
   let resolvedClinicRole: ClinicStaffRole | undefined =
     resolvedRole === 'doctor' ? 'manager' : undefined;
+  let resolvedIsClinicStaffSignup =
+    resolvedRole === 'doctor' && Boolean(opts.isClinicStaffSignup);
   let rejectionReason: string | undefined;
   let workspaceSeeded = isBootstrapAdmin;
 
@@ -548,6 +553,9 @@ export async function ensureUserProfiles(
       }
       if (resolvedRole === 'doctor') {
         payload.clinicRole = 'manager';
+      }
+      if (resolvedRole === 'doctor' && resolvedIsClinicStaffSignup) {
+        payload.isClinicStaffSignup = true;
       }
       if (resolvedRole === 'doctor' && resolvedSpecialty) {
         payload.specialty = resolvedSpecialty;
@@ -638,6 +646,20 @@ export async function ensureUserProfiles(
         data.invitedClinicOwnerId.trim()
           ? data.invitedClinicOwnerId.trim()
           : undefined;
+      if (resolvedRole === 'doctor') {
+        resolvedIsClinicStaffSignup =
+          Boolean(data.isClinicStaffSignup) || Boolean(opts.isClinicStaffSignup);
+        if (
+          resolvedIsClinicStaffSignup &&
+          !data.isClinicStaffSignup &&
+          approvalStatus !== 'approved'
+        ) {
+          await updateDoc(userDocRef, {
+            isClinicStaffSignup: true,
+            updatedAt: serverTimestamp(),
+          }).catch(() => undefined);
+        }
+      }
       resolvedInvitedClinicName =
         resolvedRole === 'doctor' &&
         typeof data.invitedClinicName === 'string' &&
@@ -1011,6 +1033,7 @@ export async function ensureUserProfiles(
     clinicStaffApprovalStatus: resolvedClinicStaffApprovalStatus,
     ownClinicApproved,
     ownEntityName,
+    isClinicStaffSignup: resolvedIsClinicStaffSignup,
     clinicMemberships: Array.from(collectedMembershipsByOwner.values()),
     entityName: resolvedEntityName,
     phone: resolvedPhone,
@@ -1023,6 +1046,19 @@ export async function ensureUserProfiles(
     rejectionReason,
     workspaceSeeded,
   };
+}
+
+function isPlatformAdminQueueCandidate(u: AuthUser): boolean {
+  if (u.role === 'admin') return false;
+  // Clinic staff (doctor/nursing/reception) require clinic manager approval only, never admin approval
+  if (
+    u.role === 'doctor' &&
+    (Boolean(u.invitedClinicOwnerId) || Boolean(u.isClinicStaffSignup)) &&
+    u.approvalStatus !== 'approved'
+  ) {
+    return false;
+  }
+  return true;
 }
 
 export function subscribeFirestoreRegistrations(
@@ -1038,7 +1074,7 @@ export function subscribeFirestoreRegistrations(
     (snap) => {
       const list = snap.docs
         .map(mapDocToAuthUser)
-        .filter((u) => u.role !== 'admin')
+        .filter(isPlatformAdminQueueCandidate)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
       onUpdate(list, {
@@ -1061,7 +1097,9 @@ export async function loadMoreAdminRegistrations(
       limit(ADMIN_PAGE_SIZE)
     );
     const snap = await getDocs(q);
-    const users = snap.docs.map(mapDocToAuthUser).filter((u) => u.role !== 'admin');
+    const users = snap.docs
+      .map(mapDocToAuthUser)
+      .filter(isPlatformAdminQueueCandidate);
     const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
     return {
       users,

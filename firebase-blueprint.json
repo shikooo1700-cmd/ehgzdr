@@ -100,6 +100,10 @@
           "enum": ["manager", "doctor", "nursing", "reception"],
           "description": "Clinic RBAC staff role: manager (owner), doctor, nursing, or reception"
         },
+        "isClinicStaffSignup": {
+          "type": "boolean",
+          "description": "True when a doctor/nursing/reception staff member registers to join an existing clinic (requires clinic manager approval only, not platform admin approval)"
+        },
         "approvalStatus": {
           "type": "string",
           "enum": ["pending", "approved", "rejected"]

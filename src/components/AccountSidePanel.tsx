@@ -53,6 +53,7 @@ export interface GoogleSignInOptions {
   companyType?: 'maintenance' | 'lab';
   entityName?: string;
   phone?: string;
+  isClinicStaffSignup?: boolean;
 }
 
 export interface EmailRegisterOptions {
@@ -66,6 +67,7 @@ export interface EmailRegisterOptions {
   phone: string;
   email: string;
   password: string;
+  isClinicStaffSignup?: boolean;
 }
 
 interface AccountSidePanelProps {
@@ -208,6 +210,7 @@ export function AccountSidePanel({
     initialRole === 'admin' || initialRole === 'company' ? 'doctor' : initialRole
   );
   const [regClinicType, setRegClinicType] = useState<ClinicType>('single');
+  const [regIsClinicStaff, setRegIsClinicStaff] = useState(false);
   const [regSpecialtyChoice, setRegSpecialtyChoice] = useState<string>(MEDICAL_SPECIALTIES[0]);
   const [regCustomSpecialty, setRegCustomSpecialty] = useState('');
   const [regTargetSpecialtyChoice, setRegTargetSpecialtyChoice] = useState<string>(
@@ -306,7 +309,8 @@ export function AccountSidePanel({
     if (!fullName.trim()) {
       return 'يُرجى إدخال الاسم الكامل أولاً.';
     }
-    if (!entityName.trim()) {
+    const isStaffMode = selectedRole === 'doctor' && regIsClinicStaff;
+    if (!isStaffMode && !entityName.trim()) {
       return `يُرجى إدخال ${activeRoleMeta.entityLabel}.`;
     }
     if (selectedRole === 'doctor' && !resolvedRegSpecialty) {
@@ -340,15 +344,20 @@ export function AccountSidePanel({
       setError(validationError);
       return;
     }
+    const isStaffMode = selectedRole === 'doctor' && regIsClinicStaff;
     setSubmitting(true);
     try {
       await onGoogleSignIn({
         role: selectedRole,
         fullName: fullName.trim(),
-        entityName: entityName.trim(),
+        entityName: isStaffMode ? 'عضو فريق عمل بعيادة' : entityName.trim(),
         phone: phone.trim(),
         ...(selectedRole === 'doctor'
-          ? { clinicType: regClinicType, specialty: resolvedRegSpecialty }
+          ? {
+              clinicType: isStaffMode ? 'polyclinic' : regClinicType,
+              specialty: resolvedRegSpecialty,
+              isClinicStaffSignup: isStaffMode,
+            }
           : { targetSpecialty: resolvedRegTargetSpecialty }),
       });
     } catch (err) {
@@ -391,17 +400,22 @@ export function AccountSidePanel({
       setError('يجب أن تتكون كلمة المرور من 6 أحرف على الأقل.');
       return;
     }
+    const isStaffMode = selectedRole === 'doctor' && regIsClinicStaff;
     setSubmitting(true);
     try {
       await onEmailRegister({
         role: selectedRole,
         fullName: fullName.trim(),
-        entityName: entityName.trim(),
+        entityName: isStaffMode ? 'عضو فريق عمل بعيادة' : entityName.trim(),
         phone: phone.trim(),
         email: email.trim(),
         password,
         ...(selectedRole === 'doctor'
-          ? { clinicType: regClinicType, specialty: resolvedRegSpecialty }
+          ? {
+              clinicType: isStaffMode ? 'polyclinic' : regClinicType,
+              specialty: resolvedRegSpecialty,
+              isClinicStaffSignup: isStaffMode,
+            }
           : { targetSpecialty: resolvedRegTargetSpecialty }),
       });
       setPassword('');
@@ -1250,39 +1264,78 @@ export function AccountSidePanel({
 
                   {selectedRole === 'doctor' ? (
                     <div className="space-y-3">
-                      <div className="rounded-lg border border-blue-200/80 bg-blue-50/50 px-3 py-2 text-[11px] leading-relaxed text-blue-950">
-                        <span className="font-bold">للانضمام كعضو عمل (تمريض / ريسبشن / طبيب):</span>{' '}
-                        سجّل ببريدك الإلكتروني الخاص وأكّده؛ ويمكن استخدام نفس البريد في أكثر من عيادة مع تفعيل كل عيادة بعد موافقة مديرها.
-                      </div>
                       <div>
-                        <p className="mb-1.5 text-xs font-semibold text-slate-700">نوع العيادة</p>
+                        <p className="mb-1.5 text-xs font-semibold text-slate-700">
+                          هل تسجّل لفتح عيادة جديدة أم كعضو فريق عمل؟
+                        </p>
                         <div className="grid grid-cols-2 gap-1.5">
                           <button
                             type="button"
-                            onClick={() => setRegClinicType('single')}
-                            className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
-                              regClinicType === 'single'
+                            onClick={() => {
+                              setRegIsClinicStaff(false);
+                              setError('');
+                            }}
+                            className={`rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
+                              !regIsClinicStaff
                                 ? 'border-blue-600 bg-blue-50 text-blue-900'
                                 : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                             }`}
                           >
-                            <Stethoscope className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                            <span>عيادة شخصية</span>
+                            مالك عيادة جديدة
                           </button>
                           <button
                             type="button"
-                            onClick={() => setRegClinicType('polyclinic')}
-                            className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
-                              regClinicType === 'polyclinic'
+                            onClick={() => {
+                              setRegIsClinicStaff(true);
+                              setError('');
+                            }}
+                            className={`rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
+                              regIsClinicStaff
                                 ? 'border-blue-600 bg-blue-50 text-blue-900'
                                 : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                             }`}
                           >
-                            <Building2 className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                            <span>بولي كلينيك</span>
+                            عضو فريق عمل بعيادة
                           </button>
                         </div>
                       </div>
+
+                      {regIsClinicStaff ? (
+                        <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] leading-relaxed text-emerald-950">
+                          <span className="font-bold">لا يشترط موافقة الأدمن:</span>{' '}
+                          يكفي موافقة مدير العيادة فقط على بريدك الإلكتروني (طبيب / تمريض / ريسبشن) لتفعيل الدخول مباشرة، ويمكن استخدام نفس البريد لأكثر من عيادة.
+                        </div>
+                      ) : (
+                        <div>
+                          <p className="mb-1.5 text-xs font-semibold text-slate-700">نوع العيادة</p>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setRegClinicType('single')}
+                              className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
+                                regClinicType === 'single'
+                                  ? 'border-blue-600 bg-blue-50 text-blue-900'
+                                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                              }`}
+                            >
+                              <Stethoscope className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                              <span>عيادة شخصية</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRegClinicType('polyclinic')}
+                              className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
+                                regClinicType === 'polyclinic'
+                                  ? 'border-blue-600 bg-blue-50 text-blue-900'
+                                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                              }`}
+                            >
+                              <Building2 className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                              <span>بولي كلينيك</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       <div>
                         <label
@@ -1365,18 +1418,20 @@ export function AccountSidePanel({
                       />
                     </div>
 
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
-                        {activeRoleMeta.entityLabel}
-                      </label>
-                      <input
-                        type="text"
-                        value={entityName}
-                        onChange={(e) => setEntityName(e.target.value)}
-                        placeholder={activeRoleMeta.entityPlaceholder}
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                      />
-                    </div>
+                    {!(selectedRole === 'doctor' && regIsClinicStaff) && (
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-slate-700">
+                          {activeRoleMeta.entityLabel}
+                        </label>
+                        <input
+                          type="text"
+                          value={entityName}
+                          onChange={(e) => setEntityName(e.target.value)}
+                          placeholder={activeRoleMeta.entityPlaceholder}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                        />
+                      </div>
+                    )}
 
                     <div>
                       <label className="mb-1 block text-xs font-medium text-slate-700">

@@ -651,11 +651,10 @@ export default function App() {
     [allowedSections, isDoctorOrCompanySidebar]
   );
   const pendingRegistrationsCount = useMemo(() => {
-    const localPending = registrations.filter(
+    return registrations.filter(
       (u) => (u.approvalStatus || 'approved') === 'pending'
     ).length;
-    return platformCounts ? Math.max(localPending, platformCounts.pendingUsers) : localPending;
-  }, [registrations, platformCounts]);
+  }, [registrations]);
 
   const allClinicAlerts = useMemo(() => {
     if (!workspace || authUser?.role !== 'doctor') return [];
@@ -1266,7 +1265,9 @@ export default function App() {
                 ? `تم رفض طلب تسجيل هذا الحساب من قِبل الإدارة${
                     approval.rejectionReason ? `: ${approval.rejectionReason}` : '.'
                   }`
-                : 'تم استلام طلب تسجيل حسابك بنجاح، وهو الآن قيد المراجعة وبانتظار موافقة الأدمن. وإذا كنت من فريق العمل (تمريض / ريسبشن / طبيب بالعيادة) فتأكد من إضافة بريدك الإلكتروني وموافقة مدير العيادة أولاً.'
+                : approval.isClinicStaffSignup
+                  ? 'تم التحقق من بريدك الإلكتروني بنجاح. لا يشترط موافقة الأدمن لحسابات فريق العمل (طبيب / تمريض / ريسبشن)؛ يُرجى انتظار إضافة بريدك الإلكتروني وموافقة مدير العيادة لتفعيل الدخول.'
+                  : 'تم استلام طلب تسجيل حسابك بنجاح، وهو الآن قيد المراجعة وبانتظار موافقة الأدمن. وإذا كنت من فريق العمل (تمريض / ريسبشن / طبيب بالعيادة) فلا يشترط موافقة الأدمن — تكفي موافقة مدير العيادة على بريدك الإلكتروني.'
             );
             setAuthPanelOpen(true);
             await loadWorkspace();
@@ -1471,13 +1472,16 @@ export default function App() {
         specialty: options.specialty,
         targetSpecialty: options.targetSpecialty,
         companyType: options.companyType,
+        isClinicStaffSignup: options.isClinicStaffSignup,
       });
       const cred = await createUserWithEmailAndPassword(auth, options.email, options.password);
       await updateProfile(cred.user, { displayName: options.fullName }).catch(() => undefined);
       await sendEmailVerification(cred.user);
       await signOut(auth).catch(() => undefined);
       setAuthNotice(
-        'تم إنشاء حسابك وإرسال رابط تفعيل إلى بريدك الإلكتروني. بعد الضغط على الرابط يمكنك تسجيل الدخول وسيُعرض طلبك على الأدمن للموافقة.'
+        options.isClinicStaffSignup
+          ? 'تم إنشاء حسابك وإرسال رابط تفعيل إلى بريدك الإلكتروني. لا يشترط موافقة الأدمن لحسابات فريق العمل — بعد تفعيل البريد يمكنك الدخول فور موافقة مدير العيادة على بريدك الإلكتروني.'
+          : 'تم إنشاء حسابك وإرسال رابط تفعيل إلى بريدك الإلكتروني. بعد الضغط على الرابط يمكنك تسجيل الدخول وسيُعرض طلبك على الأدمن للموافقة.'
       );
     } catch (err) {
       skipUnverifiedNoticeRef.current = false;

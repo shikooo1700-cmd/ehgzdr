@@ -320,6 +320,7 @@ export interface AuthUser {
   companyType?: 'maintenance' | 'lab';
   invitedClinicOwnerId?: string;
   invitedClinicName?: string;
+  isClinicStaffSignup?: boolean;
   approvalStatus?: AccountApprovalStatus;
   reviewedAt?: string;
   rejectionReason?: string;
