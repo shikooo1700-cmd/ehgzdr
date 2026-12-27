@@ -300,6 +300,17 @@ export type InvitedClinicStaffRole = 'doctor' | 'nursing' | 'reception';
 
 export type ClinicStaffApprovalStatus = 'pending' | 'approved' | 'suspended';
 
+export interface ClinicMemberCustomPermissions {
+  canViewFinancialStats: boolean;
+  canManageExpenses: boolean;
+  canDeleteBookings: boolean;
+  canEditPayments: boolean;
+  canEditClinicalRecords: boolean;
+  canDeletePatientRecords: boolean;
+  canManageSuppliesAndOrders: boolean;
+  canAccessDevelopment: boolean;
+}
+
 export interface AuthUser {
   id: string;
   role: UserRole;
@@ -315,6 +326,7 @@ export interface AuthUser {
   autoConfirmOnlineBookings?: boolean;
   clinicType?: ClinicType;
   clinicRole?: ClinicStaffRole;
+  clinicCustomPermissions?: Partial<ClinicMemberCustomPermissions>;
   specialty?: string;
   targetSpecialty?: string;
   companyType?: 'maintenance' | 'lab';
@@ -336,6 +348,7 @@ export interface ClinicDoctorMember {
   specialty: string;
   staffRole?: InvitedClinicStaffRole;
   approvalStatus?: ClinicStaffApprovalStatus;
+  customPermissions?: Partial<ClinicMemberCustomPermissions>;
   phone?: string;
   chairNumber?: string;
   memberUid?: string;
@@ -350,6 +363,7 @@ export interface ClinicMembershipSummary {
   specialty: string;
   staffRole: InvitedClinicStaffRole;
   approvalStatus: ClinicStaffApprovalStatus;
+  customPermissions?: Partial<ClinicMemberCustomPermissions>;
   clinicDoctorId: string;
 }
 

@@ -35,6 +35,7 @@ import type {
   ClinicDoctorMember,
   ClinicExpense,
   ClinicExpenseCategory,
+  ClinicMemberCustomPermissions,
   ClinicMembershipSummary,
   ClinicStaffApprovalStatus,
   ClinicStaffRole,
@@ -78,6 +79,7 @@ import {
   type WeeklyWorkingSchedule,
 } from '../utils/workingSchedule.ts';
 import {
+  normalizeClinicCustomPermissions,
   normalizeClinicStaffApprovalStatus,
   normalizeClinicStaffRole,
   normalizeInvitedClinicStaffRole,
@@ -403,6 +405,7 @@ export interface FirestoreApprovalResult {
   fullName?: string;
   clinicType?: ClinicType;
   clinicRole?: ClinicStaffRole;
+  clinicCustomPermissions?: Partial<ClinicMemberCustomPermissions>;
   specialty?: string;
   targetSpecialty?: string;
   companyType?: 'maintenance' | 'lab';
@@ -530,6 +533,7 @@ export async function ensureUserProfiles(
   let resolvedInvitedClinicName: string | undefined;
   let resolvedClinicRole: ClinicStaffRole | undefined =
     resolvedRole === 'doctor' ? 'manager' : undefined;
+  let resolvedClinicCustomPermissions: Partial<ClinicMemberCustomPermissions> | undefined;
   let resolvedIsClinicStaffSignup =
     resolvedRole === 'doctor' &&
     (Boolean(opts.isClinicStaffSignup) ||
@@ -802,6 +806,7 @@ export async function ensureUserProfiles(
           ),
           staffRole: normalizeInvitedClinicStaffRole(mData.staffRole),
           approvalStatus: normalizeClinicStaffApprovalStatus(mData.approvalStatus),
+          customPermissions: normalizeClinicCustomPermissions(mData.customPermissions),
           clinicDoctorId: String(mData.clinicDoctorId || ''),
         });
       }
@@ -839,6 +844,9 @@ export async function ensureUserProfiles(
         );
         const inviteApprovalStatus: ClinicStaffApprovalStatus =
           normalizeClinicStaffApprovalStatus(inviteData.approvalStatus);
+        const inviteCustomPermissions = normalizeClinicCustomPermissions(
+          inviteData.customPermissions
+        );
 
         try {
           // Link this verified user's UID on every inviting clinic so each manager sees who verified
@@ -867,6 +875,7 @@ export async function ensureUserProfiles(
               specialty: inviteSpecialty,
               staffRole: inviteStaffRole,
               approvalStatus: inviteApprovalStatus,
+              customPermissions: inviteCustomPermissions,
               clinicDoctorId: inviteDoc.id,
             });
             continue;
@@ -876,7 +885,7 @@ export async function ensureUserProfiles(
           const membershipRef = doc(db, 'clinicMemberships', membershipId);
           const membershipSnap = await getDoc(membershipRef);
           if (!membershipSnap.exists()) {
-            await setDoc(membershipRef, {
+            const newMembershipPayload: Record<string, unknown> = {
               id: membershipId,
               clinicOwnerId,
               memberUid: user.uid,
@@ -888,7 +897,11 @@ export async function ensureUserProfiles(
               approvalStatus: 'approved',
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
-            });
+            };
+            if (inviteCustomPermissions) {
+              newMembershipPayload.customPermissions = inviteCustomPermissions;
+            }
+            await setDoc(membershipRef, newMembershipPayload);
             collectedMembershipsByOwner.set(clinicOwnerId, {
               clinicOwnerId,
               clinicName,
@@ -896,6 +909,7 @@ export async function ensureUserProfiles(
               specialty: inviteSpecialty,
               staffRole: inviteStaffRole,
               approvalStatus: 'approved',
+              customPermissions: inviteCustomPermissions,
               clinicDoctorId: inviteDoc.id,
             });
           } else {
@@ -926,6 +940,9 @@ export async function ensureUserProfiles(
               staffRole: normalizeInvitedClinicStaffRole(existingMembershipData.staffRole),
               approvalStatus: normalizeClinicStaffApprovalStatus(
                 existingMembershipData.approvalStatus
+              ),
+              customPermissions: normalizeClinicCustomPermissions(
+                existingMembershipData.customPermissions
               ),
               clinicDoctorId: String(existingMembershipData.clinicDoctorId || inviteDoc.id),
             });
@@ -1098,6 +1115,7 @@ export async function ensureUserProfiles(
         resolvedInvitedClinicOwnerId = chosenMembership.clinicOwnerId;
         resolvedInvitedClinicName = chosenMembership.clinicName;
         resolvedClinicRole = chosenMembership.staffRole;
+        resolvedClinicCustomPermissions = chosenMembership.customPermissions;
         resolvedClinicStaffApprovalStatus = 'approved';
         if (!ownClinicApproved) {
           resolvedEntityName = chosenMembership.clinicName;
@@ -1117,6 +1135,7 @@ export async function ensureUserProfiles(
     fullName: resolvedDisplayName,
     clinicType: resolvedClinicType,
     clinicRole: resolvedClinicRole,
+    clinicCustomPermissions: resolvedClinicCustomPermissions,
     specialty: resolvedSpecialty,
     targetSpecialty: resolvedTargetSpecialty,
     companyType: resolvedCompanyType,
@@ -3948,6 +3967,7 @@ function mapDocToClinicDoctorMember(
     specialty: String(data.specialty || 'أسنان'),
     staffRole: normalizeInvitedClinicStaffRole(data.staffRole),
     approvalStatus: normalizeClinicStaffApprovalStatus(data.approvalStatus),
+    customPermissions: normalizeClinicCustomPermissions(data.customPermissions),
     phone:
       typeof data.phone === 'string' && data.phone.trim() ? data.phone.trim() : undefined,
     chairNumber:
@@ -4093,6 +4113,7 @@ export function subscribeMyAllClinicMemberships(
             ),
             staffRole: normalizeInvitedClinicStaffRole(data.staffRole),
             approvalStatus: normalizeClinicStaffApprovalStatus(data.approvalStatus),
+            customPermissions: normalizeClinicCustomPermissions(data.customPermissions),
             clinicDoctorId: d.id,
           });
         }
@@ -4134,6 +4155,7 @@ export function subscribeMyAllClinicMemberships(
           ),
           staffRole: normalizeInvitedClinicStaffRole(data.staffRole),
           approvalStatus: normalizeClinicStaffApprovalStatus(data.approvalStatus),
+          customPermissions: normalizeClinicCustomPermissions(data.customPermissions),
           clinicDoctorId: String(data.clinicDoctorId || ''),
         });
       }
@@ -4156,6 +4178,7 @@ export function subscribeMyClinicMembership(
     exists: boolean;
     approvalStatus: ClinicStaffApprovalStatus;
     staffRole: InvitedClinicStaffRole;
+    customPermissions?: Partial<ClinicMemberCustomPermissions>;
   }) => void
 ): Unsubscribe {
   const membershipId = sanitizeId(`${clinicOwnerId}_${memberUid}`);
@@ -4176,6 +4199,7 @@ export function subscribeMyClinicMembership(
         exists: true,
         approvalStatus: normalizeClinicStaffApprovalStatus(data.approvalStatus),
         staffRole: normalizeInvitedClinicStaffRole(data.staffRole),
+        customPermissions: normalizeClinicCustomPermissions(data.customPermissions),
       });
     },
     () => {
@@ -4198,6 +4222,7 @@ export async function upsertFirestoreClinicDoctor(
     specialty: string;
     staffRole?: InvitedClinicStaffRole;
     approvalStatus?: ClinicStaffApprovalStatus;
+    customPermissions?: Partial<ClinicMemberCustomPermissions>;
     phone?: string;
     chairNumber?: string;
     memberUid?: string;
@@ -4210,6 +4235,7 @@ export async function upsertFirestoreClinicDoctor(
   );
   const cleanApprovalStatus: ClinicStaffApprovalStatus =
     normalizeClinicStaffApprovalStatus(payload.approvalStatus);
+  const cleanCustomPermissions = normalizeClinicCustomPermissions(payload.customPermissions);
   const defaultSpecialtyByRole =
     cleanStaffRole === 'nursing'
       ? 'تمريض'
@@ -4248,12 +4274,13 @@ export async function upsertFirestoreClinicDoctor(
         specialty: cleanSpecialty,
         staffRole: cleanStaffRole,
         approvalStatus: cleanApprovalStatus,
+        customPermissions: cleanCustomPermissions ?? deleteField(),
         phone: cleanPhone,
         chairNumber: cleanChair,
         updatedAt: serverTimestamp(),
       });
     } else {
-      await setDoc(docRef, {
+      const createPayload: Record<string, unknown> = {
         id,
         clinicOwnerId,
         clinicName: cleanClinicName,
@@ -4266,7 +4293,11 @@ export async function upsertFirestoreClinicDoctor(
         chairNumber: cleanChair,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (cleanCustomPermissions) {
+        createPayload.customPermissions = cleanCustomPermissions;
+      }
+      await setDoc(docRef, createPayload);
     }
   } catch (err) {
     handleFirestoreError(
@@ -4276,7 +4307,7 @@ export async function upsertFirestoreClinicDoctor(
     );
   }
 
-  // Sync updated staff role/approval/name/specialty into active membership if already claimed
+  // Sync updated staff role/approval/permissions/name/specialty into active membership if already claimed
   let resolvedMemberUid = payload.memberUid?.trim() || undefined;
   if (isUpdate && !resolvedMemberUid) {
     try {
@@ -4296,6 +4327,7 @@ export async function upsertFirestoreClinicDoctor(
       await updateDoc(membershipRef, {
         staffRole: cleanStaffRole,
         approvalStatus: cleanApprovalStatus,
+        customPermissions: cleanCustomPermissions ?? deleteField(),
         clinicName: cleanClinicName,
         doctorName: cleanName,
         specialty: cleanSpecialty,
@@ -4316,6 +4348,7 @@ export async function upsertFirestoreClinicDoctor(
     specialty: cleanSpecialty,
     staffRole: cleanStaffRole,
     approvalStatus: cleanApprovalStatus,
+    customPermissions: cleanCustomPermissions,
     phone: cleanPhone || undefined,
     chairNumber: cleanChair || undefined,
     memberUid: resolvedMemberUid,

@@ -1826,8 +1826,8 @@ export function PatientOverview({
               const weekday = getArabicWeekday(visit.date);
               const xrays = visit.xrayImages ?? [];
               const isUploading = uploadingBookingId === visit.id;
-              const canUpload = visit.status !== 'ملغي' && xrays.length < 10;
-              const canEditSite = visit.status !== 'ملغي';
+              const canUpload = canEditClinicalRecords && visit.status !== 'ملغي' && xrays.length < 10;
+              const canEditSite = canEditClinicalRecords && visit.status !== 'ملغي';
               const isRowDental = options?.forceDental
                 ? true
                 : options?.forceNonDental
@@ -1901,7 +1901,9 @@ export function PatientOverview({
                             title={
                               canEditSite
                                 ? 'اضغط لتحديد موضع العلاج على المخطط'
-                                : 'زيارة ملغاة'
+                                : !canEditClinicalRecords
+                                  ? 'تعديل موضع العلاج متاح لمدير العيادة والطبيب فقط'
+                                  : 'زيارة ملغاة'
                             }
                             className={`group flex w-fit flex-col items-start gap-1 rounded-xl border border-transparent p-0.5 text-right transition-colors ${
                               canEditSite
@@ -1927,7 +1929,7 @@ export function PatientOverview({
                                       : 'text-slate-400'
                                   }`}
                                 >
-                                  {visit.treatmentSite || 'تحديد على المخطط'}
+                                  {visit.treatmentSite || (canEditSite ? 'تحديد على المخطط' : 'غير محدد')}
                                 </span>
                               </span>
                               {canEditSite && (
@@ -5608,7 +5610,7 @@ export function PatientOverview({
       )}
 
       {/* Interactive Dental Chart Modal (Visit Level - Dental Specialty Only) */}
-      {activeChartVisit && isDentalVisit(activeChartVisit) && (
+      {canEditClinicalRecords && activeChartVisit && isDentalVisit(activeChartVisit) && (
         <DentalChartPickerModal
           isOpen={Boolean(activeChartVisit)}
           onClose={() => setChartModalVisitId(null)}

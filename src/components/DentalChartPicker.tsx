@@ -849,6 +849,7 @@ export function DentalChartPickerModal({
   const [dentition, setDentition] = useState<'permanent' | 'primary'>('permanent');
   const [hoveredFdi, setHoveredFdi] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
@@ -858,6 +859,7 @@ export function DentalChartPickerModal({
     setSiteText(initialSite || formatTeethToArabicSite(resolved));
     setDentition(resolved.some((t) => t >= 51) ? 'primary' : 'permanent');
     setHoveredFdi(null);
+    setSaveError('');
   }, [isOpen, initialSite, initialTeeth, initialColor]);
 
   const selectedSet = useMemo(() => new Set(selectedTeeth), [selectedTeeth]);
@@ -892,6 +894,7 @@ export function DentalChartPickerModal({
 
   async function handleConfirm() {
     setSaving(true);
+    setSaveError('');
     try {
       const cleanSite = (siteText.trim() || formatTeethToArabicSite(selectedTeeth)).slice(0, 120);
       await onSave({
@@ -900,6 +903,8 @@ export function DentalChartPickerModal({
         treatmentColor: selectedColor,
       });
       onClose();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'تعذر حفظ موضع العلاج.');
     } finally {
       setSaving(false);
     }
@@ -1148,6 +1153,11 @@ export function DentalChartPickerModal({
         </div>
 
         {/* Footer */}
+        {saveError && (
+          <div className="border-t border-rose-200 bg-rose-50 px-5 py-2.5 text-xs font-medium text-rose-700">
+            {saveError}
+          </div>
+        )}
         <div className="flex items-center justify-between gap-3 border-t border-slate-200/80 bg-slate-50/60 px-5 py-3.5">
           <div className="flex items-center gap-2 text-xs text-slate-600">
             <span

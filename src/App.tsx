@@ -167,6 +167,7 @@ import type {
   ClinicDoctorMember,
   ClinicExpense,
   ClinicExpenseCategory,
+  ClinicMemberCustomPermissions,
   ClinicType,
   DoctorProfile,
   LabOrder,
@@ -1225,10 +1226,26 @@ export default function App() {
           setAuthNotice(noticeMsg);
           setAuthPanelOpen(true);
         }
-      } else if (authUser.clinicRole !== state.staffRole) {
-        setAuthUser((prev) =>
-          prev ? { ...prev, clinicRole: state.staffRole } : prev
-        );
+      } else {
+        const prevPermsKey = JSON.stringify(authUser.clinicCustomPermissions || null);
+        const nextPermsKey = JSON.stringify(state.customPermissions || null);
+        if (authUser.clinicRole !== state.staffRole || prevPermsKey !== nextPermsKey) {
+          setAuthUser((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  clinicRole: state.staffRole,
+                  clinicCustomPermissions: state.customPermissions,
+                }
+              : prev
+          );
+          const nextAllowed = getClinicPermissions({
+            ...authUser,
+            clinicRole: state.staffRole,
+            clinicCustomPermissions: state.customPermissions,
+          }).allowedSections;
+          setActiveSection((prev) => (nextAllowed.includes(prev) ? prev : 'bookings'));
+        }
       }
     });
   }, [
@@ -1238,6 +1255,7 @@ export default function App() {
     authUser?.invitedClinicName,
     authUser?.entityName,
     authUser?.clinicRole,
+    authUser?.clinicCustomPermissions,
     clinicMemberships,
     ownClinicApproved,
     ownEntityName,
@@ -1319,6 +1337,7 @@ export default function App() {
             role: resolvedRole,
             clinicType: approval.clinicType,
             clinicRole: approval.clinicRole,
+            clinicCustomPermissions: approval.clinicCustomPermissions,
             specialty: approval.specialty,
             targetSpecialty: approval.targetSpecialty,
             companyType: approval.companyType,
@@ -2631,6 +2650,7 @@ export default function App() {
     specialty: string;
     staffRole?: InvitedClinicStaffRole;
     approvalStatus?: ClinicStaffApprovalStatus;
+    customPermissions?: Partial<ClinicMemberCustomPermissions>;
     phone?: string;
     chairNumber?: string;
     memberUid?: string;
@@ -2763,6 +2783,7 @@ export default function App() {
                 invitedClinicOwnerId: undefined,
                 invitedClinicName: undefined,
                 clinicRole: 'manager',
+                clinicCustomPermissions: undefined,
                 entityName: ownEntityName || prev.entityName,
               }
             : prev
@@ -2774,6 +2795,7 @@ export default function App() {
           ...authUser,
           invitedClinicOwnerId: m.clinicOwnerId,
           clinicRole: m.staffRole,
+          clinicCustomPermissions: m.customPermissions,
         }).allowedSections;
         setAuthUser((prev) =>
           prev
@@ -2782,6 +2804,7 @@ export default function App() {
                 invitedClinicOwnerId: m.clinicOwnerId,
                 invitedClinicName: m.clinicName,
                 clinicRole: m.staffRole,
+                clinicCustomPermissions: m.customPermissions,
                 entityName: m.clinicName,
               }
             : prev

@@ -10,7 +10,9 @@ import {
   Pencil,
   Phone,
   Plus,
+  RotateCcw,
   ShieldCheck,
+  SlidersHorizontal,
   Stethoscope,
   Trash2,
   TrendingUp,
@@ -22,19 +24,25 @@ import { CHAIRS_LIST, MEDICAL_SPECIALTIES } from '../data/seedData.ts';
 import type {
   AuthUser,
   ClinicDoctorMember,
+  ClinicMemberCustomPermissions,
   ClinicStaffApprovalStatus,
   ClinicType,
   InvitedClinicStaffRole,
 } from '../types/dental.ts';
 import {
+  buildCustomPermissionOverrides,
+  CLINIC_CUSTOM_PERMISSION_FIELDS,
   CLINIC_ROLE_MATRIX,
   CLINIC_STAFF_APPROVAL_LABELS,
   CLINIC_STAFF_ROLE_DESCRIPTIONS,
   CLINIC_STAFF_ROLE_LABELS,
+  countCustomPermissionOverrides,
   getClinicPermissions,
+  getDefaultCustomPermissionsForRole,
   INVITED_CLINIC_STAFF_ROLES,
   normalizeClinicStaffApprovalStatus,
   normalizeInvitedClinicStaffRole,
+  resolveMemberEffectivePermissions,
 } from '../utils/clinicPermissions.ts';
 import { parseNumericValue, sanitizeDecimalInput } from '../utils/numericInput.ts';
 import {
@@ -88,6 +96,7 @@ interface DoctorProfileAndUpgradeModalProps {
     specialty: string;
     staffRole?: InvitedClinicStaffRole;
     approvalStatus?: ClinicStaffApprovalStatus;
+    customPermissions?: Partial<ClinicMemberCustomPermissions>;
     phone?: string;
     chairNumber?: string;
     memberUid?: string;
@@ -196,6 +205,9 @@ export function DoctorProfileAndUpgradeModal({
   const [doctorRole, setDoctorRole] = useState<InvitedClinicStaffRole>('doctor');
   const [doctorApprovalStatus, setDoctorApprovalStatus] =
     useState<ClinicStaffApprovalStatus>('approved');
+  const [doctorCustomPerms, setDoctorCustomPerms] = useState<ClinicMemberCustomPermissions>(() =>
+    getDefaultCustomPermissionsForRole('doctor')
+  );
   const [doctorSpecialtyChoice, setDoctorSpecialtyChoice] = useState<string>(
     MEDICAL_SPECIALTIES[0]
   );
@@ -208,6 +220,7 @@ export function DoctorProfileAndUpgradeModal({
 
   const wasOpenRef = useRef(false);
   const lastInitKeyRef = useRef('');
+  const permissionsSectionRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const initKey = `${currentUser.id}:${initialMode}`;
@@ -280,6 +293,7 @@ export function DoctorProfileAndUpgradeModal({
     setDoctorEmail('');
     setDoctorRole('doctor');
     setDoctorApprovalStatus('approved');
+    setDoctorCustomPerms(getDefaultCustomPermissionsForRole('doctor'));
     setDoctorSpecialtyChoice(
       resolvedSpecialty && isKnownMedicalSpecialty(resolvedSpecialty)
         ? resolvedSpecialty
@@ -297,7 +311,7 @@ export function DoctorProfileAndUpgradeModal({
     setDoctorFormOpen(true);
   }
 
-  function openEditDoctorForm(member: ClinicDoctorMember) {
+  function openEditDoctorForm(member: ClinicDoctorMember, focusPermissions = false) {
     const memberRole = normalizeInvitedClinicStaffRole(member.staffRole);
     setEditingDoctorId(member.id);
     setEditingDoctorMemberUid(member.memberUid);
@@ -305,6 +319,7 @@ export function DoctorProfileAndUpgradeModal({
     setDoctorEmail(member.email);
     setDoctorRole(memberRole);
     setDoctorApprovalStatus(normalizeClinicStaffApprovalStatus(member.approvalStatus));
+    setDoctorCustomPerms(resolveMemberEffectivePermissions(memberRole, member.customPermissions));
     if (memberRole === 'doctor') {
       if (isKnownMedicalSpecialty(member.specialty)) {
         setDoctorSpecialtyChoice(member.specialty);
@@ -321,6 +336,11 @@ export function DoctorProfileAndUpgradeModal({
     setError('');
     setSavedMessage('');
     setDoctorFormOpen(true);
+    if (focusPermissions) {
+      window.setTimeout(() => {
+        permissionsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 60);
+    }
   }
 
   async function handleSaveDoctorEntry(e: FormEvent) {
@@ -357,6 +377,7 @@ export function DoctorProfileAndUpgradeModal({
     setSavedMessage('');
     setDoctorSaving(true);
     try {
+      const customOverrides = buildCustomPermissionOverrides(doctorRole, doctorCustomPerms);
       await onSaveClinicDoctor({
         id: editingDoctorId || undefined,
         name: cleanName,
@@ -364,6 +385,7 @@ export function DoctorProfileAndUpgradeModal({
         specialty: resolvedDoctorSpecialty,
         staffRole: doctorRole,
         approvalStatus: doctorApprovalStatus,
+        customPermissions: customOverrides,
         phone: doctorPhone.trim() || undefined,
         chairNumber: doctorRole === 'doctor' ? doctorChair.trim() || undefined : undefined,
         memberUid: editingDoctorMemberUid,
@@ -375,9 +397,13 @@ export function DoctorProfileAndUpgradeModal({
       setDoctorEmail('');
       setDoctorRole('doctor');
       setDoctorApprovalStatus('approved');
+      setDoctorCustomPerms(getDefaultCustomPermissionsForRole('doctor'));
       setDoctorPhone('');
       setDoctorChair('');
       const roleLabel = CLINIC_STAFF_ROLE_LABELS[doctorRole];
+      const overrideCount = countCustomPermissionOverrides(doctorRole, customOverrides);
+      const customSuffix =
+        overrideCount > 0 ? ` · ${overrideCount} صلاحيات مخصّصة` : '';
       const approvalSuffix =
         doctorApprovalStatus === 'pending'
           ? ' (بانتظار موافقتك قبل تفعيل الدخول)'
@@ -386,8 +412,8 @@ export function DoctorProfileAndUpgradeModal({
             : ' (معتمد للدخول ببريده الإلكتروني)';
       setSavedMessage(
         editingDoctorId
-          ? `تم تحديث بيانات وصلاحيات ${cleanName} (${roleLabel})${approvalSuffix}.`
-          : `تمت إضافة ${cleanName} بصلاحية «${roleLabel}»${approvalSuffix}.`
+          ? `تم تحديث بيانات وصلاحيات ${cleanName} (${roleLabel}${customSuffix})${approvalSuffix}.`
+          : `تمت إضافة ${cleanName} بصلاحية «${roleLabel}${customSuffix}»${approvalSuffix}.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر حفظ بيانات عضو الفريق.');
@@ -799,6 +825,7 @@ export function DoctorProfileAndUpgradeModal({
                           onChange={(e) => {
                             const nextRole = normalizeInvitedClinicStaffRole(e.target.value);
                             setDoctorRole(nextRole);
+                            setDoctorCustomPerms(getDefaultCustomPermissionsForRole(nextRole));
                             if (nextRole === 'nursing') {
                               setDoctorCustomSpecialty('تمريض');
                             } else if (nextRole === 'reception') {
@@ -995,6 +1022,80 @@ export function DoctorProfileAndUpgradeModal({
                           )}
                         </select>
                       </div>
+
+                      <div
+                        ref={permissionsSectionRef}
+                        className="sm:col-span-2 rounded-xl border border-blue-200/80 bg-white p-3.5"
+                      >
+                        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <SlidersHorizontal className="h-3.5 w-3.5 text-blue-700" />
+                            <p className="text-xs font-bold text-slate-900">
+                              تخصيص صلاحيات هذا العضو
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDoctorCustomPerms(getDefaultCustomPermissionsForRole(doctorRole))
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            <span>استعادة افتراضيات «{CLINIC_STAFF_ROLE_LABELS[doctorRole]}»</span>
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {CLINIC_CUSTOM_PERMISSION_FIELDS.map((field) => {
+                            const checked = doctorCustomPerms[field.key];
+                            const roleDefault =
+                              getDefaultCustomPermissionsForRole(doctorRole)[field.key];
+                            const isOverridden = checked !== roleDefault;
+                            return (
+                              <label
+                                key={field.key}
+                                className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 text-[11px] transition-colors ${
+                                  checked
+                                    ? 'border-blue-200 bg-blue-50/45'
+                                    : 'border-slate-200 bg-slate-50/50 hover:bg-slate-50'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) => {
+                                    const nextVal = e.target.checked;
+                                    setDoctorCustomPerms((prev) => ({
+                                      ...prev,
+                                      [field.key]: nextVal,
+                                      ...(field.key === 'canManageExpenses' && nextVal
+                                        ? { canViewFinancialStats: true }
+                                        : {}),
+                                      ...(field.key === 'canViewFinancialStats' && !nextVal
+                                        ? { canManageExpenses: false }
+                                        : {}),
+                                    }));
+                                  }}
+                                  className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-slate-300 text-blue-700 accent-blue-700"
+                                />
+                                <span className="min-w-0 flex-1">
+                                  <span className="flex flex-wrap items-center gap-1.5 font-bold text-slate-900">
+                                    <span>{field.label}</span>
+                                    {isOverridden && (
+                                      <span className="text-[10px] font-semibold text-blue-700">
+                                        (معدّلة)
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className="mt-0.5 block leading-relaxed text-slate-500">
+                                    {field.description}
+                                  </span>
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
                     </div>
 
                     <div className="flex items-center justify-end gap-2 pt-1">
@@ -1090,6 +1191,10 @@ export function DoctorProfileAndUpgradeModal({
                       .map((member) => {
                       const memberRole = normalizeInvitedClinicStaffRole(member.staffRole);
                       const memberRoleLabel = CLINIC_STAFF_ROLE_LABELS[memberRole];
+                      const memberCustomCount = countCustomPermissionOverrides(
+                        memberRole,
+                        member.customPermissions
+                      );
                       const memberApproval = normalizeClinicStaffApprovalStatus(
                         member.approvalStatus
                       );
@@ -1134,6 +1239,11 @@ export function DoctorProfileAndUpgradeModal({
                             >
                               · {memberRoleLabel}
                             </span>
+                            {memberCustomCount > 0 && (
+                              <span className="text-[10px] font-semibold text-indigo-700 whitespace-nowrap">
+                                · صلاحيات مخصّصة ({memberCustomCount})
+                              </span>
+                            )}
                           </div>
                           <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-600">
                             <span dir="ltr" className="font-mono font-medium text-slate-800">
@@ -1219,15 +1329,26 @@ export function DoctorProfileAndUpgradeModal({
                                 </button>
                               ))}
                             {onSaveClinicDoctor && (
-                              <button
-                                type="button"
-                                onClick={() => openEditDoctorForm(member)}
-                                aria-label={`تعديل ${member.name}`}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
-                              >
-                                <Pencil className="h-3 w-3" />
-                                <span>تعديل</span>
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditDoctorForm(member, true)}
+                                  aria-label={`تعديل صلاحيات ${member.name}`}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50/60 px-2.5 py-1.5 text-[11px] font-semibold text-blue-800 transition-colors hover:bg-blue-100/70 whitespace-nowrap"
+                                >
+                                  <SlidersHorizontal className="h-3 w-3" />
+                                  <span>الصلاحيات</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditDoctorForm(member)}
+                                  aria-label={`تعديل ${member.name}`}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  <span>تعديل</span>
+                                </button>
+                              </>
                             )}
                             {onDeleteClinicDoctor && (
                               <button

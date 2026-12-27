@@ -1091,6 +1091,21 @@
           "enum": ["pending", "approved", "suspended"],
           "description": "Clinic manager approval gate controlling whether this staff email can sign in"
         },
+        "customPermissions": {
+          "type": "object",
+          "description": "Optional per-member permission overrides managed by the clinic manager",
+          "properties": {
+            "canViewFinancialStats": { "type": "boolean" },
+            "canManageExpenses": { "type": "boolean" },
+            "canDeleteBookings": { "type": "boolean" },
+            "canEditPayments": { "type": "boolean" },
+            "canEditClinicalRecords": { "type": "boolean" },
+            "canDeletePatientRecords": { "type": "boolean" },
+            "canManageSuppliesAndOrders": { "type": "boolean" },
+            "canAccessDevelopment": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
         "phone": {
           "type": "string",
           "maxLength": 30
@@ -1178,6 +1193,21 @@
           "type": "string",
           "enum": ["pending", "approved", "suspended"],
           "description": "Synced clinic manager approval status enforced in Firestore rules"
+        },
+        "customPermissions": {
+          "type": "object",
+          "description": "Synced per-member permission overrides enforced in Firestore rules",
+          "properties": {
+            "canViewFinancialStats": { "type": "boolean" },
+            "canManageExpenses": { "type": "boolean" },
+            "canDeleteBookings": { "type": "boolean" },
+            "canEditPayments": { "type": "boolean" },
+            "canEditClinicalRecords": { "type": "boolean" },
+            "canDeletePatientRecords": { "type": "boolean" },
+            "canManageSuppliesAndOrders": { "type": "boolean" },
+            "canAccessDevelopment": { "type": "boolean" }
+          },
+          "additionalProperties": false
         },
         "createdAt": {
           "type": "string",

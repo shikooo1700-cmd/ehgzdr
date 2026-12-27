@@ -76,20 +76,72 @@ service cloud.firestore {
         );
     }
 
+    function isMemberOfClinic(ownerId) {
+      return isInvitedClinicDoctor()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.invitedClinicOwnerId == ownerId;
+    }
+
+    function hasClinicPermOverride(ownerId, permKey) {
+      return isMemberOfClinic(ownerId)
+        && 'customPermissions' in get(/databases/$(database)/documents/clinicMemberships/$(ownerId + '_' + request.auth.uid)).data
+        && permKey in get(/databases/$(database)/documents/clinicMemberships/$(ownerId + '_' + request.auth.uid)).data.customPermissions;
+    }
+
+    function getClinicPermOverride(ownerId, permKey) {
+      return get(/databases/$(database)/documents/clinicMemberships/$(ownerId + '_' + request.auth.uid)).data.customPermissions[permKey];
+    }
+
     function canClinicManageClinicalRecords(ownerId) {
-      return callerClinicStaffRole(ownerId) in ['manager', 'doctor'];
+      return isOwner(ownerId) || (
+        hasClinicPermOverride(ownerId, 'canEditClinicalRecords')
+          ? getClinicPermOverride(ownerId, 'canEditClinicalRecords') == true
+          : callerClinicStaffRole(ownerId) in ['doctor']
+      );
     }
 
     function canClinicDeleteBookings(ownerId) {
-      return callerClinicStaffRole(ownerId) in ['manager', 'doctor', 'reception'];
+      return isOwner(ownerId) || (
+        hasClinicPermOverride(ownerId, 'canDeleteBookings')
+          ? getClinicPermOverride(ownerId, 'canDeleteBookings') == true
+          : callerClinicStaffRole(ownerId) in ['doctor', 'reception']
+      );
     }
 
     function canClinicEditPayments(ownerId) {
-      return callerClinicStaffRole(ownerId) in ['manager', 'doctor', 'reception'];
+      return isOwner(ownerId) || (
+        hasClinicPermOverride(ownerId, 'canEditPayments')
+          ? getClinicPermOverride(ownerId, 'canEditPayments') == true
+          : callerClinicStaffRole(ownerId) in ['doctor', 'reception']
+      );
     }
 
     function canClinicManageSupplyAndLab(ownerId) {
-      return callerClinicStaffRole(ownerId) in ['manager', 'doctor', 'nursing'];
+      return isOwner(ownerId) || (
+        hasClinicPermOverride(ownerId, 'canManageSuppliesAndOrders')
+          ? getClinicPermOverride(ownerId, 'canManageSuppliesAndOrders') == true
+          : callerClinicStaffRole(ownerId) in ['doctor', 'nursing']
+      );
+    }
+
+    function canClinicManageExpenses(ownerId) {
+      return isOwner(ownerId) || (
+        hasClinicPermOverride(ownerId, 'canManageExpenses')
+          && getClinicPermOverride(ownerId, 'canManageExpenses') == true
+      );
+    }
+
+    function canClinicViewFinancialStats(ownerId) {
+      return isOwner(ownerId)
+        || (hasClinicPermOverride(ownerId, 'canViewFinancialStats')
+          && getClinicPermOverride(ownerId, 'canViewFinancialStats') == true)
+        || canClinicManageExpenses(ownerId);
+    }
+
+    function canClinicDeletePatientRecords(ownerId) {
+      return isOwner(ownerId) || (
+        hasClinicPermOverride(ownerId, 'canDeletePatientRecords')
+          && getClinicPermOverride(ownerId, 'canDeletePatientRecords') == true
+      );
     }
 
     function isClinicOwnerOnlyAccount() {
@@ -600,13 +652,35 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidClinicCustomPermissions(perms) {
+      return perms is map
+        && perms.keys().hasOnly([
+          'canViewFinancialStats',
+          'canManageExpenses',
+          'canDeleteBookings',
+          'canEditPayments',
+          'canEditClinicalRecords',
+          'canDeletePatientRecords',
+          'canManageSuppliesAndOrders',
+          'canAccessDevelopment'
+        ])
+        && (!('canViewFinancialStats' in perms) || perms.canViewFinancialStats is bool)
+        && (!('canManageExpenses' in perms) || perms.canManageExpenses is bool)
+        && (!('canDeleteBookings' in perms) || perms.canDeleteBookings is bool)
+        && (!('canEditPayments' in perms) || perms.canEditPayments is bool)
+        && (!('canEditClinicalRecords' in perms) || perms.canEditClinicalRecords is bool)
+        && (!('canDeletePatientRecords' in perms) || perms.canDeletePatientRecords is bool)
+        && (!('canManageSuppliesAndOrders' in perms) || perms.canManageSuppliesAndOrders is bool)
+        && (!('canAccessDevelopment' in perms) || perms.canAccessDevelopment is bool);
+    }
+
     function isValidClinicDoctorMember(data) {
       return data.keys().hasAll([
           'id', 'clinicOwnerId', 'clinicName', 'name', 'email', 'specialty', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'id', 'clinicOwnerId', 'clinicName', 'name', 'email', 'specialty',
-          'staffRole', 'approvalStatus', 'phone', 'chairNumber', 'memberUid', 'createdAt', 'updatedAt'
+          'staffRole', 'approvalStatus', 'customPermissions', 'phone', 'chairNumber', 'memberUid', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.clinicOwnerId)
@@ -616,6 +690,7 @@ service cloud.firestore {
         && data.specialty is string && data.specialty.size() >= 1 && data.specialty.size() <= 100
         && (!('staffRole' in data) || data.staffRole in ['doctor', 'nursing', 'reception'])
         && (!('approvalStatus' in data) || data.approvalStatus in ['pending', 'approved', 'suspended'])
+        && (!('customPermissions' in data) || isValidClinicCustomPermissions(data.customPermissions))
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
         && (!('chairNumber' in data) || (data.chairNumber is string && data.chairNumber.size() <= 60))
         && (!('memberUid' in data) || isValidId(data.memberUid))
@@ -630,7 +705,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'clinicOwnerId', 'memberUid', 'clinicDoctorId', 'clinicName',
-          'doctorName', 'specialty', 'staffRole', 'approvalStatus', 'createdAt', 'updatedAt'
+          'doctorName', 'specialty', 'staffRole', 'approvalStatus', 'customPermissions', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.clinicOwnerId)
@@ -641,6 +716,7 @@ service cloud.firestore {
         && data.specialty is string && data.specialty.size() >= 1 && data.specialty.size() <= 100
         && (!('staffRole' in data) || data.staffRole in ['doctor', 'nursing', 'reception'])
         && (!('approvalStatus' in data) || data.approvalStatus in ['pending', 'approved', 'suspended'])
+        && (!('customPermissions' in data) || isValidClinicCustomPermissions(data.customPermissions))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1023,7 +1099,7 @@ service cloud.firestore {
           isOwner(existing().clinicOwnerId)
           && isApprovedDoctorOrAdmin()
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'clinicName', 'name', 'email', 'specialty', 'staffRole', 'approvalStatus', 'phone', 'chairNumber', 'updatedAt'
+            'clinicName', 'name', 'email', 'specialty', 'staffRole', 'approvalStatus', 'customPermissions', 'phone', 'chairNumber', 'updatedAt'
           ])
         ) || (
           existing().email == request.auth.token.email.lower()
@@ -1074,6 +1150,14 @@ service cloud.firestore {
             )
           )
         )
+        && (
+          (!('customPermissions' in incoming()) && !('customPermissions' in get(/databases/$(database)/documents/clinicDoctors/$(incoming().clinicDoctorId)).data))
+          || (
+            'customPermissions' in incoming()
+            && 'customPermissions' in get(/databases/$(database)/documents/clinicDoctors/$(incoming().clinicDoctorId)).data
+            && incoming().customPermissions == get(/databases/$(database)/documents/clinicDoctors/$(incoming().clinicDoctorId)).data.customPermissions
+          )
+        )
         && exists(/databases/$(database)/documents/users/$(incoming().clinicOwnerId))
         && get(/databases/$(database)/documents/users/$(incoming().clinicOwnerId)).data.role in ['doctor', 'admin']
         && get(/databases/$(database)/documents/users/$(incoming().clinicOwnerId)).data.approvalStatus == 'approved'
@@ -1086,7 +1170,7 @@ service cloud.firestore {
           isOwner(existing().clinicOwnerId)
           && isApprovedDoctorOrAdmin()
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'staffRole', 'approvalStatus', 'clinicName', 'doctorName', 'specialty', 'updatedAt'
+            'staffRole', 'approvalStatus', 'customPermissions', 'clinicName', 'doctorName', 'specialty', 'updatedAt'
           ])
         ))
         && incoming().id == existing().id
@@ -1126,10 +1210,10 @@ service cloud.firestore {
         && incoming().patientKey == existing().patientKey
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isApprovedDoctorOrAdmin() && isValidId(profileId) && (isOwner(existing().ownerId) || isAdmin());
+      allow delete: if isApprovedDoctorOrAdmin() && isValidId(profileId) && (canClinicDeletePatientRecords(existing().ownerId) || isAdmin());
     }
 
-    // Patient Specialty Files Collection (Dedicated Clinical File: Manager & Doctor Write, Manager Delete)
+    // Patient Specialty Files Collection (Dedicated Clinical File: Manager & Doctor Write, Manager Delete or Custom Override)
     match /patientSpecialtyFiles/{fileId} {
       allow get: if isVerifiedUser() && isValidId(fileId) && (resource == null || isClinicMember(existing().ownerId) || isAdmin());
       allow list: if isVerifiedUser() && (isClinicMember(existing().ownerId) || isBootstrappedAdmin());
@@ -1157,7 +1241,7 @@ service cloud.firestore {
         && incoming().patientKey == existing().patientKey
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isApprovedDoctorOrAdmin() && isValidId(fileId) && (isOwner(existing().ownerId) || isAdmin());
+      allow delete: if isApprovedDoctorOrAdmin() && isValidId(fileId) && (canClinicDeletePatientRecords(existing().ownerId) || isAdmin());
     }
 
     // Bookings Collection
@@ -1402,29 +1486,29 @@ service cloud.firestore {
       allow delete: if isApprovedUser() && isValidId(orderId) && (canClinicManageSupplyAndLab(existing().ownerId) || isAdmin());
     }
 
-    // Clinic Operating Expenses Collection (Manager / Owner Only)
+    // Clinic Operating Expenses Collection (Manager / Owner or Custom Permission Override)
     match /clinicExpenses/{expenseId} {
-      allow get: if isVerifiedUser() && isValidId(expenseId) && (isOwner(existing().ownerId) || isAdmin());
-      allow list: if isVerifiedUser() && (isOwner(existing().ownerId) || isBootstrappedAdmin());
+      allow get: if isVerifiedUser() && isValidId(expenseId) && (canClinicViewFinancialStats(existing().ownerId) || isAdmin());
+      allow list: if isVerifiedUser() && (canClinicViewFinancialStats(existing().ownerId) || isBootstrappedAdmin());
       allow create: if isApprovedDoctorOrAdmin()
         && isValidId(expenseId)
         && isValidClinicExpense(incoming())
         && incoming().id == expenseId
-        && (isOwner(incoming().ownerId) || isBootstrappedAdmin())
+        && (canClinicManageExpenses(incoming().ownerId) || isBootstrappedAdmin())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isApprovedDoctorOrAdmin()
         && isValidId(expenseId)
         && isValidClinicExpense(incoming())
         && (isAdmin() || (
-          isOwner(existing().ownerId)
+          canClinicManageExpenses(existing().ownerId)
           && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'amount', 'date', 'updatedAt'])
         ))
         && incoming().id == existing().id
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isApprovedDoctorOrAdmin() && isValidId(expenseId) && (isOwner(existing().ownerId) || isAdmin());
+      allow delete: if isApprovedDoctorOrAdmin() && isValidId(expenseId) && (canClinicManageExpenses(existing().ownerId) || isAdmin());
     }
 
     // Service Reviews Collection (Suppliers, Dental Labs, Maintenance Companies)
