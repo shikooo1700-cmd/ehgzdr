@@ -102,7 +102,7 @@
         },
         "isClinicStaffSignup": {
           "type": "boolean",
-          "description": "True when a doctor/nursing/reception staff member registers to join an existing clinic (requires clinic manager approval only, not platform admin approval)"
+          "description": "True when a nursing/reception staff member registers to join an existing clinic (sends join request directly to the clinic; requires clinic manager approval only, not platform admin approval)"
         },
         "approvalStatus": {
           "type": "string",
@@ -1045,7 +1045,7 @@
     },
     "ClinicDoctorMember": {
       "title": "ClinicDoctorMember",
-      "description": "Doctor roster entry managed in a clinic profile, associated by the doctor's email",
+      "description": "Clinic staff roster and pending join request entry (managed by clinic owner; nursing/reception users may submit a pending self-request with deterministic ID join_{clinicOwnerId}_{uid} targeting a verified clinic)",
       "type": "object",
       "properties": {
         "id": {

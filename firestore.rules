@@ -982,18 +982,38 @@ service cloud.firestore {
       }
     }
 
-    // Clinic Doctors Roster Collection (Managed by Clinic Owner, Claimable by Invited Doctor Email)
+    // Clinic Doctors Roster Collection (Managed by Clinic Owner, Claimable by Invited Doctor Email, Self-Requestable as Pending by Nursing/Reception)
     match /clinicDoctors/{memberId} {
       allow get: if isVerifiedUser()
         && isValidId(memberId)
-        && (isClinicMember(existing().clinicOwnerId) || existing().email == request.auth.token.email || isAdmin());
+        && (resource == null
+          || isClinicMember(existing().clinicOwnerId)
+          || existing().email == request.auth.token.email
+          || ('memberUid' in existing() && existing().memberUid == request.auth.uid)
+          || isAdmin());
       allow list: if isVerifiedUser()
-        && (isClinicMember(existing().clinicOwnerId) || existing().email == request.auth.token.email || isBootstrappedAdmin());
-      allow create: if isApprovedDoctorOrAdmin()
-        && isValidId(memberId)
+        && (isClinicMember(existing().clinicOwnerId)
+          || existing().email == request.auth.token.email
+          || existing().memberUid == request.auth.uid
+          || isBootstrappedAdmin());
+      allow create: if isValidId(memberId)
         && isValidClinicDoctorMember(incoming())
         && incoming().id == memberId
-        && (incoming().clinicOwnerId == request.auth.uid || isBootstrappedAdmin())
+        && (
+          (isApprovedDoctorOrAdmin()
+            && (incoming().clinicOwnerId == request.auth.uid || isBootstrappedAdmin()))
+          || (
+            isVerifiedUser()
+            && incoming().staffRole in ['nursing', 'reception']
+            && incoming().approvalStatus == 'pending'
+            && 'memberUid' in incoming()
+            && incoming().memberUid == request.auth.uid
+            && memberId == ('join_' + incoming().clinicOwnerId + '_' + request.auth.uid)
+            && incoming().email == request.auth.token.email.lower()
+            && exists(/databases/$(database)/documents/publicDoctors/$(('doc_' + incoming().clinicOwnerId)))
+            && get(/databases/$(database)/documents/publicDoctors/$(('doc_' + incoming().clinicOwnerId))).data.verified == true
+          )
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()

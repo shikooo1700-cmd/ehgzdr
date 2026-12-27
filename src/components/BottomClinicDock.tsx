@@ -17,6 +17,7 @@ interface BottomClinicDockProps {
   activeSection: NavSection;
   alertCount?: number;
   clinicDoctorsCount?: number;
+  pendingStaffRequestsCount?: number;
   onNavigate: (section: NavSection) => void;
   onOpenProfile: () => void;
   onOpenUpgrade: () => void;
@@ -28,6 +29,7 @@ export function BottomClinicDock({
   activeSection,
   alertCount = 0,
   clinicDoctorsCount = 0,
+  pendingStaffRequestsCount = 0,
   onNavigate,
   onOpenProfile,
   onOpenUpgrade,
@@ -89,12 +91,15 @@ export function BottomClinicDock({
       id: 'clinic-profile',
       title: clinicPermissions.isManager ? 'ملف العيادة' : clinicPermissions.roleLabel,
       subtitle: clinicPermissions.isManager
-        ? clinicDoctorsCount > 0
-          ? `${currentUser.entityName} · ${totalClinicDoctors} أعضاء`
-          : currentUser.entityName || currentUser.fullName
+        ? pendingStaffRequestsCount > 0
+          ? `${pendingStaffRequestsCount} طلب انضمام بانتظارك`
+          : clinicDoctorsCount > 0
+            ? `${currentUser.entityName} · ${totalClinicDoctors} أعضاء`
+            : currentUser.entityName || currentUser.fullName
         : currentUser.invitedClinicName || currentUser.entityName || currentUser.fullName,
       icon: UserCheck,
       active: false,
+      badgeCount: clinicPermissions.isManager ? pendingStaffRequestsCount : 0,
       onClick: onOpenProfile,
     },
     ...(clinicPermissions.canAccessDevelopment
@@ -105,6 +110,7 @@ export function BottomClinicDock({
             subtitle: isPolyclinic ? 'بولي كلينيك مفعّل' : 'متابعة وتطوير العيادة',
             icon: TrendingUp,
             active: activeSection === 'development',
+            badgeCount: 0,
             onClick: onOpenUpgrade,
           },
         ]
@@ -210,11 +216,15 @@ export function BottomClinicDock({
 
         {sideItemsLeft.map((item) => {
           const Icon = item.icon;
+          const hasPending = item.badgeCount > 0;
           return (
             <button
               key={item.id}
               type="button"
               onClick={item.onClick}
+              aria-label={
+                hasPending ? `${item.title} — ${item.badgeCount} طلب انضمام بانتظار موافقتك` : item.title
+              }
               className={`group flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-1.5 text-center transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yellow-300 sm:flex-row sm:justify-start sm:gap-2.5 sm:px-3 sm:py-2 sm:text-right ${
                 item.active
                   ? 'bg-blue-800/95 text-white ring-1 ring-blue-300/45 shadow-xs'
@@ -222,18 +232,36 @@ export function BottomClinicDock({
               }`}
             >
               <div
-                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors sm:h-8 sm:w-8 ${
+                className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors sm:h-8 sm:w-8 ${
                   item.active
                     ? 'bg-white text-blue-800'
                     : 'bg-blue-800/70 text-blue-100 group-hover:bg-blue-800'
                 }`}
               >
                 <Icon className="h-4 w-4" />
+                {hasPending && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-1.5 -left-1.5 flex h-4 min-w-4 items-center justify-center rounded-full border border-blue-700 bg-yellow-400 px-1 text-[9px] font-extrabold leading-none tabular-nums text-slate-950 shadow-xs sm:hidden"
+                  >
+                    {item.badgeCount}
+                  </span>
+                )}
               </div>
               <div className="min-w-0 w-full sm:flex-1">
-                <p className="truncate text-[10px] font-bold leading-tight text-white sm:text-xs sm:leading-snug">
-                  {item.title}
-                </p>
+                <div className="flex items-center justify-center gap-1 sm:justify-start">
+                  <p className="truncate text-[10px] font-bold leading-tight text-white sm:text-xs sm:leading-snug">
+                    {item.title}
+                  </p>
+                  {hasPending && (
+                    <span
+                      title={`${item.badgeCount} طلب انضمام بانتظار موافقتك`}
+                      className="hidden shrink-0 items-center gap-0.5 rounded-full bg-yellow-400 px-1.5 py-0.5 text-[10px] font-extrabold leading-none tabular-nums text-slate-950 sm:inline-flex"
+                    >
+                      <span>{item.badgeCount}</span>
+                    </span>
+                  )}
+                </div>
                 <p className="mt-0.5 hidden truncate text-[11px] font-medium text-blue-100/85 sm:block">
                   {item.subtitle}
                 </p>

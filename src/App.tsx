@@ -161,6 +161,7 @@ import type { WeeklyWorkingSchedule } from './utils/workingSchedule.ts';
 import type {
   ArchivedDoctorRecord,
   AuthUser,
+  AvailableClinicOption,
   BookedSlotEntry,
   BookingStatus,
   ClinicDoctorMember,
@@ -655,6 +656,37 @@ export default function App() {
       (u) => (u.approvalStatus || 'approved') === 'pending'
     ).length;
   }, [registrations]);
+
+  const availableClinics = useMemo<AvailableClinicOption[]>(() => {
+    const byOwner = new Map<string, AvailableClinicOption>();
+    const rejectedIdSet = new Set(rejectedDoctorIds);
+    for (const d of publicDoctors) {
+      const ownerId = d.ownerId?.trim();
+      if (!ownerId || rejectedIdSet.has(ownerId) || rejectedIdSet.has(d.id)) continue;
+      const isPrimaryClinicDoc = d.id === `doc_${ownerId}`;
+      const existing = byOwner.get(ownerId);
+      if (!existing || isPrimaryClinicDoc) {
+        byOwner.set(ownerId, {
+          ownerId,
+          clinicName: (d.clinicName || d.name || 'عيادة طبية').trim(),
+          doctorName: d.name,
+          specialty: d.specialty,
+          city: d.city,
+          area: d.area,
+        });
+      }
+    }
+    return Array.from(byOwner.values()).sort((a, b) =>
+      a.clinicName.localeCompare(b.clinicName, 'ar')
+    );
+  }, [publicDoctors, rejectedDoctorIds]);
+
+  const pendingClinicStaffCount = useMemo(() => {
+    if (authUser?.role !== 'doctor' || !clinicPermissions.canManageTeam) return 0;
+    return clinicDoctors.filter(
+      (m) => normalizeClinicStaffApprovalStatus(m.approvalStatus) === 'pending'
+    ).length;
+  }, [authUser?.role, clinicPermissions.canManageTeam, clinicDoctors]);
 
   const allClinicAlerts = useMemo(() => {
     if (!workspace || authUser?.role !== 'doctor') return [];
@@ -1248,7 +1280,9 @@ export default function App() {
             setAuthUser(null);
             setAuthNotice(
               approval.clinicStaffApprovalStatus === 'pending'
-                ? `تم التحقق من بريدك الإلكتروني لعضوية «${staffRoleLabel}» في «${staffClinicName}»، وحسابك بانتظار موافقة مدير العيادة قبل تفعيل الدخول.`
+                ? approval.joinRequestSent
+                  ? `تم إرسال طلب انضمامك كـ «${staffRoleLabel}» مباشرة إلى «${staffClinicName}» بنجاح. لا يشترط موافقة الأدمن — سيُفعّل دخولك فور موافقة مدير العيادة على الطلب.`
+                  : `طلب انضمامك كـ «${staffRoleLabel}» إلى «${staffClinicName}» مسجّل بالفعل وبانتظار موافقة مدير العيادة (لا يشترط موافقة الأدمن).`
                 : `تم إيقاف صلاحية دخولك كـ «${staffRoleLabel}» إلى «${staffClinicName}» مؤقتاً من قِبل مدير العيادة. تواصل مع مدير العيادة لإعادة التفعيل.`
             );
             setAuthPanelOpen(true);
@@ -1266,8 +1300,8 @@ export default function App() {
                     approval.rejectionReason ? `: ${approval.rejectionReason}` : '.'
                   }`
                 : approval.isClinicStaffSignup
-                  ? 'تم التحقق من بريدك الإلكتروني بنجاح. لا يشترط موافقة الأدمن لحسابات فريق العمل (طبيب / تمريض / ريسبشن)؛ يُرجى انتظار إضافة بريدك الإلكتروني وموافقة مدير العيادة لتفعيل الدخول.'
-                  : 'تم استلام طلب تسجيل حسابك بنجاح، وهو الآن قيد المراجعة وبانتظار موافقة الأدمن. وإذا كنت من فريق العمل (تمريض / ريسبشن / طبيب بالعيادة) فلا يشترط موافقة الأدمن — تكفي موافقة مدير العيادة على بريدك الإلكتروني.'
+                  ? 'تم التحقق من بريدك الإلكتروني بنجاح. لا يشترط موافقة الأدمن لحسابات التمريض والريسبشن؛ يُرجى انتظار موافقة مدير العيادة لتفعيل الدخول.'
+                  : 'تم استلام طلب تسجيل حسابك بنجاح، وهو الآن قيد المراجعة وبانتظار موافقة الأدمن لتفعيل حساب مدير العيادة أو الشركة أو المعمل.'
             );
             setAuthPanelOpen(true);
             await loadWorkspace();
@@ -1473,15 +1507,20 @@ export default function App() {
         targetSpecialty: options.targetSpecialty,
         companyType: options.companyType,
         isClinicStaffSignup: options.isClinicStaffSignup,
+        requestedStaffRole: options.requestedStaffRole,
+        requestedClinicOwnerId: options.requestedClinicOwnerId,
+        requestedClinicName: options.requestedClinicName,
       });
       const cred = await createUserWithEmailAndPassword(auth, options.email, options.password);
       await updateProfile(cred.user, { displayName: options.fullName }).catch(() => undefined);
       await sendEmailVerification(cred.user);
       await signOut(auth).catch(() => undefined);
       setAuthNotice(
-        options.isClinicStaffSignup
-          ? 'تم إنشاء حسابك وإرسال رابط تفعيل إلى بريدك الإلكتروني. لا يشترط موافقة الأدمن لحسابات فريق العمل — بعد تفعيل البريد يمكنك الدخول فور موافقة مدير العيادة على بريدك الإلكتروني.'
-          : 'تم إنشاء حسابك وإرسال رابط تفعيل إلى بريدك الإلكتروني. بعد الضغط على الرابط يمكنك تسجيل الدخول وسيُعرض طلبك على الأدمن للموافقة.'
+        options.isClinicStaffSignup && options.requestedClinicName
+          ? `تم إنشاء حسابك وإرسال رابط تفعيل إلى بريدك الإلكتروني. لا يشترط موافقة الأدمن — بعد تفعيل البريد وتسجيل الدخول سيتم إرسال طلب انضمامك مباشرة إلى «${options.requestedClinicName}» ليوافق عليه مدير العيادة.`
+          : options.isClinicStaffSignup
+            ? 'تم إنشاء حسابك وإرسال رابط تفعيل إلى بريدك الإلكتروني. لا يشترط موافقة الأدمن — بعد تفعيل البريد يمكنك الدخول فور موافقة مدير العيادة على بريدك الإلكتروني.'
+            : 'تم إنشاء حسابك وإرسال رابط تفعيل إلى بريدك الإلكتروني. بعد الضغط على الرابط يمكنك تسجيل الدخول وسيُعرض طلبك على الأدمن للموافقة.'
       );
     } catch (err) {
       skipUnverifiedNoticeRef.current = false;
@@ -3964,6 +4003,7 @@ export default function App() {
                 activeSection={activeSection}
                 alertCount={visibleClinicAlerts.length}
                 clinicDoctorsCount={clinicDoctors.length}
+                pendingStaffRequestsCount={pendingClinicStaffCount}
                 onNavigate={handleSelectSection}
                 onOpenProfile={() =>
                   setProfileUpgradeModal({ open: true, mode: 'profile' })
@@ -4096,6 +4136,8 @@ export default function App() {
         authNotice={authNotice}
         isCloudSynced={Boolean(firebaseUser)}
         clinicDoctorsCount={clinicDoctors.length}
+        pendingStaffRequestsCount={pendingClinicStaffCount}
+        availableClinics={availableClinics}
         ownClinicApproved={ownClinicApproved}
         ownClinicName={ownEntityName}
         clinicMemberships={clinicMemberships}

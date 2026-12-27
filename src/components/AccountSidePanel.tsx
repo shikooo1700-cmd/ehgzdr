@@ -14,12 +14,14 @@ import {
   Stethoscope,
   UserCheck,
   UserPlus,
+  Users,
   Wrench,
   X,
 } from 'lucide-react';
 import { COMPANY_TARGET_SPECIALTIES, MEDICAL_SPECIALTIES } from '../data/seedData.ts';
 import type {
   AuthUser,
+  AvailableClinicOption,
   ClinicMembershipSummary,
   ClinicType,
   NavSection,
@@ -54,6 +56,9 @@ export interface GoogleSignInOptions {
   entityName?: string;
   phone?: string;
   isClinicStaffSignup?: boolean;
+  requestedStaffRole?: 'nursing' | 'reception';
+  requestedClinicOwnerId?: string;
+  requestedClinicName?: string;
 }
 
 export interface EmailRegisterOptions {
@@ -68,6 +73,9 @@ export interface EmailRegisterOptions {
   email: string;
   password: string;
   isClinicStaffSignup?: boolean;
+  requestedStaffRole?: 'nursing' | 'reception';
+  requestedClinicOwnerId?: string;
+  requestedClinicName?: string;
 }
 
 interface AccountSidePanelProps {
@@ -91,6 +99,8 @@ interface AccountSidePanelProps {
   }) => Promise<void>;
   isCloudSynced?: boolean;
   clinicDoctorsCount?: number;
+  pendingStaffRequestsCount?: number;
+  availableClinics?: AvailableClinicOption[];
   ownClinicApproved?: boolean;
   ownClinicName?: string;
   clinicMemberships?: ClinicMembershipSummary[];
@@ -102,9 +112,18 @@ interface AccountSidePanelProps {
   onNavigateWorkspace: (section: NavSection, reqTab?: RequestsTab) => void;
 }
 
+type RegistrationAccountKind =
+  | 'doctor'
+  | 'supplier'
+  | 'lab'
+  | 'maintenance'
+  | 'nursing'
+  | 'reception';
+
 const ROLE_OPTIONS: Array<{
-  id: UserRole;
+  id: RegistrationAccountKind;
   label: string;
+  badge?: string;
   nameLabel: string;
   namePlaceholder: string;
   entityLabel: string;
@@ -113,8 +132,9 @@ const ROLE_OPTIONS: Array<{
 }> = [
   {
     id: 'doctor',
-    label: 'طبيب',
-    nameLabel: 'اسم الطبيب الكامل',
+    label: 'مدير عيادة',
+    badge: 'موافقة الأدمن',
+    nameLabel: 'اسم مدير العيادة / الطبيب',
     namePlaceholder: 'أدخل اسم الطبيب الكامل',
     entityLabel: 'اسم العيادة / المركز',
     entityPlaceholder: 'أدخل اسم العيادة أو المركز',
@@ -123,6 +143,7 @@ const ROLE_OPTIONS: Array<{
   {
     id: 'supplier',
     label: 'شركة خامات',
+    badge: 'موافقة الأدمن',
     nameLabel: 'اسم المسؤول الكامل',
     namePlaceholder: 'أدخل اسم المسؤول الكامل',
     entityLabel: 'اسم شركة الخامات',
@@ -132,6 +153,7 @@ const ROLE_OPTIONS: Array<{
   {
     id: 'lab',
     label: 'معمل فني',
+    badge: 'موافقة الأدمن',
     nameLabel: 'اسم المسؤول الكامل',
     namePlaceholder: 'أدخل اسم المسؤول الكامل',
     entityLabel: 'اسم المعمل الفني',
@@ -141,11 +163,32 @@ const ROLE_OPTIONS: Array<{
   {
     id: 'maintenance',
     label: 'شركة صيانة',
+    badge: 'موافقة الأدمن',
     nameLabel: 'اسم المسؤول الكامل',
     namePlaceholder: 'أدخل اسم المسؤول الكامل',
     entityLabel: 'اسم شركة الصيانة',
     entityPlaceholder: 'أدخل اسم شركة الصيانة',
     icon: Wrench,
+  },
+  {
+    id: 'nursing',
+    label: 'تمريض',
+    badge: 'موافقة العيادة فقط',
+    nameLabel: 'الاسم الكامل للتمريض',
+    namePlaceholder: 'أدخل الاسم الكامل',
+    entityLabel: 'العيادة المطلوب الانضمام إليها',
+    entityPlaceholder: 'اختر العيادة',
+    icon: Users,
+  },
+  {
+    id: 'reception',
+    label: 'ريسبشن',
+    badge: 'موافقة العيادة فقط',
+    nameLabel: 'الاسم الكامل لموظف الاستقبال',
+    namePlaceholder: 'أدخل الاسم الكامل',
+    entityLabel: 'العيادة المطلوب الانضمام إليها',
+    entityPlaceholder: 'اختر العيادة',
+    icon: UserCheck,
   },
 ];
 
@@ -197,6 +240,8 @@ export function AccountSidePanel({
   onUpdateProfile,
   isCloudSynced = false,
   clinicDoctorsCount = 0,
+  pendingStaffRequestsCount = 0,
+  availableClinics = [],
   ownClinicApproved = false,
   ownClinicName,
   clinicMemberships = [],
@@ -206,11 +251,11 @@ export function AccountSidePanel({
   onNavigateWorkspace,
 }: AccountSidePanelProps) {
   const [authMode, setAuthMode] = useState<AuthPortalMode>('login');
-  const [selectedRole, setSelectedRole] = useState<UserRole>(
+  const [selectedRole, setSelectedRole] = useState<RegistrationAccountKind>(
     initialRole === 'admin' || initialRole === 'company' ? 'doctor' : initialRole
   );
   const [regClinicType, setRegClinicType] = useState<ClinicType>('single');
-  const [regIsClinicStaff, setRegIsClinicStaff] = useState(false);
+  const [selectedClinicOwnerId, setSelectedClinicOwnerId] = useState('');
   const [regSpecialtyChoice, setRegSpecialtyChoice] = useState<string>(MEDICAL_SPECIALTIES[0]);
   const [regCustomSpecialty, setRegCustomSpecialty] = useState('');
   const [regTargetSpecialtyChoice, setRegTargetSpecialtyChoice] = useState<string>(
@@ -305,12 +350,25 @@ export function AccountSidePanel({
     setError('');
   }
 
+  const isClinicStaffKind = selectedRole === 'nursing' || selectedRole === 'reception';
+  const selectedTargetClinic = isClinicStaffKind
+    ? availableClinics.find((c) => c.ownerId === selectedClinicOwnerId) || null
+    : null;
+
   function validateRegistrationBasics(): string | null {
     if (!fullName.trim()) {
       return 'يُرجى إدخال الاسم الكامل أولاً.';
     }
-    const isStaffMode = selectedRole === 'doctor' && regIsClinicStaff;
-    if (!isStaffMode && !entityName.trim()) {
+    if (isClinicStaffKind) {
+      if (!selectedTargetClinic) {
+        return 'يُرجى اختيار العيادة المطلوب إرسال طلب الانضمام إليها.';
+      }
+      if (!phone.trim() || phone.trim().length < 7) {
+        return 'يُرجى إدخال رقم هاتف صحيح للتواصل.';
+      }
+      return null;
+    }
+    if (!entityName.trim()) {
       return `يُرجى إدخال ${activeRoleMeta.entityLabel}.`;
     }
     if (selectedRole === 'doctor' && !resolvedRegSpecialty) {
@@ -344,22 +402,37 @@ export function AccountSidePanel({
       setError(validationError);
       return;
     }
-    const isStaffMode = selectedRole === 'doctor' && regIsClinicStaff;
     setSubmitting(true);
     try {
-      await onGoogleSignIn({
-        role: selectedRole,
-        fullName: fullName.trim(),
-        entityName: isStaffMode ? 'عضو فريق عمل بعيادة' : entityName.trim(),
-        phone: phone.trim(),
-        ...(selectedRole === 'doctor'
-          ? {
-              clinicType: isStaffMode ? 'polyclinic' : regClinicType,
-              specialty: resolvedRegSpecialty,
-              isClinicStaffSignup: isStaffMode,
-            }
-          : { targetSpecialty: resolvedRegTargetSpecialty }),
-      });
+      if (isClinicStaffKind && selectedTargetClinic) {
+        await onGoogleSignIn({
+          role: 'doctor',
+          fullName: fullName.trim(),
+          entityName: selectedTargetClinic.clinicName,
+          phone: phone.trim(),
+          clinicType: 'polyclinic',
+          specialty: selectedRole === 'nursing' ? 'تمريض' : 'ريسبشن واستقبال',
+          isClinicStaffSignup: true,
+          requestedStaffRole: selectedRole,
+          requestedClinicOwnerId: selectedTargetClinic.ownerId,
+          requestedClinicName: selectedTargetClinic.clinicName,
+        });
+      } else {
+        const backendRole: UserRole = selectedRole === 'nursing' || selectedRole === 'reception' ? 'doctor' : selectedRole;
+        await onGoogleSignIn({
+          role: backendRole,
+          fullName: fullName.trim(),
+          entityName: entityName.trim(),
+          phone: phone.trim(),
+          ...(backendRole === 'doctor'
+            ? {
+                clinicType: regClinicType,
+                specialty: resolvedRegSpecialty,
+                isClinicStaffSignup: false,
+              }
+            : { targetSpecialty: resolvedRegTargetSpecialty }),
+        });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر إتمام التسجيل عبر حساب Google.');
     } finally {
@@ -400,24 +473,41 @@ export function AccountSidePanel({
       setError('يجب أن تتكون كلمة المرور من 6 أحرف على الأقل.');
       return;
     }
-    const isStaffMode = selectedRole === 'doctor' && regIsClinicStaff;
     setSubmitting(true);
     try {
-      await onEmailRegister({
-        role: selectedRole,
-        fullName: fullName.trim(),
-        entityName: isStaffMode ? 'عضو فريق عمل بعيادة' : entityName.trim(),
-        phone: phone.trim(),
-        email: email.trim(),
-        password,
-        ...(selectedRole === 'doctor'
-          ? {
-              clinicType: isStaffMode ? 'polyclinic' : regClinicType,
-              specialty: resolvedRegSpecialty,
-              isClinicStaffSignup: isStaffMode,
-            }
-          : { targetSpecialty: resolvedRegTargetSpecialty }),
-      });
+      if (isClinicStaffKind && selectedTargetClinic) {
+        await onEmailRegister({
+          role: 'doctor',
+          fullName: fullName.trim(),
+          entityName: selectedTargetClinic.clinicName,
+          phone: phone.trim(),
+          email: email.trim(),
+          password,
+          clinicType: 'polyclinic',
+          specialty: selectedRole === 'nursing' ? 'تمريض' : 'ريسبشن واستقبال',
+          isClinicStaffSignup: true,
+          requestedStaffRole: selectedRole,
+          requestedClinicOwnerId: selectedTargetClinic.ownerId,
+          requestedClinicName: selectedTargetClinic.clinicName,
+        });
+      } else {
+        const backendRole: UserRole = selectedRole === 'nursing' || selectedRole === 'reception' ? 'doctor' : selectedRole;
+        await onEmailRegister({
+          role: backendRole,
+          fullName: fullName.trim(),
+          entityName: entityName.trim(),
+          phone: phone.trim(),
+          email: email.trim(),
+          password,
+          ...(backendRole === 'doctor'
+            ? {
+                clinicType: regClinicType,
+                specialty: resolvedRegSpecialty,
+                isClinicStaffSignup: false,
+              }
+            : { targetSpecialty: resolvedRegTargetSpecialty }),
+        });
+      }
       setPassword('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر إنشاء الحساب الجديد.');
@@ -698,13 +788,23 @@ export function AccountSidePanel({
                                 ? 'ريسبشن'
                                 : 'طبيب بالعيادة'
                           }`
-                        : clinicDoctorsCount > 0
-                          ? `${clinicDoctorsCount + 1} أعضاء مسجلين · إدارة الصلاحيات بالبريد`
-                          : 'إضافة أطباء وتمريض وريسبشن وتحديد الصلاحيات'}
+                        : pendingStaffRequestsCount > 0
+                          ? `لديك ${pendingStaffRequestsCount} طلب انضمام (تمريض / ريسبشن) بانتظار موافقتك`
+                          : clinicDoctorsCount > 0
+                            ? `${clinicDoctorsCount + 1} أعضاء مسجلين · إدارة الصلاحيات بالبريد`
+                            : 'إضافة أطباء وتمريض وريسبشن وتحديد الصلاحيات'}
                     </p>
                   </div>
-                  <span className="shrink-0 text-xs font-semibold text-blue-700 whitespace-nowrap">
-                    عرض
+                  <span
+                    className={`shrink-0 text-xs font-semibold whitespace-nowrap ${
+                      !currentUser.invitedClinicOwnerId && pendingStaffRequestsCount > 0
+                        ? 'text-amber-700'
+                        : 'text-blue-700'
+                    }`}
+                  >
+                    {!currentUser.invitedClinicOwnerId && pendingStaffRequestsCount > 0
+                      ? 'مراجعة'
+                      : 'عرض'}
                   </span>
                 </button>
               )}
@@ -1240,6 +1340,7 @@ export function AccountSidePanel({
                       {ROLE_OPTIONS.map((role) => {
                         const Icon = role.icon;
                         const active = selectedRole === role.id;
+                        const isStaffRole = role.id === 'nursing' || role.id === 'reception';
                         return (
                           <button
                             key={role.id}
@@ -1248,94 +1349,113 @@ export function AccountSidePanel({
                               setSelectedRole(role.id);
                               setError('');
                             }}
-                            className={`flex items-center justify-center gap-1.5 rounded-md px-2 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                            className={`flex flex-col items-center justify-center gap-0.5 rounded-md px-2 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
                               active
-                                ? 'bg-white text-blue-800 shadow-xs'
+                                ? isStaffRole
+                                  ? 'bg-white text-emerald-800 shadow-xs ring-1 ring-emerald-200'
+                                  : 'bg-white text-blue-800 shadow-xs'
                                 : 'text-slate-600 hover:text-slate-900'
                             }`}
                           >
-                            <Icon className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                            <span>{role.label}</span>
+                            <span className="flex items-center gap-1.5">
+                              <Icon
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  isStaffRole ? 'text-emerald-700' : 'text-blue-700'
+                                }`}
+                              />
+                              <span>{role.label}</span>
+                            </span>
+                            {role.badge && (
+                              <span
+                                className={`text-[9.5px] font-medium ${
+                                  isStaffRole ? 'text-emerald-700' : 'text-slate-400'
+                                }`}
+                              >
+                                {role.badge}
+                              </span>
+                            )}
                           </button>
                         );
                       })}
                     </div>
                   </div>
 
-                  {selectedRole === 'doctor' ? (
+                  {isClinicStaffKind ? (
                     <div className="space-y-3">
+                      <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-[11px] leading-relaxed text-emerald-950">
+                        <span className="font-bold">لا يشترط موافقة الأدمن:</span>{' '}
+                        سيُرسل طلب انضمامك كـ «{selectedRole === 'nursing' ? 'تمريض' : 'ريسبشن'}» مباشرة إلى العيادة المختارة، وتُفعّل صلاحية الدخول فور موافقة مدير العيادة.
+                      </div>
+
                       <div>
-                        <p className="mb-1.5 text-xs font-semibold text-slate-700">
-                          هل تسجّل لفتح عيادة جديدة أم كعضو فريق عمل؟
-                        </p>
+                        <label
+                          htmlFor="reg-target-clinic"
+                          className="mb-1 block text-xs font-semibold text-slate-700"
+                        >
+                          اختر العيادة المطلوب الانضمام إليها
+                        </label>
+                        {availableClinics.length === 0 ? (
+                          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                            لا توجد عيادات معتمدة متاحة حالياً للاختيار. تواصل مع مدير العيادة لإضافة بريدك الإلكتروني مباشرة أو حاول بعد قليل.
+                          </div>
+                        ) : (
+                          <select
+                            id="reg-target-clinic"
+                            value={selectedClinicOwnerId}
+                            onChange={(e) => {
+                              setSelectedClinicOwnerId(e.target.value);
+                              setError('');
+                            }}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs font-medium text-slate-900 outline-none focus:border-emerald-600"
+                          >
+                            <option value="">-- اختر العيادة --</option>
+                            {availableClinics.map((clinic) => (
+                              <option key={clinic.ownerId} value={clinic.ownerId}>
+                                {clinic.clinicName}
+                                {clinic.city ? ` — ${clinic.city}` : ''}
+                                {clinic.specialty ? ` (${clinic.specialty})` : ''}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+                    </div>
+                  ) : selectedRole === 'doctor' ? (
+                    <div className="space-y-3">
+                      <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] leading-relaxed text-amber-950">
+                        <span className="font-bold">يشترط موافقة الأدمن:</span>{' '}
+                        تُراجع طلبات فتح العيادات الجديدة بواسطة أدمن المنصة قبل التفعيل.
+                      </div>
+
+                      <div>
+                        <p className="mb-1.5 text-xs font-semibold text-slate-700">نوع العيادة</p>
                         <div className="grid grid-cols-2 gap-1.5">
                           <button
                             type="button"
-                            onClick={() => {
-                              setRegIsClinicStaff(false);
-                              setError('');
-                            }}
-                            className={`rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
-                              !regIsClinicStaff
+                            onClick={() => setRegClinicType('single')}
+                            className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
+                              regClinicType === 'single'
                                 ? 'border-blue-600 bg-blue-50 text-blue-900'
                                 : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                             }`}
                           >
-                            مالك عيادة جديدة
+                            <Stethoscope className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                            <span>عيادة شخصية</span>
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              setRegIsClinicStaff(true);
-                              setError('');
-                            }}
-                            className={`rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
-                              regIsClinicStaff
+                            onClick={() => setRegClinicType('polyclinic')}
+                            className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
+                              regClinicType === 'polyclinic'
                                 ? 'border-blue-600 bg-blue-50 text-blue-900'
                                 : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                             }`}
                           >
-                            عضو فريق عمل بعيادة
+                            <Building2 className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                            <span>بولي كلينيك</span>
                           </button>
                         </div>
                       </div>
-
-                      {regIsClinicStaff ? (
-                        <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] leading-relaxed text-emerald-950">
-                          <span className="font-bold">لا يشترط موافقة الأدمن:</span>{' '}
-                          يكفي موافقة مدير العيادة فقط على بريدك الإلكتروني (طبيب / تمريض / ريسبشن) لتفعيل الدخول مباشرة، ويمكن استخدام نفس البريد لأكثر من عيادة.
-                        </div>
-                      ) : (
-                        <div>
-                          <p className="mb-1.5 text-xs font-semibold text-slate-700">نوع العيادة</p>
-                          <div className="grid grid-cols-2 gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setRegClinicType('single')}
-                              className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
-                                regClinicType === 'single'
-                                  ? 'border-blue-600 bg-blue-50 text-blue-900'
-                                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                              }`}
-                            >
-                              <Stethoscope className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                              <span>عيادة شخصية</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setRegClinicType('polyclinic')}
-                              className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors ${
-                                regClinicType === 'polyclinic'
-                                  ? 'border-blue-600 bg-blue-50 text-blue-900'
-                                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                              }`}
-                            >
-                              <Building2 className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                              <span>بولي كلينيك</span>
-                            </button>
-                          </div>
-                        </div>
-                      )}
 
                       <div>
                         <label
@@ -1370,36 +1490,43 @@ export function AccountSidePanel({
                       </div>
                     </div>
                   ) : (
-                    <div>
-                      <label
-                        htmlFor="reg-company-target-specialty"
-                        className="mb-1 block text-xs font-medium text-slate-700"
-                      >
-                        التخصص المستهدف
-                      </label>
-                      <select
-                        id="reg-company-target-specialty"
-                        value={regTargetSpecialtyChoice}
-                        onChange={(e) => setRegTargetSpecialtyChoice(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                      >
-                        {COMPANY_TARGET_SPECIALTIES.map((spec) => (
-                          <option key={spec} value={spec}>
-                            {spec}
-                          </option>
-                        ))}
-                        <option value={CUSTOM_SPECIALTY_VALUE}>تخصص مستهدف آخر (كتابة يدوية)...</option>
-                      </select>
-                      {regTargetSpecialtyChoice === CUSTOM_SPECIALTY_VALUE && (
-                        <input
-                          type="text"
-                          value={regCustomTargetSpecialty}
-                          onChange={(e) => setRegCustomTargetSpecialty(e.target.value)}
-                          maxLength={100}
-                          placeholder="اكتب التخصص المستهدف..."
-                          className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                        />
-                      )}
+                    <div className="space-y-3">
+                      <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] leading-relaxed text-amber-950">
+                        <span className="font-bold">يشترط موافقة الأدمن:</span>{' '}
+                        تُراجع طلبات الشركات والمعامل بواسطة أدمن المنصة قبل التفعيل.
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="reg-company-target-specialty"
+                          className="mb-1 block text-xs font-medium text-slate-700"
+                        >
+                          التخصص المستهدف
+                        </label>
+                        <select
+                          id="reg-company-target-specialty"
+                          value={regTargetSpecialtyChoice}
+                          onChange={(e) => setRegTargetSpecialtyChoice(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                        >
+                          {COMPANY_TARGET_SPECIALTIES.map((spec) => (
+                            <option key={spec} value={spec}>
+                              {spec}
+                            </option>
+                          ))}
+                          <option value={CUSTOM_SPECIALTY_VALUE}>تخصص مستهدف آخر (كتابة يدوية)...</option>
+                        </select>
+                        {regTargetSpecialtyChoice === CUSTOM_SPECIALTY_VALUE && (
+                          <input
+                            type="text"
+                            value={regCustomTargetSpecialty}
+                            onChange={(e) => setRegCustomTargetSpecialty(e.target.value)}
+                            maxLength={100}
+                            placeholder="اكتب التخصص المستهدف..."
+                            className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                          />
+                        )}
+                      </div>
                     </div>
                   )}
 
@@ -1418,7 +1545,7 @@ export function AccountSidePanel({
                       />
                     </div>
 
-                    {!(selectedRole === 'doctor' && regIsClinicStaff) && (
+                    {!isClinicStaffKind && (
                       <div>
                         <label className="mb-1 block text-xs font-medium text-slate-700">
                           {activeRoleMeta.entityLabel}
@@ -1453,11 +1580,19 @@ export function AccountSidePanel({
                     type="button"
                     disabled={submitting}
                     onClick={handleGoogleRegisterClick}
-                    className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-blue-700 px-4 py-3 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+                    className={`flex w-full items-center justify-center gap-2.5 rounded-xl px-4 py-3 text-xs font-semibold text-white shadow-xs transition-colors disabled:opacity-60 whitespace-nowrap ${
+                      isClinicStaffKind
+                        ? 'bg-emerald-700 hover:bg-emerald-800'
+                        : 'bg-blue-700 hover:bg-blue-800'
+                    }`}
                   >
                     <GoogleMark />
                     <span>
-                      {submitting ? 'جاري إرسال الطلب...' : 'تسجيل مستخدم جديد بحساب Google'}
+                      {submitting
+                        ? 'جاري إرسال الطلب...'
+                        : isClinicStaffKind
+                          ? 'إرسال طلب الانضمام بحساب Google'
+                          : 'تسجيل مستخدم جديد بحساب Google'}
                     </span>
                   </button>
 
@@ -1482,7 +1617,7 @@ export function AccountSidePanel({
                           dir="ltr"
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
-                          placeholder="doctor@clinic.com"
+                          placeholder={isClinicStaffKind ? 'staff@clinic.com' : 'doctor@clinic.com'}
                           className="w-full rounded-lg border border-slate-300 py-2 pr-9 pl-3 text-left font-mono text-xs text-slate-900 outline-none focus:border-blue-600"
                         />
                       </div>
@@ -1508,15 +1643,31 @@ export function AccountSidePanel({
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-blue-700/30 bg-blue-50/70 px-4 py-2.5 text-xs font-semibold text-blue-900 transition-colors hover:bg-blue-100/70 disabled:opacity-60"
+                      className={`flex w-full items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                        isClinicStaffKind
+                          ? 'border-emerald-700/30 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/70'
+                          : 'border-blue-700/30 bg-blue-50/70 text-blue-900 hover:bg-blue-100/70'
+                      }`}
                     >
-                      <UserPlus className="h-3.5 w-3.5 text-blue-700" />
-                      <span>{submitting ? 'جاري إنشاء الحساب...' : 'إنشاء حساب بالبريد الإلكتروني'}</span>
+                      <UserPlus
+                        className={`h-3.5 w-3.5 ${
+                          isClinicStaffKind ? 'text-emerald-700' : 'text-blue-700'
+                        }`}
+                      />
+                      <span>
+                        {submitting
+                          ? 'جاري إرسال الطلب...'
+                          : isClinicStaffKind
+                            ? 'إرسال طلب الانضمام بالبريد الإلكتروني'
+                            : 'إنشاء حساب بالبريد الإلكتروني'}
+                      </span>
                     </button>
                   </form>
 
                   <p className="text-[11px] leading-relaxed text-slate-500">
-                    تُرسل طلبات التسجيل الجديدة لمراجعة الأدمن وتُفعّل فور الاعتماد.
+                    {isClinicStaffKind
+                      ? 'لا يشترط موافقة الأدمن للتمريض أو الريسبشن — يُرسل الطلب مباشرة لمدير العيادة المختارة لقبوله.'
+                      : 'تُرسل طلبات تسجيل مدير العيادة أو الشركة أو المعمل لمراجعة الأدمن وتُفعّل فور الاعتماد.'}
                   </p>
 
                   <div className="border-t border-slate-200 pt-3 text-center">

@@ -1027,6 +1027,27 @@ export function DoctorProfileAndUpgradeModal({
                   </form>
                 )}
 
+                {/* Pending Staff Join Requests Banner */}
+                {!isInvitedMember && (() => {
+                  const pendingMembers = clinicDoctors.filter(
+                    (m) => normalizeClinicStaffApprovalStatus(m.approvalStatus) === 'pending'
+                  );
+                  if (pendingMembers.length === 0) return null;
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50/85 px-4 py-2.5 text-xs text-amber-950">
+                      <div className="flex items-center gap-2 font-bold">
+                        <Clock className="h-4 w-4 shrink-0 text-amber-700" />
+                        <span>
+                          لديك {pendingMembers.length} {pendingMembers.length === 1 ? 'طلب انضمام' : 'طلبات انضمام'} بانتظار موافقتك (لا يشترط موافقة الأدمن)
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-medium text-amber-900/90">
+                        اضغط «موافقة وتفعيل» لتفعيل الدخول فوراً
+                      </span>
+                    </div>
+                  );
+                })()}
+
                 {/* Roster List */}
                 <div className="divide-y divide-slate-100">
                   {/* Primary Owner Row (when owner is viewing) */}
@@ -1060,22 +1081,31 @@ export function DoctorProfileAndUpgradeModal({
                       لم تتم إضافة أعضاء آخرين لفريق العيادة (أطباء، تمريض، ريسبشن) بعد.
                     </div>
                   ) : (
-                    clinicDoctors.map((member) => {
+                    [...clinicDoctors]
+                      .sort((a, b) => {
+                        const aPending = normalizeClinicStaffApprovalStatus(a.approvalStatus) === 'pending' ? 0 : 1;
+                        const bPending = normalizeClinicStaffApprovalStatus(b.approvalStatus) === 'pending' ? 0 : 1;
+                        return aPending - bPending;
+                      })
+                      .map((member) => {
                       const memberRole = normalizeInvitedClinicStaffRole(member.staffRole);
                       const memberRoleLabel = CLINIC_STAFF_ROLE_LABELS[memberRole];
                       const memberApproval = normalizeClinicStaffApprovalStatus(
                         member.approvalStatus
                       );
                       const statusBusy = doctorStatusUpdatingId === member.id;
+                      const isSelfJoinRequest = member.id.startsWith('join_');
                       const statusLabel =
                         memberApproval === 'approved'
                           ? member.memberUid
                             ? 'معتمد ومفعّل'
                             : 'معتمد · بانتظار الدخول بالإيميل'
                           : memberApproval === 'pending'
-                            ? member.memberUid
-                              ? 'تحقق من الإيميل · بانتظار موافقتك'
-                              : CLINIC_STAFF_APPROVAL_LABELS.pending
+                            ? isSelfJoinRequest
+                              ? 'طلب انضمام مباشر · بانتظار موافقتك'
+                              : member.memberUid
+                                ? 'تحقق من الإيميل · بانتظار موافقتك'
+                                : CLINIC_STAFF_APPROVAL_LABELS.pending
                             : CLINIC_STAFF_APPROVAL_LABELS.suspended;
                       return (
                       <div
@@ -1204,12 +1234,16 @@ export function DoctorProfileAndUpgradeModal({
                                 type="button"
                                 disabled={doctorDeletingId === member.id}
                                 onClick={() => void handleRemoveDoctorEntry(member)}
-                                aria-label={`حذف ${member.name}`}
+                                aria-label={`${memberApproval === 'pending' && isSelfJoinRequest ? 'رفض' : 'حذف'} ${member.name}`}
                                 className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 transition-colors hover:bg-rose-50 disabled:opacity-50 whitespace-nowrap"
                               >
                                 <Trash2 className="h-3 w-3" />
                                 <span>
-                                  {doctorDeletingId === member.id ? 'جاري الحذف...' : 'إزالة'}
+                                  {doctorDeletingId === member.id
+                                    ? 'جاري التنفيذ...'
+                                    : memberApproval === 'pending' && isSelfJoinRequest
+                                      ? 'رفض الطلب'
+                                      : 'إزالة'}
                                 </span>
                               </button>
                             )}

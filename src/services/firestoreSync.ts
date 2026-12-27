@@ -412,6 +412,7 @@ export interface FirestoreApprovalResult {
   ownClinicApproved?: boolean;
   ownEntityName?: string;
   isClinicStaffSignup?: boolean;
+  joinRequestSent?: boolean;
   clinicMemberships?: ClinicMembershipSummary[];
   entityName?: string;
   phone?: string;
@@ -435,6 +436,9 @@ export interface EnsureUserProfileOptions {
   entityName?: string;
   phone?: string;
   isClinicStaffSignup?: boolean;
+  requestedStaffRole?: 'nursing' | 'reception';
+  requestedClinicOwnerId?: string;
+  requestedClinicName?: string;
 }
 
 export async function ensureUserProfiles(
@@ -527,7 +531,11 @@ export async function ensureUserProfiles(
   let resolvedClinicRole: ClinicStaffRole | undefined =
     resolvedRole === 'doctor' ? 'manager' : undefined;
   let resolvedIsClinicStaffSignup =
-    resolvedRole === 'doctor' && Boolean(opts.isClinicStaffSignup);
+    resolvedRole === 'doctor' &&
+    (Boolean(opts.isClinicStaffSignup) ||
+      opts.requestedStaffRole === 'nursing' ||
+      opts.requestedStaffRole === 'reception');
+  let resolvedJoinRequestSent = false;
   let rejectionReason: string | undefined;
   let workspaceSeeded = isBootstrapAdmin;
 
@@ -923,6 +931,86 @@ export async function ensureUserProfiles(
         }
       }
 
+      // 2b. If nursing/reception user registered with a target clinic, submit a direct pending join request
+      const requestedStaffRole =
+        opts.requestedStaffRole === 'nursing' || opts.requestedStaffRole === 'reception'
+          ? opts.requestedStaffRole
+          : undefined;
+      const requestedClinicOwnerId =
+        typeof opts.requestedClinicOwnerId === 'string' && opts.requestedClinicOwnerId.trim()
+          ? opts.requestedClinicOwnerId.trim()
+          : undefined;
+      if (
+        requestedStaffRole &&
+        requestedClinicOwnerId &&
+        requestedClinicOwnerId !== user.uid &&
+        !collectedMembershipsByOwner.has(requestedClinicOwnerId)
+      ) {
+        const requestedClinicName = clip(
+          opts.requestedClinicName || resolvedEntityName,
+          140,
+          'عيادة طبية'
+        );
+        const defaultSpec = requestedStaffRole === 'nursing' ? 'تمريض' : 'ريسبشن واستقبال';
+        const joinId = sanitizeId(`join_${requestedClinicOwnerId}_${user.uid}`);
+        const joinRef = doc(db, 'clinicDoctors', joinId);
+        try {
+          const existingJoinSnap = await getDoc(joinRef);
+          if (!existingJoinSnap.exists()) {
+            await setDoc(joinRef, {
+              id: joinId,
+              clinicOwnerId: requestedClinicOwnerId,
+              clinicName: requestedClinicName,
+              name: resolvedDisplayName,
+              email: normalizedEmail,
+              specialty: defaultSpec,
+              staffRole: requestedStaffRole,
+              approvalStatus: 'pending',
+              phone: resolvedPhone || '',
+              chairNumber: '',
+              memberUid: user.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            resolvedJoinRequestSent = true;
+            collectedMembershipsByOwner.set(requestedClinicOwnerId, {
+              clinicOwnerId: requestedClinicOwnerId,
+              clinicName: requestedClinicName,
+              doctorName: resolvedDisplayName,
+              specialty: defaultSpec,
+              staffRole: requestedStaffRole,
+              approvalStatus: 'pending',
+              clinicDoctorId: joinId,
+            });
+          } else {
+            const jData = existingJoinSnap.data();
+            collectedMembershipsByOwner.set(requestedClinicOwnerId, {
+              clinicOwnerId: requestedClinicOwnerId,
+              clinicName: clip(
+                typeof jData.clinicName === 'string' ? jData.clinicName : requestedClinicName,
+                140,
+                requestedClinicName
+              ),
+              doctorName: clip(
+                typeof jData.name === 'string' ? jData.name : resolvedDisplayName,
+                120,
+                resolvedDisplayName
+              ),
+              specialty: clip(
+                typeof jData.specialty === 'string' ? jData.specialty : defaultSpec,
+                100,
+                defaultSpec
+              ),
+              staffRole: normalizeInvitedClinicStaffRole(jData.staffRole || requestedStaffRole),
+              approvalStatus: normalizeClinicStaffApprovalStatus(jData.approvalStatus),
+              clinicDoctorId: existingJoinSnap.id,
+            });
+          }
+        } catch (joinErr) {
+          console.warn('Could not submit clinic join request:', joinErr);
+        }
+      }
+
       // 3. Pick active clinic workspace cleanly across own clinic + all invited clinics
       const allMemberships = Array.from(collectedMembershipsByOwner.values());
       const approvedMemberships = allMemberships.filter(
@@ -1034,6 +1122,7 @@ export async function ensureUserProfiles(
     ownClinicApproved,
     ownEntityName,
     isClinicStaffSignup: resolvedIsClinicStaffSignup,
+    joinRequestSent: resolvedJoinRequestSent,
     clinicMemberships: Array.from(collectedMembershipsByOwner.values()),
     entityName: resolvedEntityName,
     phone: resolvedPhone,

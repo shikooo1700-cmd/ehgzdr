@@ -353,6 +353,15 @@ export interface ClinicMembershipSummary {
   clinicDoctorId: string;
 }
 
+export interface AvailableClinicOption {
+  ownerId: string;
+  clinicName: string;
+  doctorName?: string;
+  specialty?: string;
+  city?: string;
+  area?: string;
+}
+
 export interface DoctorProfile {
   id: string;
   ownerId?: string;
