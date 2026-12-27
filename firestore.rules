@@ -988,12 +988,12 @@ service cloud.firestore {
         && isValidId(memberId)
         && (resource == null
           || isClinicMember(existing().clinicOwnerId)
-          || existing().email == request.auth.token.email
+          || existing().email == request.auth.token.email.lower()
           || ('memberUid' in existing() && existing().memberUid == request.auth.uid)
           || isAdmin());
       allow list: if isVerifiedUser()
         && (isClinicMember(existing().clinicOwnerId)
-          || existing().email == request.auth.token.email
+          || existing().email == request.auth.token.email.lower()
           || existing().memberUid == request.auth.uid
           || isBootstrappedAdmin());
       allow create: if isValidId(memberId)
@@ -1026,7 +1026,7 @@ service cloud.firestore {
             'clinicName', 'name', 'email', 'specialty', 'staffRole', 'approvalStatus', 'phone', 'chairNumber', 'updatedAt'
           ])
         ) || (
-          existing().email == request.auth.token.email
+          existing().email == request.auth.token.email.lower()
           && incoming().diff(existing()).affectedKeys().hasOnly(['memberUid', 'updatedAt'])
           && incoming().memberUid == request.auth.uid
         ))
@@ -1043,7 +1043,10 @@ service cloud.firestore {
     match /clinicMemberships/{membershipId} {
       allow get: if isVerifiedUser()
         && isValidId(membershipId)
-        && (isOwner(existing().memberUid) || isOwner(existing().clinicOwnerId) || isAdmin());
+        && (resource == null
+          || isOwner(existing().memberUid)
+          || isOwner(existing().clinicOwnerId)
+          || isAdmin());
       allow list: if isVerifiedUser()
         && (existing().memberUid == request.auth.uid || existing().clinicOwnerId == request.auth.uid || isBootstrappedAdmin());
       allow create: if isVerifiedUser()
@@ -1054,7 +1057,7 @@ service cloud.firestore {
         && membershipId == (incoming().clinicOwnerId + '_' + request.auth.uid)
         && exists(/databases/$(database)/documents/clinicDoctors/$(incoming().clinicDoctorId))
         && get(/databases/$(database)/documents/clinicDoctors/$(incoming().clinicDoctorId)).data.clinicOwnerId == incoming().clinicOwnerId
-        && get(/databases/$(database)/documents/clinicDoctors/$(incoming().clinicDoctorId)).data.email == request.auth.token.email
+        && get(/databases/$(database)/documents/clinicDoctors/$(incoming().clinicDoctorId)).data.email == request.auth.token.email.lower()
         && (
           !('approvalStatus' in get(/databases/$(database)/documents/clinicDoctors/$(incoming().clinicDoctorId)).data)
           || get(/databases/$(database)/documents/clinicDoctors/$(incoming().clinicDoctorId)).data.approvalStatus == 'approved'
@@ -1072,7 +1075,7 @@ service cloud.firestore {
           )
         )
         && exists(/databases/$(database)/documents/users/$(incoming().clinicOwnerId))
-        && get(/databases/$(database)/documents/users/$(incoming().clinicOwnerId)).data.role == 'doctor'
+        && get(/databases/$(database)/documents/users/$(incoming().clinicOwnerId)).data.role in ['doctor', 'admin']
         && get(/databases/$(database)/documents/users/$(incoming().clinicOwnerId)).data.approvalStatus == 'approved'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;

@@ -843,10 +843,14 @@ export async function ensureUserProfiles(
         try {
           // Link this verified user's UID on every inviting clinic so each manager sees who verified
           if (inviteData.memberUid !== user.uid) {
-            await updateDoc(inviteDoc.ref, {
-              memberUid: user.uid,
-              updatedAt: serverTimestamp(),
-            });
+            try {
+              await updateDoc(inviteDoc.ref, {
+                memberUid: user.uid,
+                updatedAt: serverTimestamp(),
+              });
+            } catch (linkErr) {
+              console.warn('Could not link memberUid on clinic invite:', linkErr);
+            }
           }
 
           const existingSummary = collectedMembershipsByOwner.get(clinicOwnerId);
@@ -926,8 +930,8 @@ export async function ensureUserProfiles(
               clinicDoctorId: String(existingMembershipData.clinicDoctorId || inviteDoc.id),
             });
           }
-        } catch {
-          // Skip if inviting clinic is unapproved or membership cannot be claimed yet
+        } catch (claimErr) {
+          console.warn('Could not claim clinic membership:', claimErr);
         }
       }
 
@@ -1102,8 +1106,8 @@ export async function ensureUserProfiles(
           resolvedClinicType = 'polyclinic';
         }
       }
-    } catch {
-      // Non-fatal: continue normal sign-in flow if invite check fails
+    } catch (syncErr) {
+      console.warn('Could not complete clinic invite/membership sync:', syncErr);
     }
   }
 
