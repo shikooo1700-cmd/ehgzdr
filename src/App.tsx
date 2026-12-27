@@ -81,6 +81,17 @@ import {
 import { INITIAL_WORKSPACE_DATA } from './data/seedData.ts';
 import { auth, googleProvider } from './firebase.ts';
 import {
+  CLINIC_STAFF_ROLE_LABELS,
+  getClinicPermissions,
+  normalizeClinicStaffApprovalStatus,
+  normalizeInvitedClinicStaffRole,
+} from './utils/clinicPermissions.ts';
+import type {
+  ClinicMembershipSummary,
+  ClinicStaffApprovalStatus,
+  InvitedClinicStaffRole,
+} from './types/dental.ts';
+import {
   ADMIN_BOOTSTRAP_EMAIL,
   archiveAndDeleteFirestoreDoctor,
   cleanupLegacySeededSuppliersForAdmin,
@@ -113,15 +124,19 @@ import {
   subscribeArchivedDoctors,
   subscribeClinicDoctors,
   subscribeFirestoreRegistrations,
+  subscribeMyAllClinicMemberships,
+  subscribeMyClinicMembership,
   subscribePatientProfiles,
   subscribePatientSpecialtyFiles,
   subscribePublicBookedSlots,
   subscribePublicDoctors,
   subscribeUserWorkspace,
+  switchActiveClinicMembership,
   syncClinicBookedSlotsFromBookings,
   syncClinicDoctorToPublicDirectory,
   unpublishFirestorePublicDoctorsByOwner,
   updateFirestoreBooking,
+  updateFirestoreClinicDoctorApproval,
   updateFirestoreLabStatus,
   updateFirestoreMaintenanceStatus,
   updateFirestoreSupplyStatus,
@@ -251,16 +266,6 @@ const ROLE_LABELS: Record<UserRole, string> = {
 };
 
 const VISITOR_SECTIONS: NavSection[] = ['home'];
-const DOCTOR_SECTIONS: NavSection[] = [
-  'bookings',
-  'patients',
-  'stats',
-  'suppliers',
-  'maintenance',
-  'labs',
-  'requests',
-  'development',
-];
 const SUPPLIER_SECTIONS: NavSection[] = ['suppliers', 'requests'];
 const LAB_SECTIONS: NavSection[] = ['labs', 'requests'];
 const MAINTENANCE_SECTIONS: NavSection[] = ['maintenance', 'requests'];
@@ -269,7 +274,7 @@ const ADMIN_SECTIONS: NavSection[] = ['approvals'];
 function getAllowedSections(user: AuthUser | null): NavSection[] {
   if (!user) return VISITOR_SECTIONS;
   if (user.role === 'admin') return ADMIN_SECTIONS;
-  if (user.role === 'doctor') return DOCTOR_SECTIONS;
+  if (user.role === 'doctor') return getClinicPermissions(user).allowedSections;
   if (user.role === 'supplier') return SUPPLIER_SECTIONS;
   if (user.role === 'lab') return LAB_SECTIONS;
   if (user.role === 'maintenance') return MAINTENANCE_SECTIONS;
@@ -351,6 +356,10 @@ export default function App() {
 
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [ownClinicApproved, setOwnClinicApproved] = useState(false);
+  const [ownEntityName, setOwnEntityName] = useState<string | undefined>(undefined);
+  const [clinicMemberships, setClinicMemberships] = useState<ClinicMembershipSummary[]>([]);
+  const [switchingClinicOwnerId, setSwitchingClinicOwnerId] = useState<string | null>(null);
   const [authPanelOpen, setAuthPanelOpen] = useState(false);
   const [authInitialRole, setAuthInitialRole] = useState<UserRole>('doctor');
   const [authNotice, setAuthNotice] = useState('');
@@ -624,6 +633,7 @@ export default function App() {
     return firebaseUser.uid;
   }, [firebaseUser, authUser?.role, authUser?.invitedClinicOwnerId]);
 
+  const clinicPermissions = useMemo(() => getClinicPermissions(authUser), [authUser]);
   const allowedSections = useMemo(() => getAllowedSections(authUser), [authUser]);
   const isDoctorOrCompanySidebar = Boolean(
     authUser &&
@@ -905,8 +915,23 @@ export default function App() {
   }, [firebaseUser]);
 
   useEffect(() => {
+    if (
+      authUser &&
+      allowedSections.length > 0 &&
+      !allowedSections.includes(activeSection)
+    ) {
+      setActiveSection(allowedSections[0]);
+    }
+  }, [authUser, allowedSections, activeSection]);
+
+  useEffect(() => {
     let cancelled = false;
-    if (!firebaseUser || authUser?.role !== 'doctor' || !effectiveClinicOwnerId) {
+    if (
+      !firebaseUser ||
+      authUser?.role !== 'doctor' ||
+      !clinicPermissions.canViewFinancialStats ||
+      !effectiveClinicOwnerId
+    ) {
       setClinicExpenses([]);
       setClinicExpensesLoading(false);
       return;
@@ -923,7 +948,12 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [firebaseUser, authUser?.role, effectiveClinicOwnerId]);
+  }, [
+    firebaseUser,
+    authUser?.role,
+    clinicPermissions.canViewFinancialStats,
+    effectiveClinicOwnerId,
+  ]);
 
   useEffect(() => {
     if (!firebaseUser || authUser?.role !== 'doctor' || !effectiveClinicOwnerId) {
@@ -947,6 +977,12 @@ export default function App() {
           ? JSON.stringify(clinicDefaults.workingSchedule)
           : '';
         for (const member of members) {
+          if (
+            normalizeInvitedClinicStaffRole(member.staffRole) !== 'doctor' ||
+            normalizeClinicStaffApprovalStatus(member.approvalStatus) !== 'approved'
+          ) {
+            continue;
+          }
           const syncKey = `${member.id}:${member.name}:${member.specialty}:${member.clinicName}:${member.chairNumber || ''}:${clinicDefaults.clinicAddress || ''}:${clinicDefaults.clinicPhone || ''}:${clinicDefaults.consultationFee ?? ''}:${clinicDefaults.workingDays || ''}:${clinicDefaults.workingHours || ''}:${scheduleSig}:${clinicDefaults.autoConfirmOnlineBookings ?? ''}`;
           if (!syncedClinicDoctorsRef.current.has(syncKey)) {
             syncedClinicDoctorsRef.current.add(syncKey);
@@ -1035,15 +1071,152 @@ export default function App() {
   }, [firebaseUser, authUser?.role, effectiveClinicOwnerId]);
 
   useEffect(() => {
-    let unsubWorkspace: (() => void) | undefined;
+    if (!firebaseUser || !authUser || authUser.role !== 'doctor') {
+      return;
+    }
+    const email = firebaseUser.email || authUser.email || '';
+    return subscribeMyAllClinicMemberships(firebaseUser.uid, email, (list) => {
+      setClinicMemberships(list);
+    });
+  }, [firebaseUser, authUser?.id, authUser?.role, authUser?.email]);
+
+  useEffect(() => {
+    if (!firebaseUser || !authUser || authUser.role === 'admin') {
+      return;
+    }
+    const workspaceOwnerUid =
+      authUser.role === 'doctor'
+        ? effectiveClinicOwnerId || authUser.id
+        : authUser.id;
+    olderUserBookingsRef.current = [];
+    setBookingsCursor(null);
+    setHasMoreBookings(false);
+    const unsub = subscribeUserWorkspace(
+      workspaceOwnerUid,
+      {
+        maintenanceCompanies: INITIAL_WORKSPACE_DATA.maintenanceCompanies,
+        labs: INITIAL_WORKSPACE_DATA.labs,
+      },
+      (updater) =>
+        setWorkspace((prev) => {
+          const next = updater(prev);
+          if (olderUserBookingsRef.current.length === 0) {
+            return next;
+          }
+          const freshIds = new Set(next.bookings.map((b) => b.id));
+          const mergedBookings = [
+            ...next.bookings,
+            ...olderUserBookingsRef.current.filter((b) => !freshIds.has(b.id)),
+          ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+          return { ...next, bookings: mergedBookings };
+        }),
+      (meta) => {
+        if (olderUserBookingsRef.current.length === 0) {
+          setBookingsCursor(meta.lastDoc);
+          setHasMoreBookings(meta.hasMore);
+        }
+      },
+      authUser.role
+    );
+    return () => {
+      unsub();
+    };
+  }, [firebaseUser, authUser?.id, authUser?.role, effectiveClinicOwnerId]);
+
+  useEffect(() => {
+    if (
+      !firebaseUser ||
+      !authUser ||
+      authUser.role !== 'doctor' ||
+      !authUser.invitedClinicOwnerId
+    ) {
+      return;
+    }
+    const ownerId = authUser.invitedClinicOwnerId;
+    const clinicName = authUser.invitedClinicName || authUser.entityName || 'العيادة';
+    const roleLabel =
+      CLINIC_STAFF_ROLE_LABELS[normalizeInvitedClinicStaffRole(authUser.clinicRole)];
+    return subscribeMyClinicMembership(ownerId, firebaseUser.uid, (state) => {
+      if (!state.exists || state.approvalStatus !== 'approved') {
+        const noticeMsg = !state.exists
+          ? `تم إنهاء صلاحية دخولك كـ «${roleLabel}» إلى «${clinicName}» من قِبل مدير العيادة.`
+          : state.approvalStatus === 'pending'
+            ? `عضوية «${roleLabel}» في «${clinicName}» قيد الانتظار وبحاجة لموافقة مدير العيادة لتفعيل الدخول.`
+            : `تم إيقاف صلاحية دخولك كـ «${roleLabel}» إلى «${clinicName}» مؤقتاً من قِبل مدير العيادة.`;
+        // Fall back gracefully if the same doctor belongs to another approved clinic or owns one
+        const fallbackMembership = clinicMemberships.find(
+          (m) => m.clinicOwnerId !== ownerId && m.approvalStatus === 'approved'
+        );
+        if (ownClinicApproved) {
+          void switchActiveClinicMembership(firebaseUser.uid, { type: 'own' }).catch(
+            () => undefined
+          );
+          setAuthUser((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  invitedClinicOwnerId: undefined,
+                  invitedClinicName: undefined,
+                  clinicRole: 'manager',
+                  entityName: ownEntityName || prev.entityName,
+                }
+              : prev
+          );
+          setAuthNotice(`${noticeMsg} تم نقلك تلقائياً إلى عيادتك الخاصة.`);
+          setAuthPanelOpen(true);
+        } else if (fallbackMembership) {
+          void switchActiveClinicMembership(firebaseUser.uid, {
+            type: 'invited',
+            membership: fallbackMembership,
+          }).catch(() => undefined);
+          setAuthUser((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  invitedClinicOwnerId: fallbackMembership.clinicOwnerId,
+                  invitedClinicName: fallbackMembership.clinicName,
+                  clinicRole: fallbackMembership.staffRole,
+                  entityName: fallbackMembership.clinicName,
+                }
+              : prev
+          );
+          setAuthNotice(
+            `${noticeMsg} تم نقلك تلقائياً إلى «${fallbackMembership.clinicName}».`
+          );
+          setAuthPanelOpen(true);
+        } else {
+          void signOut(auth).catch(() => undefined);
+          setFirebaseUser(null);
+          setAuthUser(null);
+          setOwnClinicApproved(false);
+          setOwnEntityName(undefined);
+          setClinicMemberships([]);
+          setAuthNotice(noticeMsg);
+          setAuthPanelOpen(true);
+        }
+      } else if (authUser.clinicRole !== state.staffRole) {
+        setAuthUser((prev) =>
+          prev ? { ...prev, clinicRole: state.staffRole } : prev
+        );
+      }
+    });
+  }, [
+    firebaseUser,
+    authUser?.role,
+    authUser?.invitedClinicOwnerId,
+    authUser?.invitedClinicName,
+    authUser?.entityName,
+    authUser?.clinicRole,
+    clinicMemberships,
+    ownClinicApproved,
+    ownEntityName,
+  ]);
+
+  useEffect(() => {
     let cancelled = false;
 
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
       if (cancelled) return;
-      if (unsubWorkspace) {
-        unsubWorkspace();
-        unsubWorkspace = undefined;
-      }
 
       if (user && user.emailVerified) {
         try {
@@ -1056,8 +1229,33 @@ export default function App() {
           if (cancelled) return;
 
           const isInvitedClinicDoctor = Boolean(
-            approval.role === 'doctor' && approval.invitedClinicOwnerId
+            approval.role === 'doctor' &&
+              approval.invitedClinicOwnerId &&
+              normalizeClinicStaffApprovalStatus(approval.clinicStaffApprovalStatus) === 'approved'
           );
+          if (
+            approval.role === 'doctor' &&
+            (approval.clinicStaffApprovalStatus === 'pending' ||
+              approval.clinicStaffApprovalStatus === 'suspended')
+          ) {
+            const staffRoleLabel =
+              CLINIC_STAFF_ROLE_LABELS[
+                normalizeInvitedClinicStaffRole(approval.clinicRole)
+              ];
+            const staffClinicName = approval.invitedClinicName || 'العيادة';
+            await signOut(auth).catch(() => undefined);
+            if (cancelled) return;
+            setFirebaseUser(null);
+            setAuthUser(null);
+            setAuthNotice(
+              approval.clinicStaffApprovalStatus === 'pending'
+                ? `تم التحقق من بريدك الإلكتروني لعضوية «${staffRoleLabel}» في «${staffClinicName}»، وحسابك بانتظار موافقة مدير العيادة قبل تفعيل الدخول.`
+                : `تم إيقاف صلاحية دخولك كـ «${staffRoleLabel}» إلى «${staffClinicName}» مؤقتاً من قِبل مدير العيادة. تواصل مع مدير العيادة لإعادة التفعيل.`
+            );
+            setAuthPanelOpen(true);
+            await loadWorkspace();
+            return;
+          }
           if (approval.approvalStatus !== 'approved' && !isInvitedClinicDoctor) {
             await signOut(auth).catch(() => undefined);
             if (cancelled) return;
@@ -1068,7 +1266,7 @@ export default function App() {
                 ? `تم رفض طلب تسجيل هذا الحساب من قِبل الإدارة${
                     approval.rejectionReason ? `: ${approval.rejectionReason}` : '.'
                   }`
-                : 'تم استلام طلب تسجيل حسابك بنجاح، وهو الآن قيد المراجعة وبانتظار موافقة الأدمن قبل تفعيل الدخول.'
+                : 'تم استلام طلب تسجيل حسابك بنجاح، وهو الآن قيد المراجعة وبانتظار موافقة الأدمن. وإذا كنت من فريق العمل (تمريض / ريسبشن / طبيب بالعيادة) فتأكد من إضافة بريدك الإلكتروني وموافقة مدير العيادة أولاً.'
             );
             setAuthPanelOpen(true);
             await loadWorkspace();
@@ -1078,10 +1276,14 @@ export default function App() {
           setAuthNotice('');
           setFirebaseUser(user);
           const resolvedRole = approval.role;
+          setOwnClinicApproved(Boolean(approval.ownClinicApproved));
+          setOwnEntityName(approval.ownEntityName || approval.entityName);
+          setClinicMemberships(approval.clinicMemberships || []);
           setAuthUser({
             id: user.uid,
             role: resolvedRole,
             clinicType: approval.clinicType,
+            clinicRole: approval.clinicRole,
             specialty: approval.specialty,
             targetSpecialty: approval.targetSpecialty,
             companyType: approval.companyType,
@@ -1093,6 +1295,9 @@ export default function App() {
               user.email ||
               (resolvedRole === 'admin' ? 'إدارة المنصة (الأدمن)' : 'طبيب العيادة'),
             entityName:
+              (resolvedRole === 'doctor' && approval.invitedClinicOwnerId
+                ? approval.invitedClinicName
+                : approval.entityName) ||
               approval.entityName ||
               (resolvedRole === 'admin'
                 ? 'إدارة منصة احجز'
@@ -1124,7 +1329,7 @@ export default function App() {
               await seedUserFirestoreIfEmpty(user.uid, Boolean(approval.workspaceSeeded));
             }
             if (resolvedRole === 'doctor') {
-              if (!approval.invitedClinicOwnerId) {
+              if (!approval.invitedClinicOwnerId && approval.ownClinicApproved) {
                 void ensureFirestorePublicDoctorEntry(user.uid, {
                   fullName: approval.fullName,
                   entityName: approval.entityName,
@@ -1150,36 +1355,6 @@ export default function App() {
               }).catch(() => undefined);
             }
             if (!cancelled) {
-              olderUserBookingsRef.current = [];
-              setBookingsCursor(null);
-              setHasMoreBookings(false);
-              unsubWorkspace = subscribeUserWorkspace(
-                workspaceOwnerUid,
-                {
-                  maintenanceCompanies: INITIAL_WORKSPACE_DATA.maintenanceCompanies,
-                  labs: INITIAL_WORKSPACE_DATA.labs,
-                },
-                (updater) =>
-                  setWorkspace((prev) => {
-                    const next = updater(prev);
-                    if (olderUserBookingsRef.current.length === 0) {
-                      return next;
-                    }
-                    const freshIds = new Set(next.bookings.map((b) => b.id));
-                    const mergedBookings = [
-                      ...next.bookings,
-                      ...olderUserBookingsRef.current.filter((b) => !freshIds.has(b.id)),
-                    ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-                    return { ...next, bookings: mergedBookings };
-                  }),
-                (meta) => {
-                  if (olderUserBookingsRef.current.length === 0) {
-                    setBookingsCursor(meta.lastDoc);
-                    setHasMoreBookings(meta.hasMore);
-                  }
-                },
-                resolvedRole
-              );
               if (resolvedRole === 'supplier') {
                 setRequestsTab('supplies');
               } else if (
@@ -1231,6 +1406,9 @@ export default function App() {
         setPatientSpecialtyFiles([]);
         setFirebaseUser(null);
         setAuthUser(null);
+        setOwnClinicApproved(false);
+        setOwnEntityName(undefined);
+        setClinicMemberships([]);
         if (!cancelled) {
           await loadWorkspace();
         }
@@ -1240,7 +1418,6 @@ export default function App() {
     return () => {
       cancelled = true;
       unsubAuth();
-      if (unsubWorkspace) unsubWorkspace();
     };
   }, [loadWorkspace]);
 
@@ -1537,14 +1714,18 @@ export default function App() {
     amount: number;
     date: string;
   }) {
-    if (!firebaseUser) return;
+    if (!firebaseUser || !clinicPermissions.canManageExpenses) {
+      throw new Error('إضافة المصروفات متاحة لمدير العيادة فقط.');
+    }
     const targetUid = effectiveClinicOwnerId || firebaseUser.uid;
     const created = await createFirestoreClinicExpense(targetUid, payload);
     setClinicExpenses((prev) => [created, ...prev].sort((a, b) => b.date.localeCompare(a.date)));
   }
 
   async function handleDeleteClinicExpense(id: string) {
-    if (!firebaseUser) return;
+    if (!firebaseUser || !clinicPermissions.canManageExpenses) {
+      throw new Error('حذف المصروفات متاحة لمدير العيادة فقط.');
+    }
     await deleteFirestoreClinicExpense(id);
     setClinicExpenses((prev) => prev.filter((item) => item.id !== id));
   }
@@ -1729,6 +1910,9 @@ export default function App() {
     id: string,
     payload: { paidAmount: number; treatmentCost?: number }
   ) {
+    if (authUser?.role === 'doctor' && !clinicPermissions.canEditPayments) {
+      throw new Error('تعديل المدفوعات غير متاح لصلاحيتك الحالية.');
+    }
     if (firebaseUser) {
       await updateFirestoreBooking(id, payload);
       applyOlderBookingPatch(id, payload);
@@ -1749,6 +1933,9 @@ export default function App() {
   }
 
   async function handleUpdateBookingXrays(id: string, xrayImages: XrayImageItem[]) {
+    if (authUser?.role === 'doctor' && !clinicPermissions.canEditClinicalRecords) {
+      throw new Error('تعديل الأشعة غير متاح لصلاحيتك الحالية.');
+    }
     if (firebaseUser) {
       await updateFirestoreBooking(id, { xrayImages });
       applyOlderBookingPatch(id, { xrayImages });
@@ -1793,6 +1980,9 @@ export default function App() {
     id: string,
     payload: { treatmentSite: string; treatmentTeeth: number[]; treatmentColor: string }
   ) {
+    if (authUser?.role === 'doctor' && !clinicPermissions.canEditClinicalRecords) {
+      throw new Error('تعديل خطة أو موضع العلاج غير متاح لصلاحيتك الحالية.');
+    }
     const cleanSite = payload.treatmentSite.trim().slice(0, 120);
     const cleanTeeth = payload.treatmentTeeth.slice(0, 32);
     const cleanColor = payload.treatmentColor.trim().slice(0, 20);
@@ -1904,6 +2094,9 @@ export default function App() {
   }
 
   async function handleDeleteBooking(id: string) {
+    if (authUser?.role === 'doctor' && !clinicPermissions.canDeleteBookings) {
+      throw new Error('حذف الحجوزات غير متاح لصلاحيتك الحالية.');
+    }
     if (firebaseUser) {
       await deleteFirestoreBooking(id);
       if (olderUserBookingsRef.current.some((b) => b.id === id)) {
@@ -1932,6 +2125,9 @@ export default function App() {
     deliveryAddress: string;
     notes?: string;
   }) {
+    if (authUser?.role === 'doctor' && !clinicPermissions.canManageSuppliesAndOrders) {
+      throw new Error('إنشاء طلبات الخامات غير متاح لحساب الريسبشن.');
+    }
     const customerName = authUser?.entityName || authUser?.fullName || undefined;
     const customerPhone = authUser?.phone || undefined;
     if (firebaseUser) {
@@ -2037,6 +2233,9 @@ export default function App() {
     preferredDate: string;
     description: string;
   }) {
+    if (authUser?.role === 'doctor' && !clinicPermissions.canManageSuppliesAndOrders) {
+      throw new Error('إرسال بلاغات الصيانة غير متاح لحساب الريسبشن.');
+    }
     if (firebaseUser) {
       const targetUid = effectiveClinicOwnerId || firebaseUser.uid;
       await createFirestoreMaintenanceTicket(targetUid, payload);
@@ -2091,6 +2290,9 @@ export default function App() {
     estimatedCost: number;
     notes?: string;
   }) {
+    if (authUser?.role === 'doctor' && !clinicPermissions.canManageSuppliesAndOrders) {
+      throw new Error('إرسال طلبات المعامل غير متاح لحساب الريسبشن.');
+    }
     if (firebaseUser) {
       const targetUid = effectiveClinicOwnerId || firebaseUser.uid;
       await createFirestoreLabOrder(targetUid, payload);
@@ -2214,15 +2416,24 @@ export default function App() {
       {
         role: authUser.role,
         ...updates,
+        ...(authUser.role === 'doctor' && authUser.invitedClinicOwnerId && ownEntityName
+          ? { entityName: ownEntityName }
+          : {}),
       },
       clinicOwnerId ? { clinicOwnerId } : undefined
     );
+    if (isClinicOwnerDoctor && (savedProfile.entityName || updates.entityName)) {
+      setOwnEntityName(savedProfile.entityName ?? updates.entityName);
+    }
     setAuthUser((prev) =>
       prev
         ? {
             ...prev,
             fullName: savedProfile.displayName ?? updates.displayName,
-            entityName: savedProfile.entityName ?? updates.entityName,
+            entityName:
+              prev.role === 'doctor' && prev.invitedClinicOwnerId
+                ? prev.invitedClinicName || prev.entityName
+                : (savedProfile.entityName ?? updates.entityName),
             phone: savedProfile.phone ?? updates.phone,
             clinicAddress:
               prev.role === 'doctor' && !prev.invitedClinicOwnerId
@@ -2336,7 +2547,10 @@ export default function App() {
           throwOnError: true,
         });
         const ownMembers = clinicDoctors.filter(
-          (member) => member.clinicOwnerId === firebaseUser.uid
+          (member) =>
+            member.clinicOwnerId === firebaseUser.uid &&
+            normalizeInvitedClinicStaffRole(member.staffRole) === 'doctor' &&
+            normalizeClinicStaffApprovalStatus(member.approvalStatus) === 'approved'
         );
         if (ownMembers.length > 0) {
           const results = await Promise.allSettled(
@@ -2372,18 +2586,46 @@ export default function App() {
     name: string;
     email: string;
     specialty: string;
+    staffRole?: InvitedClinicStaffRole;
+    approvalStatus?: ClinicStaffApprovalStatus;
     phone?: string;
     chairNumber?: string;
+    memberUid?: string;
   }) {
-    if (!firebaseUser || !authUser || authUser.role !== 'doctor' || authUser.invitedClinicOwnerId) {
-      throw new Error('إدارة أطباء العيادة متاحة لمدير العيادة فقط.');
+    if (
+      !firebaseUser ||
+      !authUser ||
+      authUser.role !== 'doctor' ||
+      !clinicPermissions.canManageTeam
+    ) {
+      throw new Error('إدارة فريق العمل والصلاحيات متاحة لمدير العيادة فقط.');
     }
     await upsertFirestoreClinicDoctor(firebaseUser.uid, authUser.entityName, payload);
   }
 
+  async function handleUpdateClinicDoctorApproval(
+    member: ClinicDoctorMember,
+    nextStatus: ClinicStaffApprovalStatus
+  ) {
+    if (
+      !firebaseUser ||
+      !authUser ||
+      authUser.role !== 'doctor' ||
+      !clinicPermissions.canManageTeam
+    ) {
+      throw new Error('اعتماد أو إيقاف دخول أعضاء الفريق متاح لمدير العيادة فقط.');
+    }
+    await updateFirestoreClinicDoctorApproval(member, nextStatus);
+  }
+
   async function handleDeleteClinicDoctor(member: ClinicDoctorMember) {
-    if (!firebaseUser || !authUser || authUser.role !== 'doctor' || authUser.invitedClinicOwnerId) {
-      throw new Error('حذف أطباء العيادة متاح لمدير العيادة فقط.');
+    if (
+      !firebaseUser ||
+      !authUser ||
+      authUser.role !== 'doctor' ||
+      !clinicPermissions.canManageTeam
+    ) {
+      throw new Error('إزالة أعضاء الفريق متاحة لمدير العيادة فقط.');
     }
     await deleteFirestoreClinicDoctor(member);
   }
@@ -2455,8 +2697,110 @@ export default function App() {
     setPatientSpecialtyFiles((prev) => prev.filter((f) => f.id !== file.id));
   }
 
+  async function handleSwitchClinic(
+    target:
+      | { type: 'own' }
+      | { type: 'invited'; membership: ClinicMembershipSummary }
+  ) {
+    if (!firebaseUser || !authUser || authUser.role !== 'doctor') return;
+    const key = target.type === 'own' ? 'own' : target.membership.clinicOwnerId;
+    setSwitchingClinicOwnerId(key);
+    try {
+      await switchActiveClinicMembership(firebaseUser.uid, target);
+      setClinicExpenses([]);
+      setPatientProfiles([]);
+      setPatientSpecialtyFiles([]);
+      setClinicDoctors([]);
+      setSelectedPatientKey(null);
+      if (target.type === 'own') {
+        setAuthUser((prev) =>
+          prev
+            ? {
+                ...prev,
+                invitedClinicOwnerId: undefined,
+                invitedClinicName: undefined,
+                clinicRole: 'manager',
+                entityName: ownEntityName || prev.entityName,
+              }
+            : prev
+        );
+        setAuthNotice('');
+      } else {
+        const m = target.membership;
+        const nextAllowed = getClinicPermissions({
+          ...authUser,
+          invitedClinicOwnerId: m.clinicOwnerId,
+          clinicRole: m.staffRole,
+        }).allowedSections;
+        setAuthUser((prev) =>
+          prev
+            ? {
+                ...prev,
+                invitedClinicOwnerId: m.clinicOwnerId,
+                invitedClinicName: m.clinicName,
+                clinicRole: m.staffRole,
+                entityName: m.clinicName,
+              }
+            : prev
+        );
+        setActiveSection((prev) => (nextAllowed.includes(prev) ? prev : 'bookings'));
+        setAuthNotice('');
+      }
+      setAuthPanelOpen(false);
+    } finally {
+      setSwitchingClinicOwnerId(null);
+    }
+  }
+
+  const approvedSwitcherMemberships = clinicMemberships.filter(
+    (m) => m.approvalStatus === 'approved'
+  );
+  const canSwitchClinics =
+    authUser?.role === 'doctor' &&
+    (ownClinicApproved ? 1 : 0) + approvedSwitcherMemberships.length >= 2;
+
   const sidebarFooter = (
-    <div className="space-y-3 border-t border-slate-200/80 p-4">
+    <div className="space-y-2.5 border-t border-slate-200/80 p-4">
+      {canSwitchClinics && authUser && (
+        <div>
+          <label
+            htmlFor="sidebar-clinic-switcher"
+            className="mb-1 block text-[10px] font-bold text-slate-500"
+          >
+            العيادة النشطة
+          </label>
+          <select
+            id="sidebar-clinic-switcher"
+            disabled={switchingClinicOwnerId !== null}
+            value={authUser.invitedClinicOwnerId || '__own__'}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === '__own__') {
+                void handleSwitchClinic({ type: 'own' });
+              } else {
+                const target = approvedSwitcherMemberships.find(
+                  (m) => m.clinicOwnerId === val
+                );
+                if (target) {
+                  void handleSwitchClinic({ type: 'invited', membership: target });
+                }
+              }
+            }}
+            className="w-full rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 outline-none focus:border-blue-600 disabled:opacity-60"
+          >
+            {ownClinicApproved && (
+              <option value="__own__">
+                {ownEntityName || 'عيادتك الخاصة'} (مدير)
+              </option>
+            )}
+            {approvedSwitcherMemberships.map((m) => (
+              <option key={m.clinicOwnerId} value={m.clinicOwnerId}>
+                {m.clinicName} ({CLINIC_STAFF_ROLE_LABELS[m.staffRole]})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       {authUser ? (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-blue-200/70 bg-blue-50/40 px-3 py-2.5">
           <button
@@ -2468,7 +2812,11 @@ export default function App() {
               <UserCheck className="h-3.5 w-3.5 shrink-0 text-blue-700" />
               <span className="truncate">{authUser.fullName}</span>
             </p>
-            <p className="truncate text-[11px] text-blue-800/80">{ROLE_LABELS[authUser.role]}</p>
+            <p className="truncate text-[11px] text-blue-800/80">
+              {authUser.role === 'doctor'
+                ? CLINIC_STAFF_ROLE_LABELS[clinicPermissions.staffRole]
+                : ROLE_LABELS[authUser.role]}
+            </p>
           </button>
           <button
             type="button"
@@ -2741,7 +3089,9 @@ export default function App() {
                   <UserCheck className="h-4 w-4 shrink-0 text-blue-700" />
                   <span>
                     {authUser?.role === 'doctor'
-                      ? 'ملف العيادة وإعدادات الحساب'
+                      ? clinicPermissions.isManager
+                        ? 'ملف العيادة وفريق العمل'
+                        : 'ملف العيادة وصلاحياتي'
                       : 'إعدادات الحساب'}
                   </span>
                 </button>
@@ -3096,7 +3446,9 @@ export default function App() {
                       <UserCheck className="h-4 w-4 shrink-0 text-blue-700" />
                       <span>
                         {authUser?.role === 'doctor'
-                          ? 'ملف العيادة وإعدادات الحساب'
+                          ? clinicPermissions.isManager
+                        ? 'ملف العيادة وفريق العمل'
+                        : 'ملف العيادة وصلاحياتي'
                           : 'إعدادات الحساب'}
                       </span>
                     </button>
@@ -3376,17 +3728,27 @@ export default function App() {
                       }
                     />
                   )}
-                  {activeSection === 'stats' && authUser?.role === 'doctor' && (
-                    <ClinicStats
-                      workspace={workspace}
-                      currentUser={authUser}
-                      onNavigate={handleSelectSection}
-                      cloudExpenses={firebaseUser ? clinicExpenses : undefined}
-                      cloudExpensesLoading={clinicExpensesLoading}
-                      onAddCloudExpense={firebaseUser ? handleAddClinicExpense : undefined}
-                      onDeleteCloudExpense={firebaseUser ? handleDeleteClinicExpense : undefined}
-                    />
-                  )}
+                  {activeSection === 'stats' &&
+                    authUser?.role === 'doctor' &&
+                    clinicPermissions.canViewFinancialStats && (
+                      <ClinicStats
+                        workspace={workspace}
+                        currentUser={authUser}
+                        onNavigate={handleSelectSection}
+                        cloudExpenses={firebaseUser ? clinicExpenses : undefined}
+                        cloudExpensesLoading={clinicExpensesLoading}
+                        onAddCloudExpense={
+                          firebaseUser && clinicPermissions.canManageExpenses
+                            ? handleAddClinicExpense
+                            : undefined
+                        }
+                        onDeleteCloudExpense={
+                          firebaseUser && clinicPermissions.canManageExpenses
+                            ? handleDeleteClinicExpense
+                            : undefined
+                        }
+                      />
+                    )}
                   {activeSection === 'bookings' && authUser?.role === 'doctor' && (
                     <BookingsManager
                       bookings={workspace.bookings}
@@ -3403,6 +3765,7 @@ export default function App() {
                       onUpdateBookingStatus={handleUpdateBookingStatus}
                       onRescheduleBooking={handleRescheduleBooking}
                       onDeleteBooking={handleDeleteBooking}
+                      canDeleteBookings={clinicPermissions.canDeleteBookings}
                       onOpenWhatsAppReminder={(booking, isConfirmation = true) =>
                         setWhatsAppTarget({ booking, isConfirmation })
                       }
@@ -3431,6 +3794,8 @@ export default function App() {
                       clinicOwnerId={effectiveClinicOwnerId || firebaseUser?.uid}
                       searchQuery={globalSearch}
                       initialPatientKey={selectedPatientKey}
+                      canEditPayments={clinicPermissions.canEditPayments}
+                      canEditClinicalRecords={clinicPermissions.canEditClinicalRecords}
                       onBookFollowUp={(prefill) => {
                         setDoctorBookingPrefill(null);
                         setBookingPrefill(prefill);
@@ -3440,11 +3805,27 @@ export default function App() {
                       onUpdateBookingPayment={handleUpdateBookingPayment}
                       onUpdateBookingTreatmentSite={handleUpdateBookingTreatmentSite}
                       onUpdateBookingXrays={handleUpdateBookingXrays}
-                      onUpdateBookingSpecialty={handleUpdateBookingSpecialty}
+                      onUpdateBookingSpecialty={
+                        clinicPermissions.canEditClinicalRecords
+                          ? handleUpdateBookingSpecialty
+                          : undefined
+                      }
                       onUpdatePatientNationalId={handleUpdatePatientNationalId}
-                      onSavePatientProfile={handleSavePatientProfile}
-                      onSavePatientSpecialtyFile={handleSavePatientSpecialtyFile}
-                      onDeletePatientSpecialtyFile={handleDeletePatientSpecialtyFile}
+                      onSavePatientProfile={
+                        clinicPermissions.canEditPayments
+                          ? handleSavePatientProfile
+                          : undefined
+                      }
+                      onSavePatientSpecialtyFile={
+                        clinicPermissions.canEditClinicalRecords
+                          ? handleSavePatientSpecialtyFile
+                          : undefined
+                      }
+                      onDeletePatientSpecialtyFile={
+                        clinicPermissions.canDeletePatientRecords
+                          ? handleDeletePatientSpecialtyFile
+                          : undefined
+                      }
                       onOpenWhatsAppReminder={(booking, isConfirmation = true) =>
                         setWhatsAppTarget({ booking, isConfirmation })
                       }
@@ -3559,13 +3940,15 @@ export default function App() {
                       onUpdateLabStatus={handleUpdateLabStatus}
                     />
                   )}
-                  {activeSection === 'development' && authUser?.role === 'doctor' && (
-                    <ClinicDevelopmentHub
-                      currentUser={authUser}
-                      onNavigate={handleSelectSection}
-                      onSaveProfile={handleSaveUserProfile}
-                    />
-                  )}
+                  {activeSection === 'development' &&
+                    authUser?.role === 'doctor' &&
+                    clinicPermissions.canAccessDevelopment && (
+                      <ClinicDevelopmentHub
+                        currentUser={authUser}
+                        onNavigate={handleSelectSection}
+                        onSaveProfile={handleSaveUserProfile}
+                      />
+                    )}
                 </>
               ) : null}
             </main>
@@ -3709,6 +4092,11 @@ export default function App() {
         authNotice={authNotice}
         isCloudSynced={Boolean(firebaseUser)}
         clinicDoctorsCount={clinicDoctors.length}
+        ownClinicApproved={ownClinicApproved}
+        ownClinicName={ownEntityName}
+        clinicMemberships={clinicMemberships}
+        switchingClinicOwnerId={switchingClinicOwnerId}
+        onSwitchClinic={firebaseUser ? handleSwitchClinic : undefined}
         onOpenClinicProfile={() =>
           setProfileUpgradeModal({ open: true, mode: 'profile' })
         }
@@ -3739,12 +4127,17 @@ export default function App() {
           }
           onSaveProfile={handleSaveUserProfile}
           onSaveClinicDoctor={
-            firebaseUser && !authUser.invitedClinicOwnerId
+            firebaseUser && clinicPermissions.canManageTeam
               ? handleSaveClinicDoctor
               : undefined
           }
+          onUpdateClinicDoctorApproval={
+            firebaseUser && clinicPermissions.canManageTeam
+              ? handleUpdateClinicDoctorApproval
+              : undefined
+          }
           onDeleteClinicDoctor={
-            firebaseUser && !authUser.invitedClinicOwnerId
+            firebaseUser && clinicPermissions.canManageTeam
               ? handleDeleteClinicDoctor
               : undefined
           }

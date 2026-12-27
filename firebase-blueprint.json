@@ -95,6 +95,11 @@
           "maxLength": 140,
           "description": "Display name of the clinic that invited this doctor"
         },
+        "clinicRole": {
+          "type": "string",
+          "enum": ["manager", "doctor", "nursing", "reception"],
+          "description": "Clinic RBAC staff role: manager (owner), doctor, nursing, or reception"
+        },
         "approvalStatus": {
           "type": "string",
           "enum": ["pending", "approved", "rejected"]
@@ -1072,6 +1077,16 @@
           "minLength": 1,
           "maxLength": 100
         },
+        "staffRole": {
+          "type": "string",
+          "enum": ["doctor", "nursing", "reception"],
+          "description": "Assigned clinic role upon login (doctor, nursing, reception)"
+        },
+        "approvalStatus": {
+          "type": "string",
+          "enum": ["pending", "approved", "suspended"],
+          "description": "Clinic manager approval gate controlling whether this staff email can sign in"
+        },
         "phone": {
           "type": "string",
           "maxLength": 30
@@ -1149,6 +1164,16 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 100
+        },
+        "staffRole": {
+          "type": "string",
+          "enum": ["doctor", "nursing", "reception"],
+          "description": "Synced clinic staff role controlling Firestore RBAC permissions"
+        },
+        "approvalStatus": {
+          "type": "string",
+          "enum": ["pending", "approved", "suspended"],
+          "description": "Synced clinic manager approval status enforced in Firestore rules"
         },
         "createdAt": {
           "type": "string",

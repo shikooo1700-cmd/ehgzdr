@@ -8,6 +8,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { useCurrentDateIso } from '../utils/dateSync.ts';
+import { getClinicPermissions } from '../utils/clinicPermissions.ts';
 import type { AuthUser, NavSection, WorkspaceData } from '../types/dental.ts';
 
 interface BottomClinicDockProps {
@@ -32,6 +33,7 @@ export function BottomClinicDock({
   onOpenUpgrade,
 }: BottomClinicDockProps) {
   const { todayIso } = useCurrentDateIso();
+  const clinicPermissions = useMemo(() => getClinicPermissions(currentUser), [currentUser]);
 
   const counts = useMemo(() => {
     const todayBookings = workspace.bookings.filter(
@@ -63,51 +65,69 @@ export function BottomClinicDock({
       badgeCount: 0,
       onClick: () => onNavigate('patients'),
     },
-    {
-      id: 'clinic-supplies',
-      title: 'توريدات العيادة',
-      subtitle:
-        alertCount > 0
-          ? `${counts.supplyOrdersCount} طلب · ${alertCount} تنبيه`
-          : `${counts.supplyOrdersCount} طلب توريد`,
-      icon: Package,
-      active: activeSection === 'suppliers',
-      badgeCount: alertCount,
-      onClick: () => onNavigate('suppliers'),
-    },
+    ...(clinicPermissions.canManageSuppliesAndOrders
+      ? [
+          {
+            id: 'clinic-supplies',
+            title: 'توريدات العيادة',
+            subtitle:
+              alertCount > 0
+                ? `${counts.supplyOrdersCount} طلب · ${alertCount} تنبيه`
+                : `${counts.supplyOrdersCount} طلب توريد`,
+            icon: Package,
+            active: activeSection === 'suppliers',
+            badgeCount: alertCount,
+            onClick: () => onNavigate('suppliers'),
+          },
+        ]
+      : []),
   ];
 
   const totalClinicDoctors = clinicDoctorsCount + 1;
   const sideItemsLeft = [
     {
       id: 'clinic-profile',
-      title: 'ملف العيادة',
-      subtitle:
-        clinicDoctorsCount > 0
-          ? `${currentUser.entityName} · ${totalClinicDoctors} أطباء`
-          : currentUser.entityName || currentUser.fullName,
+      title: clinicPermissions.isManager ? 'ملف العيادة' : clinicPermissions.roleLabel,
+      subtitle: clinicPermissions.isManager
+        ? clinicDoctorsCount > 0
+          ? `${currentUser.entityName} · ${totalClinicDoctors} أعضاء`
+          : currentUser.entityName || currentUser.fullName
+        : currentUser.invitedClinicName || currentUser.entityName || currentUser.fullName,
       icon: UserCheck,
       active: false,
       onClick: onOpenProfile,
     },
-    {
-      id: 'clinic-upgrade',
-      title: 'متابعة وتطوير',
-      subtitle: isPolyclinic ? 'بولي كلينيك مفعّل' : 'متابعة وتطوير العيادة',
-      icon: TrendingUp,
-      active: activeSection === 'development',
-      onClick: onOpenUpgrade,
-    },
+    ...(clinicPermissions.canAccessDevelopment
+      ? [
+          {
+            id: 'clinic-upgrade',
+            title: 'متابعة وتطوير',
+            subtitle: isPolyclinic ? 'بولي كلينيك مفعّل' : 'متابعة وتطوير العيادة',
+            icon: TrendingUp,
+            active: activeSection === 'development',
+            onClick: onOpenUpgrade,
+          },
+        ]
+      : []),
   ];
 
   const bookingsActive = activeSection === 'bookings';
+  const totalSlots = sideItemsRight.length + 1 + sideItemsLeft.length;
+  const gridColsClass =
+    totalSlots === 5
+      ? 'grid-cols-5'
+      : totalSlots === 4
+        ? 'grid-cols-4'
+        : 'grid-cols-3';
 
   return (
     <nav
       aria-label="شريط اختصارات العيادة السريع"
       className="sticky bottom-0 z-30 mt-6 border-t border-blue-600/80 bg-blue-700 text-white shadow-[0_-6px_24px_rgba(29,78,216,0.24)]"
     >
-      <div className="mx-auto grid max-w-[1440px] grid-cols-5 items-center gap-1 px-2 py-1.5 sm:gap-2 sm:px-6 sm:py-2 lg:px-8">
+      <div
+        className={`mx-auto grid max-w-[1440px] ${gridColsClass} items-center gap-1 px-2 py-1.5 sm:gap-2 sm:px-6 sm:py-2 lg:px-8`}
+      >
         {sideItemsRight.map((item) => {
           const Icon = item.icon;
           const hasAlerts = item.badgeCount > 0;

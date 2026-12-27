@@ -35,10 +35,14 @@ import type {
   ClinicDoctorMember,
   ClinicExpense,
   ClinicExpenseCategory,
+  ClinicMembershipSummary,
+  ClinicStaffApprovalStatus,
+  ClinicStaffRole,
   ClinicType,
   DailySummaryNotificationSettings,
   DentalLab,
   DoctorProfile,
+  InvitedClinicStaffRole,
   LabOrder,
   LabOrderStatus,
   MaintenanceCompany,
@@ -73,6 +77,11 @@ import {
   normalizeWorkingSchedule,
   type WeeklyWorkingSchedule,
 } from '../utils/workingSchedule.ts';
+import {
+  normalizeClinicStaffApprovalStatus,
+  normalizeClinicStaffRole,
+  normalizeInvitedClinicStaffRole,
+} from '../utils/clinicPermissions.ts';
 
 export const USER_BOOKINGS_PAGE_SIZE = 150;
 export const USER_ORDERS_PAGE_SIZE = 100;
@@ -306,6 +315,12 @@ function mapDocToAuthUser(d: QueryDocumentSnapshot<DocumentData>): AuthUser {
     data.invitedClinicName.trim()
       ? data.invitedClinicName.trim()
       : undefined;
+  const clinicRole: ClinicStaffRole | undefined =
+    role === 'doctor'
+      ? invitedClinicOwnerId
+        ? normalizeInvitedClinicStaffRole(data.clinicRole)
+        : normalizeClinicStaffRole(data.clinicRole) || 'manager'
+      : undefined;
   const clinicAddress =
     role === 'doctor' && typeof data.clinicAddress === 'string' && data.clinicAddress.trim()
       ? data.clinicAddress.trim()
@@ -336,6 +351,7 @@ function mapDocToAuthUser(d: QueryDocumentSnapshot<DocumentData>): AuthUser {
     id: String(data.uid || d.id),
     role,
     clinicType,
+    clinicRole,
     specialty,
     targetSpecialty,
     companyType: legacyCompanyType,
@@ -385,11 +401,16 @@ export interface FirestoreApprovalResult {
   role: UserRole;
   fullName?: string;
   clinicType?: ClinicType;
+  clinicRole?: ClinicStaffRole;
   specialty?: string;
   targetSpecialty?: string;
   companyType?: 'maintenance' | 'lab';
   invitedClinicOwnerId?: string;
   invitedClinicName?: string;
+  clinicStaffApprovalStatus?: ClinicStaffApprovalStatus;
+  ownClinicApproved?: boolean;
+  ownEntityName?: string;
+  clinicMemberships?: ClinicMembershipSummary[];
   entityName?: string;
   phone?: string;
   clinicAddress?: string;
@@ -500,6 +521,8 @@ export async function ensureUserProfiles(
   let resolvedAutoConfirmOnlineBookings: boolean | undefined;
   let resolvedInvitedClinicOwnerId: string | undefined;
   let resolvedInvitedClinicName: string | undefined;
+  let resolvedClinicRole: ClinicStaffRole | undefined =
+    resolvedRole === 'doctor' ? 'manager' : undefined;
   let rejectionReason: string | undefined;
   let workspaceSeeded = isBootstrapAdmin;
 
@@ -522,6 +545,9 @@ export async function ensureUserProfiles(
       };
       if (resolvedRole === 'doctor' && resolvedClinicType) {
         payload.clinicType = resolvedClinicType;
+      }
+      if (resolvedRole === 'doctor') {
+        payload.clinicRole = 'manager';
       }
       if (resolvedRole === 'doctor' && resolvedSpecialty) {
         payload.specialty = resolvedSpecialty;
@@ -618,6 +644,12 @@ export async function ensureUserProfiles(
         data.invitedClinicName.trim()
           ? data.invitedClinicName.trim()
           : undefined;
+      resolvedClinicRole =
+        resolvedRole === 'doctor'
+          ? resolvedInvitedClinicOwnerId
+            ? normalizeInvitedClinicStaffRole(data.clinicRole)
+            : normalizeClinicStaffRole(data.clinicRole) || 'manager'
+          : undefined;
       rejectionReason =
         typeof data.rejectionReason === 'string' && data.rejectionReason.trim()
           ? data.rejectionReason.trim()
@@ -701,100 +733,263 @@ export async function ensureUserProfiles(
     handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}/private/profile`);
   }
 
+  let resolvedClinicStaffApprovalStatus: ClinicStaffApprovalStatus | undefined;
+  const collectedMembershipsByOwner = new Map<string, ClinicMembershipSummary>();
+  const ownClinicApproved = approvalStatus === 'approved';
+  const ownEntityName = resolvedEntityName;
+
   if (resolvedRole === 'doctor' && user.emailVerified && user.email) {
     const normalizedEmail = user.email.trim().toLowerCase();
     try {
-      if (resolvedInvitedClinicOwnerId) {
-        const existingMembershipRef = doc(
-          db,
-          'clinicMemberships',
-          `${resolvedInvitedClinicOwnerId}_${user.uid}`
+      // 1. Read all existing clinicMemberships for this UID across any number of clinics
+      const existingMembershipsSnap = await getDocs(
+        query(
+          collection(db, 'clinicMemberships'),
+          where('memberUid', '==', user.uid),
+          limit(25)
+        )
+      );
+      for (const mDoc of existingMembershipsSnap.docs) {
+        const mData = mDoc.data();
+        const ownerId = String(mData.clinicOwnerId || '').trim();
+        if (!ownerId || ownerId === user.uid) continue;
+        collectedMembershipsByOwner.set(ownerId, {
+          clinicOwnerId: ownerId,
+          clinicName: clip(
+            typeof mData.clinicName === 'string' ? mData.clinicName : undefined,
+            140,
+            'عيادة طبية'
+          ),
+          doctorName: clip(
+            typeof mData.doctorName === 'string' ? mData.doctorName : undefined,
+            120,
+            resolvedDisplayName
+          ),
+          specialty: clip(
+            typeof mData.specialty === 'string' ? mData.specialty : undefined,
+            100,
+            resolvedSpecialty || 'أسنان'
+          ),
+          staffRole: normalizeInvitedClinicStaffRole(mData.staffRole),
+          approvalStatus: normalizeClinicStaffApprovalStatus(mData.approvalStatus),
+          clinicDoctorId: String(mData.clinicDoctorId || ''),
+        });
+      }
+
+      // 2. Scan ALL clinicDoctors invites matching this verified email (supports multiple clinics)
+      const inviteSnap = await getDocs(
+        query(
+          collection(db, 'clinicDoctors'),
+          where('email', '==', normalizedEmail),
+          limit(25)
+        )
+      );
+      for (const inviteDoc of inviteSnap.docs) {
+        const inviteData = inviteDoc.data();
+        const clinicOwnerId = String(inviteData.clinicOwnerId || '').trim();
+        if (!clinicOwnerId || clinicOwnerId === user.uid) continue;
+
+        const clinicName = clip(
+          typeof inviteData.clinicName === 'string' ? inviteData.clinicName : undefined,
+          140,
+          'عيادة طبية'
         );
-        const existingMembershipSnap = await getDoc(existingMembershipRef);
-        if (!existingMembershipSnap.exists()) {
-          await updateDoc(userDocRef, {
-            invitedClinicOwnerId: deleteField(),
-            invitedClinicName: deleteField(),
-            updatedAt: serverTimestamp(),
-          });
-          resolvedInvitedClinicOwnerId = undefined;
-          resolvedInvitedClinicName = undefined;
+        const doctorName = clip(
+          typeof inviteData.name === 'string' ? inviteData.name : undefined,
+          120,
+          resolvedDisplayName
+        );
+        const inviteSpecialty = clip(
+          typeof inviteData.specialty === 'string' ? inviteData.specialty : undefined,
+          100,
+          resolvedSpecialty || 'أسنان'
+        );
+        const inviteStaffRole: InvitedClinicStaffRole = normalizeInvitedClinicStaffRole(
+          inviteData.staffRole
+        );
+        const inviteApprovalStatus: ClinicStaffApprovalStatus =
+          normalizeClinicStaffApprovalStatus(inviteData.approvalStatus);
+
+        try {
+          // Link this verified user's UID on every inviting clinic so each manager sees who verified
+          if (inviteData.memberUid !== user.uid) {
+            await updateDoc(inviteDoc.ref, {
+              memberUid: user.uid,
+              updatedAt: serverTimestamp(),
+            });
+          }
+
+          const existingSummary = collectedMembershipsByOwner.get(clinicOwnerId);
+          if (existingSummary) {
+            // Keep existing membership doc state authoritative (it carries live manager approval/role)
+            continue;
+          }
+
+          if (inviteApprovalStatus !== 'approved') {
+            collectedMembershipsByOwner.set(clinicOwnerId, {
+              clinicOwnerId,
+              clinicName,
+              doctorName,
+              specialty: inviteSpecialty,
+              staffRole: inviteStaffRole,
+              approvalStatus: inviteApprovalStatus,
+              clinicDoctorId: inviteDoc.id,
+            });
+            continue;
+          }
+
+          const membershipId = sanitizeId(`${clinicOwnerId}_${user.uid}`);
+          const membershipRef = doc(db, 'clinicMemberships', membershipId);
+          const membershipSnap = await getDoc(membershipRef);
+          if (!membershipSnap.exists()) {
+            await setDoc(membershipRef, {
+              id: membershipId,
+              clinicOwnerId,
+              memberUid: user.uid,
+              clinicDoctorId: inviteDoc.id,
+              clinicName,
+              doctorName,
+              specialty: inviteSpecialty,
+              staffRole: inviteStaffRole,
+              approvalStatus: 'approved',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            collectedMembershipsByOwner.set(clinicOwnerId, {
+              clinicOwnerId,
+              clinicName,
+              doctorName,
+              specialty: inviteSpecialty,
+              staffRole: inviteStaffRole,
+              approvalStatus: 'approved',
+              clinicDoctorId: inviteDoc.id,
+            });
+          } else {
+            const existingMembershipData = membershipSnap.data();
+            collectedMembershipsByOwner.set(clinicOwnerId, {
+              clinicOwnerId,
+              clinicName: clip(
+                typeof existingMembershipData.clinicName === 'string'
+                  ? existingMembershipData.clinicName
+                  : clinicName,
+                140,
+                clinicName
+              ),
+              doctorName: clip(
+                typeof existingMembershipData.doctorName === 'string'
+                  ? existingMembershipData.doctorName
+                  : doctorName,
+                120,
+                doctorName
+              ),
+              specialty: clip(
+                typeof existingMembershipData.specialty === 'string'
+                  ? existingMembershipData.specialty
+                  : inviteSpecialty,
+                100,
+                inviteSpecialty
+              ),
+              staffRole: normalizeInvitedClinicStaffRole(existingMembershipData.staffRole),
+              approvalStatus: normalizeClinicStaffApprovalStatus(
+                existingMembershipData.approvalStatus
+              ),
+              clinicDoctorId: String(existingMembershipData.clinicDoctorId || inviteDoc.id),
+            });
+          }
+        } catch {
+          // Skip if inviting clinic is unapproved or membership cannot be claimed yet
         }
       }
 
-      if (!resolvedInvitedClinicOwnerId && approvalStatus !== 'approved') {
-        const inviteSnap = await getDocs(
-          query(
-            collection(db, 'clinicDoctors'),
-            where('email', '==', normalizedEmail),
-            limit(5)
-          )
+      // 3. Pick active clinic workspace cleanly across own clinic + all invited clinics
+      const allMemberships = Array.from(collectedMembershipsByOwner.values());
+      const approvedMemberships = allMemberships.filter(
+        (m) => m.approvalStatus === 'approved'
+      );
+      const preferredClinic = readPreferredClinicId(user.uid);
+
+      let chosenMembership: ClinicMembershipSummary | undefined;
+      let shouldClearInvited = false;
+
+      if (preferredClinic === 'own' && ownClinicApproved) {
+        shouldClearInvited = Boolean(resolvedInvitedClinicOwnerId);
+      } else if (preferredClinic && preferredClinic !== 'own') {
+        chosenMembership = approvedMemberships.find(
+          (m) => m.clinicOwnerId === preferredClinic
         );
-        for (const inviteDoc of inviteSnap.docs) {
-          const inviteData = inviteDoc.data();
-          const clinicOwnerId = String(inviteData.clinicOwnerId || '').trim();
-          const clinicName = clip(
-            typeof inviteData.clinicName === 'string' ? inviteData.clinicName : undefined,
-            140,
-            'عيادة طبية'
-          );
-          const doctorName = clip(
-            typeof inviteData.name === 'string' ? inviteData.name : undefined,
-            120,
-            resolvedDisplayName
-          );
-          const inviteSpecialty = clip(
-            typeof inviteData.specialty === 'string' ? inviteData.specialty : undefined,
-            100,
-            resolvedSpecialty || 'أسنان'
-          );
-          if (!clinicOwnerId || clinicOwnerId === user.uid) continue;
+      }
 
-          try {
-            if (inviteData.memberUid !== user.uid) {
-              await updateDoc(inviteDoc.ref, {
-                memberUid: user.uid,
-                updatedAt: serverTimestamp(),
-              });
+      if (!chosenMembership && !shouldClearInvited) {
+        if (resolvedInvitedClinicOwnerId) {
+          const currentActive = approvedMemberships.find(
+            (m) => m.clinicOwnerId === resolvedInvitedClinicOwnerId
+          );
+          if (currentActive) {
+            chosenMembership = currentActive;
+          } else if (ownClinicApproved) {
+            shouldClearInvited = true;
+          } else if (approvedMemberships.length > 0) {
+            chosenMembership = approvedMemberships[0];
+          } else {
+            const existingNonApproved = allMemberships.find(
+              (m) => m.clinicOwnerId === resolvedInvitedClinicOwnerId
+            );
+            if (existingNonApproved) {
+              resolvedClinicStaffApprovalStatus = existingNonApproved.approvalStatus;
+              resolvedInvitedClinicName = existingNonApproved.clinicName;
+              resolvedClinicRole = existingNonApproved.staffRole;
+            } else {
+              shouldClearInvited = true;
             }
-
-            const membershipId = sanitizeId(`${clinicOwnerId}_${user.uid}`);
-            const membershipRef = doc(db, 'clinicMemberships', membershipId);
-            const membershipSnap = await getDoc(membershipRef);
-            if (!membershipSnap.exists()) {
-              await setDoc(membershipRef, {
-                id: membershipId,
-                clinicOwnerId,
-                memberUid: user.uid,
-                clinicDoctorId: inviteDoc.id,
-                clinicName,
-                doctorName,
-                specialty: inviteSpecialty,
-                createdAt: serverTimestamp(),
-                updatedAt: serverTimestamp(),
-              });
-            }
-
-            const userUpdatePayload: Record<string, unknown> = {
-              invitedClinicOwnerId: clinicOwnerId,
-              invitedClinicName: clinicName,
-              clinicType: 'polyclinic',
-              entityName: clinicName,
-              displayName: doctorName,
-              specialty: inviteSpecialty,
-              updatedAt: serverTimestamp(),
-            };
-            await updateDoc(userDocRef, userUpdatePayload);
-            resolvedInvitedClinicOwnerId = clinicOwnerId;
-            resolvedInvitedClinicName = clinicName;
-            resolvedClinicType = 'polyclinic';
-            resolvedEntityName = clinicName;
-            resolvedDisplayName = doctorName;
-            resolvedSpecialty = inviteSpecialty;
-            break;
-          } catch {
-            // Skip if inviting clinic is unapproved or membership cannot be claimed yet
           }
+        } else if (!ownClinicApproved) {
+          if (approvedMemberships.length > 0) {
+            chosenMembership = approvedMemberships[0];
+          } else if (allMemberships.length > 0) {
+            const fallback =
+              allMemberships.find((m) => m.approvalStatus === 'pending') ||
+              allMemberships[0];
+            resolvedClinicStaffApprovalStatus = fallback.approvalStatus;
+            resolvedInvitedClinicName = fallback.clinicName;
+            resolvedClinicRole = fallback.staffRole;
+            resolvedDisplayName = fallback.doctorName;
+            resolvedSpecialty = fallback.specialty;
+          }
+        }
+      }
+
+      if (shouldClearInvited) {
+        await updateDoc(userDocRef, {
+          invitedClinicOwnerId: deleteField(),
+          invitedClinicName: deleteField(),
+          clinicRole: 'manager',
+          updatedAt: serverTimestamp(),
+        });
+        resolvedInvitedClinicOwnerId = undefined;
+        resolvedInvitedClinicName = undefined;
+        resolvedClinicRole = 'manager';
+      } else if (chosenMembership) {
+        const needsUserSync =
+          resolvedInvitedClinicOwnerId !== chosenMembership.clinicOwnerId ||
+          resolvedInvitedClinicName !== chosenMembership.clinicName ||
+          resolvedClinicRole !== chosenMembership.staffRole;
+        if (needsUserSync) {
+          await updateDoc(userDocRef, {
+            invitedClinicOwnerId: chosenMembership.clinicOwnerId,
+            invitedClinicName: chosenMembership.clinicName,
+            clinicRole: chosenMembership.staffRole,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        resolvedInvitedClinicOwnerId = chosenMembership.clinicOwnerId;
+        resolvedInvitedClinicName = chosenMembership.clinicName;
+        resolvedClinicRole = chosenMembership.staffRole;
+        resolvedClinicStaffApprovalStatus = 'approved';
+        if (!ownClinicApproved) {
+          resolvedEntityName = chosenMembership.clinicName;
+          resolvedDisplayName = chosenMembership.doctorName;
+          resolvedSpecialty = chosenMembership.specialty;
+          resolvedClinicType = 'polyclinic';
         }
       }
     } catch {
@@ -807,11 +1002,16 @@ export async function ensureUserProfiles(
     role: resolveNormalizedAccountRole(resolvedRole, resolvedCompanyType),
     fullName: resolvedDisplayName,
     clinicType: resolvedClinicType,
+    clinicRole: resolvedClinicRole,
     specialty: resolvedSpecialty,
     targetSpecialty: resolvedTargetSpecialty,
     companyType: resolvedCompanyType,
     invitedClinicOwnerId: resolvedInvitedClinicOwnerId,
     invitedClinicName: resolvedInvitedClinicName,
+    clinicStaffApprovalStatus: resolvedClinicStaffApprovalStatus,
+    ownClinicApproved,
+    ownEntityName,
+    clinicMemberships: Array.from(collectedMembershipsByOwner.values()),
     entityName: resolvedEntityName,
     phone: resolvedPhone,
     clinicAddress: resolvedClinicAddress,
@@ -3615,6 +3815,8 @@ function mapDocToClinicDoctorMember(
     name: String(data.name || ''),
     email: String(data.email || ''),
     specialty: String(data.specialty || 'أسنان'),
+    staffRole: normalizeInvitedClinicStaffRole(data.staffRole),
+    approvalStatus: normalizeClinicStaffApprovalStatus(data.approvalStatus),
     phone:
       typeof data.phone === 'string' && data.phone.trim() ? data.phone.trim() : undefined,
     chairNumber:
@@ -3651,6 +3853,210 @@ export function subscribeClinicDoctors(
   );
 }
 
+const PREFERRED_CLINIC_STORAGE_PREFIX = 'sanad_active_clinic_';
+
+export function readPreferredClinicId(uid: string): string | null {
+  try {
+    return localStorage.getItem(`${PREFERRED_CLINIC_STORAGE_PREFIX}${uid}`);
+  } catch {
+    return null;
+  }
+}
+
+export function writePreferredClinicId(uid: string, value: string | null): void {
+  try {
+    const key = `${PREFERRED_CLINIC_STORAGE_PREFIX}${uid}`;
+    if (value) {
+      localStorage.setItem(key, value);
+    } else {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function switchActiveClinicMembership(
+  uid: string,
+  target:
+    | { type: 'own' }
+    | { type: 'invited'; membership: ClinicMembershipSummary }
+): Promise<void> {
+  const userDocRef = doc(db, 'users', uid);
+  if (target.type === 'own') {
+    await updateDoc(userDocRef, {
+      invitedClinicOwnerId: deleteField(),
+      invitedClinicName: deleteField(),
+      clinicRole: 'manager',
+      updatedAt: serverTimestamp(),
+    });
+    writePreferredClinicId(uid, 'own');
+    return;
+  }
+  const m = target.membership;
+  if (m.approvalStatus !== 'approved') {
+    throw new Error('لا يمكن الدخول لهذه العيادة قبل موافقة مدير العيادة.');
+  }
+  await updateDoc(userDocRef, {
+    invitedClinicOwnerId: m.clinicOwnerId,
+    invitedClinicName: clip(m.clinicName, 140, 'عيادة طبية'),
+    clinicRole: normalizeInvitedClinicStaffRole(m.staffRole),
+    updatedAt: serverTimestamp(),
+  });
+  writePreferredClinicId(uid, m.clinicOwnerId);
+}
+
+export function subscribeMyAllClinicMemberships(
+  memberUid: string,
+  email: string,
+  onUpdate: (memberships: ClinicMembershipSummary[]) => void
+): Unsubscribe {
+  const normalizedEmail = email.trim().toLowerCase();
+  let membershipDocsByOwner = new Map<string, ClinicMembershipSummary>();
+  let inviteDocsByOwner = new Map<string, ClinicMembershipSummary>();
+  let cancelled = false;
+
+  const emit = () => {
+    if (cancelled) return;
+    const merged = new Map<string, ClinicMembershipSummary>();
+    for (const [ownerId, inv] of inviteDocsByOwner.entries()) {
+      merged.set(ownerId, inv);
+    }
+    for (const [ownerId, mem] of membershipDocsByOwner.entries()) {
+      merged.set(ownerId, mem);
+    }
+    onUpdate(Array.from(merged.values()));
+  };
+
+  if (normalizedEmail) {
+    void getDocs(
+      query(
+        collection(db, 'clinicDoctors'),
+        where('email', '==', normalizedEmail),
+        limit(25)
+      )
+    )
+      .then((snap) => {
+        if (cancelled) return;
+        const nextInvites = new Map<string, ClinicMembershipSummary>();
+        for (const d of snap.docs) {
+          const data = d.data();
+          const ownerId = String(data.clinicOwnerId || '').trim();
+          if (!ownerId || ownerId === memberUid) continue;
+          nextInvites.set(ownerId, {
+            clinicOwnerId: ownerId,
+            clinicName: clip(
+              typeof data.clinicName === 'string' ? data.clinicName : undefined,
+              140,
+              'عيادة طبية'
+            ),
+            doctorName: clip(
+              typeof data.name === 'string' ? data.name : undefined,
+              120,
+              'طبيب بالعيادة'
+            ),
+            specialty: clip(
+              typeof data.specialty === 'string' ? data.specialty : undefined,
+              100,
+              'أسنان'
+            ),
+            staffRole: normalizeInvitedClinicStaffRole(data.staffRole),
+            approvalStatus: normalizeClinicStaffApprovalStatus(data.approvalStatus),
+            clinicDoctorId: d.id,
+          });
+        }
+        inviteDocsByOwner = nextInvites;
+        emit();
+      })
+      .catch(() => undefined);
+  }
+
+  const q = query(
+    collection(db, 'clinicMemberships'),
+    where('memberUid', '==', memberUid),
+    limit(25)
+  );
+  const unsub = onSnapshot(
+    q,
+    (snap) => {
+      const nextMap = new Map<string, ClinicMembershipSummary>();
+      for (const d of snap.docs) {
+        const data = d.data();
+        const ownerId = String(data.clinicOwnerId || '').trim();
+        if (!ownerId || ownerId === memberUid) continue;
+        nextMap.set(ownerId, {
+          clinicOwnerId: ownerId,
+          clinicName: clip(
+            typeof data.clinicName === 'string' ? data.clinicName : undefined,
+            140,
+            'عيادة طبية'
+          ),
+          doctorName: clip(
+            typeof data.doctorName === 'string' ? data.doctorName : undefined,
+            120,
+            'طبيب بالعيادة'
+          ),
+          specialty: clip(
+            typeof data.specialty === 'string' ? data.specialty : undefined,
+            100,
+            'أسنان'
+          ),
+          staffRole: normalizeInvitedClinicStaffRole(data.staffRole),
+          approvalStatus: normalizeClinicStaffApprovalStatus(data.approvalStatus),
+          clinicDoctorId: String(data.clinicDoctorId || ''),
+        });
+      }
+      membershipDocsByOwner = nextMap;
+      emit();
+    },
+    () => undefined
+  );
+
+  return () => {
+    cancelled = true;
+    unsub();
+  };
+}
+
+export function subscribeMyClinicMembership(
+  clinicOwnerId: string,
+  memberUid: string,
+  onUpdate: (state: {
+    exists: boolean;
+    approvalStatus: ClinicStaffApprovalStatus;
+    staffRole: InvitedClinicStaffRole;
+  }) => void
+): Unsubscribe {
+  const membershipId = sanitizeId(`${clinicOwnerId}_${memberUid}`);
+  const membershipRef = doc(db, 'clinicMemberships', membershipId);
+  return onSnapshot(
+    membershipRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate({
+          exists: false,
+          approvalStatus: 'suspended',
+          staffRole: 'doctor',
+        });
+        return;
+      }
+      const data = snap.data();
+      onUpdate({
+        exists: true,
+        approvalStatus: normalizeClinicStaffApprovalStatus(data.approvalStatus),
+        staffRole: normalizeInvitedClinicStaffRole(data.staffRole),
+      });
+    },
+    () => {
+      onUpdate({
+        exists: false,
+        approvalStatus: 'suspended',
+        staffRole: 'doctor',
+      });
+    }
+  );
+}
+
 export async function upsertFirestoreClinicDoctor(
   clinicOwnerId: string,
   clinicName: string,
@@ -3659,25 +4065,39 @@ export async function upsertFirestoreClinicDoctor(
     name: string;
     email: string;
     specialty: string;
+    staffRole?: InvitedClinicStaffRole;
+    approvalStatus?: ClinicStaffApprovalStatus;
     phone?: string;
     chairNumber?: string;
+    memberUid?: string;
   }
 ): Promise<ClinicDoctorMember> {
   const cleanName = clip(payload.name, 120);
   const cleanEmail = payload.email.trim().toLowerCase();
-  const cleanSpecialty = clip(payload.specialty, 100);
+  const cleanStaffRole: InvitedClinicStaffRole = normalizeInvitedClinicStaffRole(
+    payload.staffRole
+  );
+  const cleanApprovalStatus: ClinicStaffApprovalStatus =
+    normalizeClinicStaffApprovalStatus(payload.approvalStatus);
+  const defaultSpecialtyByRole =
+    cleanStaffRole === 'nursing'
+      ? 'تمريض'
+      : cleanStaffRole === 'reception'
+        ? 'ريسبشن واستقبال'
+        : '';
+  const cleanSpecialty = clip(payload.specialty || defaultSpecialtyByRole, 100);
   const cleanClinicName = clip(clinicName, 140, 'العيادة');
   const cleanPhone = clip(payload.phone, 30, '');
   const cleanChair = clip(payload.chairNumber, 60, '');
 
   if (!cleanName) {
-    throw new Error('يُرجى إدخال اسم الطبيب.');
+    throw new Error('يُرجى إدخال اسم عضو الفريق.');
   }
   if (!EMAIL_PATTERN.test(cleanEmail) || cleanEmail.length > 160) {
-    throw new Error('صيغة البريد الإلكتروني للطبيب غير صحيحة.');
+    throw new Error('صيغة البريد الإلكتروني غير صحيحة.');
   }
   if (!cleanSpecialty) {
-    throw new Error('يُرجى تحديد التخصص الطبي للطبيب.');
+    throw new Error('يُرجى تحديد التخصص أو القسم الوظيفي.');
   }
 
   const isUpdate = Boolean(payload.id?.trim());
@@ -3695,6 +4115,8 @@ export async function upsertFirestoreClinicDoctor(
         name: cleanName,
         email: cleanEmail,
         specialty: cleanSpecialty,
+        staffRole: cleanStaffRole,
+        approvalStatus: cleanApprovalStatus,
         phone: cleanPhone,
         chairNumber: cleanChair,
         updatedAt: serverTimestamp(),
@@ -3707,6 +4129,8 @@ export async function upsertFirestoreClinicDoctor(
         name: cleanName,
         email: cleanEmail,
         specialty: cleanSpecialty,
+        staffRole: cleanStaffRole,
+        approvalStatus: cleanApprovalStatus,
         phone: cleanPhone,
         chairNumber: cleanChair,
         createdAt: serverTimestamp(),
@@ -3721,6 +4145,36 @@ export async function upsertFirestoreClinicDoctor(
     );
   }
 
+  // Sync updated staff role/approval/name/specialty into active membership if already claimed
+  let resolvedMemberUid = payload.memberUid?.trim() || undefined;
+  if (isUpdate && !resolvedMemberUid) {
+    try {
+      const existingSnap = await getDoc(docRef);
+      const existingMemberUid = existingSnap.data()?.memberUid;
+      if (typeof existingMemberUid === 'string' && existingMemberUid.trim()) {
+        resolvedMemberUid = existingMemberUid.trim();
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+  if (isUpdate && resolvedMemberUid) {
+    try {
+      const membershipId = sanitizeId(`${clinicOwnerId}_${resolvedMemberUid}`);
+      const membershipRef = doc(db, 'clinicMemberships', membershipId);
+      await updateDoc(membershipRef, {
+        staffRole: cleanStaffRole,
+        approvalStatus: cleanApprovalStatus,
+        clinicName: cleanClinicName,
+        doctorName: cleanName,
+        specialty: cleanSpecialty,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-fatal if membership was removed or not yet claimed
+    }
+  }
+
   const nowIso = new Date().toISOString();
   const savedMember: ClinicDoctorMember = {
     id,
@@ -3729,15 +4183,71 @@ export async function upsertFirestoreClinicDoctor(
     name: cleanName,
     email: cleanEmail,
     specialty: cleanSpecialty,
+    staffRole: cleanStaffRole,
+    approvalStatus: cleanApprovalStatus,
     phone: cleanPhone || undefined,
     chairNumber: cleanChair || undefined,
+    memberUid: resolvedMemberUid,
     createdAt: nowIso,
     updatedAt: nowIso,
   };
 
-  void syncClinicDoctorToPublicDirectory(savedMember).catch(() => undefined);
+  if (cleanStaffRole === 'doctor' && cleanApprovalStatus === 'approved') {
+    void syncClinicDoctorToPublicDirectory(savedMember).catch(() => undefined);
+  } else {
+    void unpublishFirestorePublicDoctor(sanitizeId(`cd_${id}`)).catch(() => undefined);
+  }
 
   return savedMember;
+}
+
+export async function updateFirestoreClinicDoctorApproval(
+  member: ClinicDoctorMember,
+  nextStatus: ClinicStaffApprovalStatus
+): Promise<void> {
+  const safeId = sanitizeId(member.id);
+  const docRef = doc(db, 'clinicDoctors', safeId);
+  try {
+    await updateDoc(docRef, {
+      approvalStatus: nextStatus,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `clinicDoctors/${safeId}`);
+  }
+
+  let resolvedMemberUid = member.memberUid?.trim() || undefined;
+  if (!resolvedMemberUid) {
+    try {
+      const snap = await getDoc(docRef);
+      const uidVal = snap.data()?.memberUid;
+      if (typeof uidVal === 'string' && uidVal.trim()) {
+        resolvedMemberUid = uidVal.trim();
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+  if (resolvedMemberUid) {
+    const membershipId = sanitizeId(`${member.clinicOwnerId}_${resolvedMemberUid}`);
+    try {
+      await updateDoc(doc(db, 'clinicMemberships', membershipId), {
+        approvalStatus: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-fatal if staff member has not claimed membership yet
+    }
+  }
+
+  if (
+    normalizeInvitedClinicStaffRole(member.staffRole) === 'doctor' &&
+    nextStatus === 'approved'
+  ) {
+    void syncClinicDoctorToPublicDirectory(member).catch(() => undefined);
+  } else {
+    void unpublishFirestorePublicDoctor(sanitizeId(`cd_${safeId}`)).catch(() => undefined);
+  }
 }
 
 export async function deleteFirestoreClinicDoctor(

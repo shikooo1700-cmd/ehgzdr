@@ -195,6 +195,7 @@ interface BookingsManagerProps {
   onRescheduleBooking: (id: string, payload: { date: string; timeSlot?: string }) => Promise<void>;
   onDeleteBooking: (id: string) => Promise<void>;
   onOpenWhatsAppReminder: (booking: PatientBooking, isConfirmation?: boolean) => void;
+  canDeleteBookings?: boolean;
   hasMoreBookings?: boolean;
   loadingMoreBookings?: boolean;
   onLoadMoreBookings?: () => Promise<void>;
@@ -216,6 +217,7 @@ export function BookingsManager({
   onRescheduleBooking,
   onDeleteBooking,
   onOpenWhatsAppReminder,
+  canDeleteBookings = true,
   hasMoreBookings = false,
   loadingMoreBookings = false,
   onLoadMoreBookings,
@@ -1803,36 +1805,37 @@ export function BookingsManager({
                                 <span>{booking.whatsappReminderSent ? 'تم' : 'واتساب'}</span>
                               </button>
 
-                              {confirmDeleteId === booking.id ? (
-                                <div className="mr-auto flex items-center gap-1">
+                              {canDeleteBookings &&
+                                (confirmDeleteId === booking.id ? (
+                                  <div className="mr-auto flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        await onDeleteBooking(booking.id);
+                                        setConfirmDeleteId(null);
+                                      }}
+                                      className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-semibold text-white"
+                                    >
+                                      حذف
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteId(null)}
+                                      className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs text-slate-600"
+                                    >
+                                      إلغاء
+                                    </button>
+                                  </div>
+                                ) : (
                                   <button
                                     type="button"
-                                    onClick={async () => {
-                                      await onDeleteBooking(booking.id);
-                                      setConfirmDeleteId(null);
-                                    }}
-                                    className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-semibold text-white"
+                                    onClick={() => setConfirmDeleteId(booking.id)}
+                                    className="mr-auto rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                    aria-label="حذف الحجز"
                                   >
-                                    حذف
+                                    <Trash2 className="h-4 w-4" />
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteId(null)}
-                                    className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs text-slate-600"
-                                  >
-                                    إلغاء
-                                  </button>
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteId(booking.id)}
-                                  className="mr-auto rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                                  aria-label="حذف الحجز"
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                </button>
-                              )}
+                                ))}
                             </div>
                           </div>
                         );
@@ -2016,36 +2019,37 @@ export function BookingsManager({
                                       <span>{booking.whatsappReminderSent ? 'تم' : 'واتساب'}</span>
                                     </button>
 
-                                    {confirmDeleteId === booking.id ? (
-                                      <div className="flex items-center gap-1">
+                                    {canDeleteBookings &&
+                                      (confirmDeleteId === booking.id ? (
+                                        <div className="flex items-center gap-1">
+                                          <button
+                                            type="button"
+                                            onClick={async () => {
+                                              await onDeleteBooking(booking.id);
+                                              setConfirmDeleteId(null);
+                                            }}
+                                            className="rounded-lg bg-rose-600 px-2 py-1 text-xs font-medium text-white hover:bg-rose-700"
+                                          >
+                                            حذف
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setConfirmDeleteId(null)}
+                                            className="rounded-lg border border-slate-200 px-2 py-1 text-xs text-slate-600 hover:bg-slate-100"
+                                          >
+                                            إلغاء
+                                          </button>
+                                        </div>
+                                      ) : (
                                         <button
                                           type="button"
-                                          onClick={async () => {
-                                            await onDeleteBooking(booking.id);
-                                            setConfirmDeleteId(null);
-                                          }}
-                                          className="rounded-lg bg-rose-600 px-2 py-1 text-xs font-medium text-white hover:bg-rose-700"
+                                          onClick={() => setConfirmDeleteId(booking.id)}
+                                          className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                                          aria-label="حذف الحجز"
                                         >
-                                          حذف
+                                          <Trash2 className="h-3.5 w-3.5" />
                                         </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => setConfirmDeleteId(null)}
-                                          className="rounded-lg border border-slate-200 px-2 py-1 text-xs text-slate-600 hover:bg-slate-100"
-                                        >
-                                          إلغاء
-                                        </button>
-                                      </div>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        onClick={() => setConfirmDeleteId(booking.id)}
-                                        className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
-                                        aria-label="حذف الحجز"
-                                      >
-                                        <Trash2 className="h-3.5 w-3.5" />
-                                      </button>
-                                    )}
+                                      ))}
                                   </div>
                                 </td>
                               </tr>
@@ -2239,37 +2243,38 @@ export function BookingsManager({
                   <span />
                 )}
 
-                {confirmDeleteId === activeCalendarBooking.id ? (
-                  <div className="flex items-center gap-1.5">
+                {canDeleteBookings &&
+                  (confirmDeleteId === activeCalendarBooking.id ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await onDeleteBooking(activeCalendarBooking.id);
+                          setConfirmDeleteId(null);
+                          setSelectedCalendarBookingId(null);
+                        }}
+                        className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+                      >
+                        تأكيد الحذف
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
+                      >
+                        تراجع
+                      </button>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      onClick={async () => {
-                        await onDeleteBooking(activeCalendarBooking.id);
-                        setConfirmDeleteId(null);
-                        setSelectedCalendarBookingId(null);
-                      }}
-                      className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+                      onClick={() => setConfirmDeleteId(activeCalendarBooking.id)}
+                      className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50"
                     >
-                      تأكيد الحذف
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>حذف الحجز</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(null)}
-                      className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
-                    >
-                      تراجع
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteId(activeCalendarBooking.id)}
-                    className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>حذف الحجز</span>
-                  </button>
-                )}
+                  ))}
               </div>
             </div>
           </div>

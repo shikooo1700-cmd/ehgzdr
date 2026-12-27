@@ -6,9 +6,11 @@ import {
   Clock,
   Mail,
   MapPin,
+  PauseCircle,
   Pencil,
   Phone,
   Plus,
+  ShieldCheck,
   Stethoscope,
   Trash2,
   TrendingUp,
@@ -17,7 +19,23 @@ import {
   X,
 } from 'lucide-react';
 import { CHAIRS_LIST, MEDICAL_SPECIALTIES } from '../data/seedData.ts';
-import type { AuthUser, ClinicDoctorMember, ClinicType } from '../types/dental.ts';
+import type {
+  AuthUser,
+  ClinicDoctorMember,
+  ClinicStaffApprovalStatus,
+  ClinicType,
+  InvitedClinicStaffRole,
+} from '../types/dental.ts';
+import {
+  CLINIC_ROLE_MATRIX,
+  CLINIC_STAFF_APPROVAL_LABELS,
+  CLINIC_STAFF_ROLE_DESCRIPTIONS,
+  CLINIC_STAFF_ROLE_LABELS,
+  getClinicPermissions,
+  INVITED_CLINIC_STAFF_ROLES,
+  normalizeClinicStaffApprovalStatus,
+  normalizeInvitedClinicStaffRole,
+} from '../utils/clinicPermissions.ts';
 import { parseNumericValue, sanitizeDecimalInput } from '../utils/numericInput.ts';
 import {
   areWorkingSchedulesEqual,
@@ -68,9 +86,16 @@ interface DoctorProfileAndUpgradeModalProps {
     name: string;
     email: string;
     specialty: string;
+    staffRole?: InvitedClinicStaffRole;
+    approvalStatus?: ClinicStaffApprovalStatus;
     phone?: string;
     chairNumber?: string;
+    memberUid?: string;
   }) => Promise<void>;
+  onUpdateClinicDoctorApproval?: (
+    member: ClinicDoctorMember,
+    nextStatus: ClinicStaffApprovalStatus
+  ) => Promise<void>;
   onDeleteClinicDoctor?: (member: ClinicDoctorMember) => Promise<void>;
 }
 
@@ -113,11 +138,15 @@ export function DoctorProfileAndUpgradeModal({
   onClose,
   onSaveProfile,
   onSaveClinicDoctor,
+  onUpdateClinicDoctorApproval,
   onDeleteClinicDoctor,
 }: DoctorProfileAndUpgradeModalProps) {
+  const clinicPermissions = getClinicPermissions(currentUser);
   const isInvitedMember = Boolean(currentUser.invitedClinicOwnerId);
 
-  const [mode, setMode] = useState<ProfileOrUpgradeMode>(initialMode);
+  const [mode, setMode] = useState<ProfileOrUpgradeMode>(
+    clinicPermissions.canAccessDevelopment ? initialMode : 'profile'
+  );
   const [fullName, setFullName] = useState(currentUser.fullName);
   const [entityName, setEntityName] = useState(currentUser.entityName);
   const [phone, setPhone] = useState(currentUser.phone);
@@ -159,8 +188,14 @@ export function DoctorProfileAndUpgradeModal({
   // Clinic doctors roster form states
   const [doctorFormOpen, setDoctorFormOpen] = useState(false);
   const [editingDoctorId, setEditingDoctorId] = useState<string | null>(null);
+  const [editingDoctorMemberUid, setEditingDoctorMemberUid] = useState<string | undefined>(
+    undefined
+  );
   const [doctorName, setDoctorName] = useState('');
   const [doctorEmail, setDoctorEmail] = useState('');
+  const [doctorRole, setDoctorRole] = useState<InvitedClinicStaffRole>('doctor');
+  const [doctorApprovalStatus, setDoctorApprovalStatus] =
+    useState<ClinicStaffApprovalStatus>('approved');
   const [doctorSpecialtyChoice, setDoctorSpecialtyChoice] = useState<string>(
     MEDICAL_SPECIALTIES[0]
   );
@@ -168,6 +203,7 @@ export function DoctorProfileAndUpgradeModal({
   const [doctorPhone, setDoctorPhone] = useState('');
   const [doctorChair, setDoctorChair] = useState('');
   const [doctorSaving, setDoctorSaving] = useState(false);
+  const [doctorStatusUpdatingId, setDoctorStatusUpdatingId] = useState<string | null>(null);
   const [doctorDeletingId, setDoctorDeletingId] = useState<string | null>(null);
 
   const wasOpenRef = useRef(false);
@@ -176,7 +212,7 @@ export function DoctorProfileAndUpgradeModal({
   useEffect(() => {
     const initKey = `${currentUser.id}:${initialMode}`;
     if (isOpen && (!wasOpenRef.current || lastInitKeyRef.current !== initKey)) {
-      setMode(initialMode);
+      setMode(clinicPermissions.canAccessDevelopment ? initialMode : 'profile');
       setFullName(currentUser.fullName);
       setEntityName(currentUser.entityName);
       setPhone(currentUser.phone);
@@ -209,8 +245,11 @@ export function DoctorProfileAndUpgradeModal({
       setSavedMessage('');
       setDoctorFormOpen(false);
       setEditingDoctorId(null);
+      setEditingDoctorMemberUid(undefined);
       setDoctorName('');
       setDoctorEmail('');
+      setDoctorRole('doctor');
+      setDoctorApprovalStatus('approved');
       setDoctorSpecialtyChoice(currentUser.specialty && isKnownMedicalSpecialty(currentUser.specialty) ? currentUser.specialty : MEDICAL_SPECIALTIES[0]);
       setDoctorCustomSpecialty('');
       setDoctorPhone('');
@@ -226,14 +265,21 @@ export function DoctorProfileAndUpgradeModal({
     specialtyChoice === CUSTOM_SPECIALTY_VALUE ? customSpecialty.trim() : specialtyChoice;
 
   const resolvedDoctorSpecialty =
-    doctorSpecialtyChoice === CUSTOM_SPECIALTY_VALUE
-      ? doctorCustomSpecialty.trim()
-      : doctorSpecialtyChoice;
+    doctorRole === 'nursing'
+      ? doctorCustomSpecialty.trim() || 'تمريض'
+      : doctorRole === 'reception'
+        ? doctorCustomSpecialty.trim() || 'ريسبشن واستقبال'
+        : doctorSpecialtyChoice === CUSTOM_SPECIALTY_VALUE
+          ? doctorCustomSpecialty.trim()
+          : doctorSpecialtyChoice;
 
   function openAddDoctorForm() {
     setEditingDoctorId(null);
+    setEditingDoctorMemberUid(undefined);
     setDoctorName('');
     setDoctorEmail('');
+    setDoctorRole('doctor');
+    setDoctorApprovalStatus('approved');
     setDoctorSpecialtyChoice(
       resolvedSpecialty && isKnownMedicalSpecialty(resolvedSpecialty)
         ? resolvedSpecialty
@@ -252,15 +298,23 @@ export function DoctorProfileAndUpgradeModal({
   }
 
   function openEditDoctorForm(member: ClinicDoctorMember) {
+    const memberRole = normalizeInvitedClinicStaffRole(member.staffRole);
     setEditingDoctorId(member.id);
+    setEditingDoctorMemberUid(member.memberUid);
     setDoctorName(member.name);
     setDoctorEmail(member.email);
-    if (isKnownMedicalSpecialty(member.specialty)) {
-      setDoctorSpecialtyChoice(member.specialty);
-      setDoctorCustomSpecialty('');
+    setDoctorRole(memberRole);
+    setDoctorApprovalStatus(normalizeClinicStaffApprovalStatus(member.approvalStatus));
+    if (memberRole === 'doctor') {
+      if (isKnownMedicalSpecialty(member.specialty)) {
+        setDoctorSpecialtyChoice(member.specialty);
+        setDoctorCustomSpecialty('');
+      } else {
+        setDoctorSpecialtyChoice(CUSTOM_SPECIALTY_VALUE);
+        setDoctorCustomSpecialty(member.specialty);
+      }
     } else {
-      setDoctorSpecialtyChoice(CUSTOM_SPECIALTY_VALUE);
-      setDoctorCustomSpecialty(member.specialty);
+      setDoctorCustomSpecialty(member.specialty || '');
     }
     setDoctorPhone(member.phone || '');
     setDoctorChair(member.chairNumber || '');
@@ -276,15 +330,15 @@ export function DoctorProfileAndUpgradeModal({
     const cleanEmail = doctorEmail.trim().toLowerCase();
 
     if (!cleanName) {
-      setError('يُرجى إدخال اسم الطبيب المراد إضافته للعيادة.');
+      setError('يُرجى إدخال اسم عضو الفريق المراد إضافته للعيادة.');
       return;
     }
     if (!EMAIL_REGEX.test(cleanEmail)) {
-      setError('يُرجى إدخال بريد إلكتروني صحيح للطبيب.');
+      setError('يُرجى إدخال بريد إلكتروني صحيح.');
       return;
     }
     if (!resolvedDoctorSpecialty) {
-      setError('يُرجى تحديد التخصص الطبي للطبيب.');
+      setError('يُرجى تحديد التخصص أو القسم الوظيفي.');
       return;
     }
     if (currentUser.email && cleanEmail === currentUser.email.trim().toLowerCase()) {
@@ -295,7 +349,7 @@ export function DoctorProfileAndUpgradeModal({
       (d) => d.email.trim().toLowerCase() === cleanEmail && d.id !== editingDoctorId
     );
     if (duplicate) {
-      setError(`البريد الإلكتروني (${cleanEmail}) مسجّل بالفعل للطبيب ${duplicate.name}.`);
+      setError(`البريد الإلكتروني (${cleanEmail}) مسجّل بالفعل لـ ${duplicate.name}.`);
       return;
     }
 
@@ -308,24 +362,59 @@ export function DoctorProfileAndUpgradeModal({
         name: cleanName,
         email: cleanEmail,
         specialty: resolvedDoctorSpecialty,
+        staffRole: doctorRole,
+        approvalStatus: doctorApprovalStatus,
         phone: doctorPhone.trim() || undefined,
-        chairNumber: doctorChair.trim() || undefined,
+        chairNumber: doctorRole === 'doctor' ? doctorChair.trim() || undefined : undefined,
+        memberUid: editingDoctorMemberUid,
       });
       setDoctorFormOpen(false);
       setEditingDoctorId(null);
+      setEditingDoctorMemberUid(undefined);
       setDoctorName('');
       setDoctorEmail('');
+      setDoctorRole('doctor');
+      setDoctorApprovalStatus('approved');
       setDoctorPhone('');
       setDoctorChair('');
+      const roleLabel = CLINIC_STAFF_ROLE_LABELS[doctorRole];
+      const approvalSuffix =
+        doctorApprovalStatus === 'pending'
+          ? ' (بانتظار موافقتك قبل تفعيل الدخول)'
+          : doctorApprovalStatus === 'suspended'
+            ? ' (الدخول موقوف مؤقتاً)'
+            : ' (معتمد للدخول ببريده الإلكتروني)';
       setSavedMessage(
         editingDoctorId
-          ? `تم تحديث بيانات الطبيب ${cleanName} في ملف العيادة بنجاح.`
-          : `تمت إضافة د. ${cleanName} (${cleanEmail}) إلى ملف العيادة بنجاح.`
+          ? `تم تحديث بيانات وصلاحيات ${cleanName} (${roleLabel})${approvalSuffix}.`
+          : `تمت إضافة ${cleanName} بصلاحية «${roleLabel}»${approvalSuffix}.`
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذر حفظ بيانات الطبيب.');
+      setError(err instanceof Error ? err.message : 'تعذر حفظ بيانات عضو الفريق.');
     } finally {
       setDoctorSaving(false);
+    }
+  }
+
+  async function handleToggleDoctorApproval(
+    member: ClinicDoctorMember,
+    nextStatus: ClinicStaffApprovalStatus
+  ) {
+    if (!onUpdateClinicDoctorApproval) return;
+    setError('');
+    setSavedMessage('');
+    setDoctorStatusUpdatingId(member.id);
+    try {
+      await onUpdateClinicDoctorApproval(member, nextStatus);
+      setSavedMessage(
+        nextStatus === 'approved'
+          ? `تمت الموافقة وتفعيل دخول ${member.name} عبر بريده الإلكتروني (${member.email}).`
+          : `تم إيقاف صلاحية دخول ${member.name} مؤقتاً.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر تحديث حالة موافقة عضو الفريق.');
+    } finally {
+      setDoctorStatusUpdatingId(null);
     }
   }
 
@@ -523,40 +612,42 @@ export function DoctorProfileAndUpgradeModal({
         </div>
 
         {/* Mode Tabs */}
-        <div className="border-b border-slate-200/80 bg-slate-50/70 px-5 py-2.5">
-          <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-200/70 p-1">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('profile');
-                setError('');
-                setSavedMessage('');
-              }}
-              className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                mode === 'profile'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              ملف العيادة
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('upgrade');
-                setError('');
-                setSavedMessage('');
-              }}
-              className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                mode === 'upgrade'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              متابعة وتطوير
-            </button>
+        {clinicPermissions.canAccessDevelopment && (
+          <div className="border-b border-slate-200/80 bg-slate-50/70 px-5 py-2.5">
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-200/70 p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('profile');
+                  setError('');
+                  setSavedMessage('');
+                }}
+                className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  mode === 'profile'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                ملف العيادة
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('upgrade');
+                  setError('');
+                  setSavedMessage('');
+                }}
+                className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  mode === 'upgrade'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                متابعة وتطوير
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         <div className="max-h-[76vh] overflow-y-auto p-5 sm:p-6">
           {error && (
@@ -576,10 +667,11 @@ export function DoctorProfileAndUpgradeModal({
               {isInvitedMember && (
                 <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-blue-950">
                   <p className="font-bold">
-                    أنت منضم حالياً كطبيب مشارك في: {currentUser.invitedClinicName || currentUser.entityName}
+                    أنت منضم حالياً بصلاحية «{clinicPermissions.roleLabel}» في:{' '}
+                    {currentUser.invitedClinicName || currentUser.entityName}
                   </p>
                   <p className="mt-1 leading-relaxed text-blue-900/85">
-                    تم ربط حسابك بالعيادة عبر بريدك الإلكتروني الموثّق. يمكنك متابعة الحجوزات وملفات المرضى وتحديث اسمك وتخصصك هنا، بينما يتولى مدير العيادة تعديل بيانات العيادة وإضافة الأطباء.
+                    {clinicPermissions.description}
                   </p>
                 </div>
               )}
@@ -640,7 +732,7 @@ export function DoctorProfileAndUpgradeModal({
                 </div>
               </div>
 
-              {/* Clinic Doctors Roster Section */}
+              {/* Clinic Team & Permissions Roster Section */}
               <section className="rounded-xl border border-slate-200 bg-white">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-4 py-3.5">
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -649,10 +741,10 @@ export function DoctorProfileAndUpgradeModal({
                     </div>
                     <div className="min-w-0">
                       <h3 className="text-xs font-bold text-slate-900 sm:text-sm">
-                        أطباء العيادة (إضافة بالبريد الإلكتروني)
+                        فريق العمل والصلاحيات (إضافة بالبريد الإلكتروني)
                       </h3>
                       <p className="text-[11px] text-slate-500">
-                        أضف أطباء العيادة ببريدهم الإلكتروني ليظهروا في جدول المواعيد ويتمكنوا من الدخول لملفات العيادة
+                        يجب على التمريض والريسبشن والأطباء تسجيل الدخول ببريدهم الإلكتروني الخاص بعد موافقة مدير العيادة، ويمكن استخدام نفس البريد في أكثر من عيادة.
                       </p>
                     </div>
                   </div>
@@ -663,12 +755,12 @@ export function DoctorProfileAndUpgradeModal({
                       className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
                     >
                       <UserPlus className="h-3.5 w-3.5" />
-                      <span>إضافة طبيب بالإيميل</span>
+                      <span>إضافة عضو فريق</span>
                     </button>
                   )}
                 </div>
 
-                {/* Add / Edit Doctor Inline Form */}
+                {/* Add / Edit Team Member Inline Form */}
                 {!isInvitedMember && doctorFormOpen && onSaveClinicDoctor && (
                   <form
                     onSubmit={handleSaveDoctorEntry}
@@ -676,13 +768,16 @@ export function DoctorProfileAndUpgradeModal({
                   >
                     <div className="flex items-center justify-between">
                       <p className="text-xs font-bold text-slate-900">
-                        {editingDoctorId ? 'تعديل بيانات الطبيب المضاف' : 'إضافة طبيب جديد للعيادة'}
+                        {editingDoctorId
+                          ? 'تعديل بيانات وصلاحية عضو الفريق'
+                          : 'إضافة عضو جديد لفريق العيادة'}
                       </p>
                       <button
                         type="button"
                         onClick={() => {
                           setDoctorFormOpen(false);
                           setEditingDoctorId(null);
+                          setEditingDoctorMemberUid(undefined);
                         }}
                         className="text-xs font-medium text-slate-500 hover:text-slate-900"
                       >
@@ -693,10 +788,39 @@ export function DoctorProfileAndUpgradeModal({
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
                         <label
+                          htmlFor="clinic-member-role"
+                          className="mb-1 block text-[11px] font-semibold text-slate-700"
+                        >
+                          الدور الوظيفي / الصلاحية عند الدخول
+                        </label>
+                        <select
+                          id="clinic-member-role"
+                          value={doctorRole}
+                          onChange={(e) => {
+                            const nextRole = normalizeInvitedClinicStaffRole(e.target.value);
+                            setDoctorRole(nextRole);
+                            if (nextRole === 'nursing') {
+                              setDoctorCustomSpecialty('تمريض');
+                            } else if (nextRole === 'reception') {
+                              setDoctorCustomSpecialty('ريسبشن واستقبال');
+                            }
+                          }}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 outline-none focus:border-blue-600"
+                        >
+                          {INVITED_CLINIC_STAFF_ROLES.map((roleKey) => (
+                            <option key={roleKey} value={roleKey}>
+                              {CLINIC_STAFF_ROLE_LABELS[roleKey]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
                           htmlFor="clinic-doctor-name"
                           className="mb-1 block text-[11px] font-semibold text-slate-700"
                         >
-                          اسم الطبيب
+                          الاسم الكامل
                         </label>
                         <input
                           id="clinic-doctor-name"
@@ -705,9 +829,22 @@ export function DoctorProfileAndUpgradeModal({
                           maxLength={120}
                           value={doctorName}
                           onChange={(e) => setDoctorName(e.target.value)}
-                          placeholder="مثال: د. أحمد محمود"
+                          placeholder={
+                            doctorRole === 'doctor'
+                              ? 'مثال: د. أحمد محمود'
+                              : doctorRole === 'nursing'
+                                ? 'مثال: أ. سارة علي'
+                                : 'مثال: أ. منى حسن'
+                          }
                           className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
                         />
+                      </div>
+
+                      <div className="sm:col-span-2 rounded-lg border border-blue-200/80 bg-white px-3 py-2 text-[11px] leading-relaxed text-slate-700">
+                        <span className="font-bold text-blue-800">
+                          صلاحيات «{CLINIC_STAFF_ROLE_LABELS[doctorRole]}»:
+                        </span>{' '}
+                        {CLINIC_STAFF_ROLE_DESCRIPTIONS[doctorRole]}
                       </div>
 
                       <div>
@@ -715,7 +852,7 @@ export function DoctorProfileAndUpgradeModal({
                           htmlFor="clinic-doctor-email"
                           className="mb-1 block text-[11px] font-semibold text-slate-700"
                         >
-                          البريد الإلكتروني الخاص بالطبيب
+                          البريد الإلكتروني (لتسجيل الدخول)
                         </label>
                         <div className="relative">
                           <Mail className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -727,7 +864,7 @@ export function DoctorProfileAndUpgradeModal({
                             maxLength={160}
                             value={doctorEmail}
                             onChange={(e) => setDoctorEmail(e.target.value)}
-                            placeholder="doctor@clinic.com"
+                            placeholder="staff@clinic.com"
                             className="w-full rounded-lg border border-slate-300 bg-white py-2 pr-8 pl-3 text-left font-mono text-xs text-slate-900 outline-none focus:border-blue-600"
                           />
                         </div>
@@ -738,55 +875,75 @@ export function DoctorProfileAndUpgradeModal({
                           htmlFor="clinic-doctor-specialty"
                           className="mb-1 block text-[11px] font-semibold text-slate-700"
                         >
-                          التخصص الطبي
+                          {doctorRole === 'doctor' ? 'التخصص الطبي' : 'القسم / المسمى'}
                         </label>
-                        <select
-                          id="clinic-doctor-specialty"
-                          value={doctorSpecialtyChoice}
-                          onChange={(e) => setDoctorSpecialtyChoice(e.target.value)}
-                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                        >
-                          {MEDICAL_SPECIALTIES.map((spec) => (
-                            <option key={spec} value={spec}>
-                              {spec}
-                            </option>
-                          ))}
-                          <option value={CUSTOM_SPECIALTY_VALUE}>تخصص آخر (كتابة يدوية)...</option>
-                        </select>
-                        {doctorSpecialtyChoice === CUSTOM_SPECIALTY_VALUE && (
+                        {doctorRole === 'doctor' ? (
+                          <>
+                            <select
+                              id="clinic-doctor-specialty"
+                              value={doctorSpecialtyChoice}
+                              onChange={(e) => setDoctorSpecialtyChoice(e.target.value)}
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                            >
+                              {MEDICAL_SPECIALTIES.map((spec) => (
+                                <option key={spec} value={spec}>
+                                  {spec}
+                                </option>
+                              ))}
+                              <option value={CUSTOM_SPECIALTY_VALUE}>
+                                تخصص آخر (كتابة يدوية)...
+                              </option>
+                            </select>
+                            {doctorSpecialtyChoice === CUSTOM_SPECIALTY_VALUE && (
+                              <input
+                                type="text"
+                                maxLength={100}
+                                value={doctorCustomSpecialty}
+                                onChange={(e) => setDoctorCustomSpecialty(e.target.value)}
+                                placeholder="اكتب التخصص..."
+                                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                              />
+                            )}
+                          </>
+                        ) : (
                           <input
+                            id="clinic-doctor-specialty"
                             type="text"
                             maxLength={100}
                             value={doctorCustomSpecialty}
                             onChange={(e) => setDoctorCustomSpecialty(e.target.value)}
-                            placeholder="اكتب التخصص..."
-                            className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                            placeholder={
+                              doctorRole === 'nursing' ? 'تمريض' : 'ريسبشن واستقبال'
+                            }
+                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
                           />
                         )}
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label
-                            htmlFor="clinic-doctor-chair"
-                            className="mb-1 block text-[11px] font-semibold text-slate-700"
-                          >
-                            العيادة / الكرسي (اختياري)
-                          </label>
-                          <select
-                            id="clinic-doctor-chair"
-                            value={doctorChair}
-                            onChange={(e) => setDoctorChair(e.target.value)}
-                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
-                          >
-                            <option value="">غير محدد</option>
-                            {CHAIRS_LIST.map((chair) => (
-                              <option key={chair} value={chair}>
-                                {chair}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                      <div className={doctorRole === 'doctor' ? 'grid grid-cols-2 gap-2 sm:col-span-2' : 'sm:col-span-2'}>
+                        {doctorRole === 'doctor' && (
+                          <div>
+                            <label
+                              htmlFor="clinic-doctor-chair"
+                              className="mb-1 block text-[11px] font-semibold text-slate-700"
+                            >
+                              العيادة / الكرسي (اختياري)
+                            </label>
+                            <select
+                              id="clinic-doctor-chair"
+                              value={doctorChair}
+                              onChange={(e) => setDoctorChair(e.target.value)}
+                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                            >
+                              <option value="">غير محدد</option>
+                              {CHAIRS_LIST.map((chair) => (
+                                <option key={chair} value={chair}>
+                                  {chair}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
 
                         <div>
                           <label
@@ -807,6 +964,37 @@ export function DoctorProfileAndUpgradeModal({
                           />
                         </div>
                       </div>
+
+                      <div className="sm:col-span-2">
+                        <label
+                          htmlFor="clinic-member-approval"
+                          className="mb-1 block text-[11px] font-semibold text-slate-700"
+                        >
+                          حالة اعتماد دخول هذا البريد الإلكتروني
+                        </label>
+                        <select
+                          id="clinic-member-approval"
+                          value={doctorApprovalStatus}
+                          onChange={(e) =>
+                            setDoctorApprovalStatus(
+                              normalizeClinicStaffApprovalStatus(e.target.value)
+                            )
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 outline-none focus:border-blue-600"
+                        >
+                          <option value="approved">
+                            موافقة وتفعيل الدخول فوراً بهذا البريد
+                          </option>
+                          <option value="pending">
+                            إضافة كطلب معلق (بانتظار موافقة مدير العيادة)
+                          </option>
+                          {editingDoctorId && (
+                            <option value="suspended">
+                              إيقاف الدخول مؤقتاً
+                            </option>
+                          )}
+                        </select>
+                      </div>
                     </div>
 
                     <div className="flex items-center justify-end gap-2 pt-1">
@@ -815,6 +1003,7 @@ export function DoctorProfileAndUpgradeModal({
                         onClick={() => {
                           setDoctorFormOpen(false);
                           setEditingDoctorId(null);
+                          setEditingDoctorMemberUid(undefined);
                         }}
                         className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
                       >
@@ -830,8 +1019,8 @@ export function DoctorProfileAndUpgradeModal({
                           {doctorSaving
                             ? 'جاري الحفظ...'
                             : editingDoctorId
-                              ? 'حفظ تعديل الطبيب'
-                              : 'إضافة الطبيب للعيادة'}
+                              ? 'حفظ تعديل الصلاحية'
+                              : 'إضافة عضو الفريق'}
                         </span>
                       </button>
                     </div>
@@ -860,7 +1049,7 @@ export function DoctorProfileAndUpgradeModal({
                           )}
                         </p>
                       </div>
-                      <span className="text-[11px] font-semibold text-slate-500 whitespace-nowrap shrink-0">
+                      <span className="text-[11px] font-bold text-blue-800 whitespace-nowrap shrink-0">
                         مدير العيادة
                       </span>
                     </div>
@@ -868,18 +1057,54 @@ export function DoctorProfileAndUpgradeModal({
 
                   {clinicDoctors.length === 0 ? (
                     <div className="px-4 py-5 text-center text-xs text-slate-500">
-                      لم تتم إضافة أطباء آخرين بالبريد الإلكتروني بعد.
+                      لم تتم إضافة أعضاء آخرين لفريق العيادة (أطباء، تمريض، ريسبشن) بعد.
                     </div>
                   ) : (
-                    clinicDoctors.map((member) => (
+                    clinicDoctors.map((member) => {
+                      const memberRole = normalizeInvitedClinicStaffRole(member.staffRole);
+                      const memberRoleLabel = CLINIC_STAFF_ROLE_LABELS[memberRole];
+                      const memberApproval = normalizeClinicStaffApprovalStatus(
+                        member.approvalStatus
+                      );
+                      const statusBusy = doctorStatusUpdatingId === member.id;
+                      const statusLabel =
+                        memberApproval === 'approved'
+                          ? member.memberUid
+                            ? 'معتمد ومفعّل'
+                            : 'معتمد · بانتظار الدخول بالإيميل'
+                          : memberApproval === 'pending'
+                            ? member.memberUid
+                              ? 'تحقق من الإيميل · بانتظار موافقتك'
+                              : CLINIC_STAFF_APPROVAL_LABELS.pending
+                            : CLINIC_STAFF_APPROVAL_LABELS.suspended;
+                      return (
                       <div
                         key={member.id}
-                        className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                        className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 ${
+                          memberApproval === 'pending'
+                            ? 'bg-amber-50/40'
+                            : memberApproval === 'suspended'
+                              ? 'bg-rose-50/30'
+                              : undefined
+                        }`}
                       >
                         <div className="min-w-0 flex-1">
-                          <p className="text-xs font-bold text-slate-900 truncate">
-                            {member.name}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-xs font-bold text-slate-900 truncate">
+                              {member.name}
+                            </p>
+                            <span
+                              className={`text-[10px] font-bold whitespace-nowrap ${
+                                memberRole === 'doctor'
+                                  ? 'text-blue-700'
+                                  : memberRole === 'nursing'
+                                    ? 'text-teal-700'
+                                    : 'text-amber-700'
+                              }`}
+                            >
+                              · {memberRoleLabel}
+                            </span>
+                          </div>
                           <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-600">
                             <span dir="ltr" className="font-mono font-medium text-slate-800">
                               {member.email}
@@ -902,21 +1127,67 @@ export function DoctorProfileAndUpgradeModal({
                             )}
                             <span>·</span>
                             <span
-                              className={
-                                member.memberUid
-                                  ? 'font-semibold text-emerald-700'
-                                  : 'text-slate-500'
-                              }
+                              className={`inline-flex items-center gap-1 font-semibold ${
+                                memberApproval === 'approved'
+                                  ? member.memberUid
+                                    ? 'text-emerald-700'
+                                    : 'text-blue-700'
+                                  : memberApproval === 'pending'
+                                    ? 'text-amber-700'
+                                    : 'text-rose-700'
+                              }`}
                             >
-                              {member.memberUid
-                                ? 'مرتبط بحساب الطبيب'
-                                : 'بانتظار دخول الطبيب بهذا البريد'}
+                              {memberApproval === 'approved' ? (
+                                <ShieldCheck className="h-3 w-3 shrink-0" />
+                              ) : memberApproval === 'pending' ? (
+                                <Clock className="h-3 w-3 shrink-0" />
+                              ) : (
+                                <PauseCircle className="h-3 w-3 shrink-0" />
+                              )}
+                              <span>{statusLabel}</span>
                             </span>
                           </p>
                         </div>
 
-                        {!isInvitedMember && (onSaveClinicDoctor || onDeleteClinicDoctor) && (
-                          <div className="flex shrink-0 items-center gap-1.5">
+                        {!isInvitedMember &&
+                          (onUpdateClinicDoctorApproval ||
+                            onSaveClinicDoctor ||
+                            onDeleteClinicDoctor) && (
+                          <div className="flex flex-wrap shrink-0 items-center gap-1.5">
+                            {onUpdateClinicDoctorApproval &&
+                              (memberApproval === 'approved' ? (
+                                <button
+                                  type="button"
+                                  disabled={statusBusy}
+                                  onClick={() =>
+                                    void handleToggleDoctorApproval(member, 'suspended')
+                                  }
+                                  aria-label={`إيقاف ${member.name}`}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 transition-colors hover:bg-amber-50 disabled:opacity-50 whitespace-nowrap"
+                                >
+                                  <PauseCircle className="h-3 w-3" />
+                                  <span>{statusBusy ? 'جاري التحديث...' : 'إيقاف'}</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={statusBusy}
+                                  onClick={() =>
+                                    void handleToggleDoctorApproval(member, 'approved')
+                                  }
+                                  aria-label={`موافقة وتفعيل ${member.name}`}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap"
+                                >
+                                  <ShieldCheck className="h-3 w-3" />
+                                  <span>
+                                    {statusBusy
+                                      ? 'جاري التفعيل...'
+                                      : memberApproval === 'pending'
+                                        ? 'موافقة وتفعيل'
+                                        : 'إعادة التفعيل'}
+                                  </span>
+                                </button>
+                              ))}
                             {onSaveClinicDoctor && (
                               <button
                                 type="button"
@@ -945,8 +1216,54 @@ export function DoctorProfileAndUpgradeModal({
                           </div>
                         )}
                       </div>
-                    ))
+                      );
+                    })
                   )}
+                </div>
+
+                {/* 4-Role Permissions Overview Matrix */}
+                <div className="border-t border-slate-200 bg-slate-50/70 p-4">
+                  <p className="mb-2.5 text-xs font-bold text-slate-900">
+                    جدول الصلاحيات المطبقة تلقائياً عند تسجيل الدخول
+                  </p>
+                  <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                    <table className="w-full min-w-[540px] border-collapse text-right text-[11px]">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 text-slate-700">
+                          <th className="px-3 py-2 font-bold">الدور</th>
+                          <th className="px-3 py-2 font-bold">الحجوزات</th>
+                          <th className="px-3 py-2 font-bold">ملفات المرضى</th>
+                          <th className="px-3 py-2 font-bold">الخامات والمعامل</th>
+                          <th className="px-3 py-2 font-bold">المالية والإدارة</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-slate-700">
+                        {CLINIC_ROLE_MATRIX.map((row) => (
+                          <tr
+                            key={row.role}
+                            className={
+                              clinicPermissions.staffRole === row.role
+                                ? 'bg-blue-50/50'
+                                : undefined
+                            }
+                          >
+                            <td className="px-3 py-2 font-bold text-slate-900 whitespace-nowrap">
+                              {row.label}
+                              {clinicPermissions.staffRole === row.role && (
+                                <span className="mr-1.5 text-[10px] font-semibold text-blue-700">
+                                  (حسابك)
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2">{row.bookings}</td>
+                            <td className="px-3 py-2">{row.patients}</td>
+                            <td className="px-3 py-2">{row.suppliesLabs}</td>
+                            <td className="px-3 py-2">{row.financialsAndAdmin}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </section>
 

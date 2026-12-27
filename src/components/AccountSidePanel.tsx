@@ -18,7 +18,18 @@ import {
   X,
 } from 'lucide-react';
 import { COMPANY_TARGET_SPECIALTIES, MEDICAL_SPECIALTIES } from '../data/seedData.ts';
-import type { AuthUser, ClinicType, NavSection, UserRole } from '../types/dental.ts';
+import type {
+  AuthUser,
+  ClinicMembershipSummary,
+  ClinicType,
+  NavSection,
+  UserRole,
+} from '../types/dental.ts';
+import {
+  CLINIC_STAFF_APPROVAL_LABELS,
+  CLINIC_STAFF_ROLE_LABELS,
+  getClinicPermissions,
+} from '../utils/clinicPermissions.ts';
 import type { RequestsTab } from './RequestsTracker.tsx';
 
 export type AuthPortalMode = 'login' | 'register';
@@ -78,6 +89,13 @@ interface AccountSidePanelProps {
   }) => Promise<void>;
   isCloudSynced?: boolean;
   clinicDoctorsCount?: number;
+  ownClinicApproved?: boolean;
+  ownClinicName?: string;
+  clinicMemberships?: ClinicMembershipSummary[];
+  switchingClinicOwnerId?: string | null;
+  onSwitchClinic?: (
+    target: { type: 'own' } | { type: 'invited'; membership: ClinicMembershipSummary }
+  ) => Promise<void>;
   onOpenClinicProfile?: () => void;
   onNavigateWorkspace: (section: NavSection, reqTab?: RequestsTab) => void;
 }
@@ -177,6 +195,11 @@ export function AccountSidePanel({
   onUpdateProfile,
   isCloudSynced = false,
   clinicDoctorsCount = 0,
+  ownClinicApproved = false,
+  ownClinicName,
+  clinicMemberships = [],
+  switchingClinicOwnerId = null,
+  onSwitchClinic,
   onOpenClinicProfile,
   onNavigateWorkspace,
 }: AccountSidePanelProps) {
@@ -522,7 +545,121 @@ export function AccountSidePanel({
                 </div>
               )}
 
-              {/* Clinic Profile Shortcut for Doctors */}
+              {/* Multi-Clinic Switcher (Same Email Across Multiple Clinics) */}
+              {currentUser.role === 'doctor' &&
+                onSwitchClinic &&
+                ((ownClinicApproved ? 1 : 0) + clinicMemberships.length >= 2) && (
+                  <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                    <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/70 px-4 py-2.5">
+                      <span className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                        <Building2 className="h-3.5 w-3.5 text-blue-700" />
+                        <span>العيادات المرتبطة بنفس البريد</span>
+                      </span>
+                      <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-500">
+                        {(ownClinicApproved ? 1 : 0) + clinicMemberships.length}
+                      </span>
+                    </div>
+                    <div className="divide-y divide-slate-100">
+                      {ownClinicApproved && (
+                        <button
+                          type="button"
+                          disabled={
+                            !currentUser.invitedClinicOwnerId ||
+                            switchingClinicOwnerId !== null
+                          }
+                          onClick={() => void onSwitchClinic({ type: 'own' })}
+                          className={`flex w-full items-center justify-between gap-2 px-4 py-2.5 text-right transition-colors ${
+                            !currentUser.invitedClinicOwnerId
+                              ? 'bg-blue-50/60'
+                              : 'hover:bg-slate-50'
+                          } disabled:cursor-default`}
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-bold text-slate-900">
+                              {ownClinicName || currentUser.entityName}
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              عيادتك الخاصة · مدير العيادة
+                            </p>
+                          </div>
+                          <span
+                            className={`shrink-0 text-[11px] font-bold whitespace-nowrap ${
+                              !currentUser.invitedClinicOwnerId
+                                ? 'text-emerald-700'
+                                : 'text-blue-700'
+                            }`}
+                          >
+                            {switchingClinicOwnerId === 'own'
+                              ? 'جاري التبديل...'
+                              : !currentUser.invitedClinicOwnerId
+                                ? 'نشطة الآن'
+                                : 'تبديل'}
+                          </span>
+                        </button>
+                      )}
+                      {clinicMemberships.map((m) => {
+                        const isActive =
+                          currentUser.invitedClinicOwnerId === m.clinicOwnerId;
+                        const isApproved = m.approvalStatus === 'approved';
+                        const isBusy = switchingClinicOwnerId === m.clinicOwnerId;
+                        return (
+                          <button
+                            key={m.clinicOwnerId}
+                            type="button"
+                            disabled={
+                              !isApproved || isActive || switchingClinicOwnerId !== null
+                            }
+                            onClick={() =>
+                              void onSwitchClinic({ type: 'invited', membership: m })
+                            }
+                            className={`flex w-full items-center justify-between gap-2 px-4 py-2.5 text-right transition-colors ${
+                              isActive
+                                ? 'bg-blue-50/60'
+                                : isApproved
+                                  ? 'hover:bg-slate-50'
+                                  : 'opacity-75'
+                            } disabled:cursor-default`}
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-bold text-slate-900">
+                                {m.clinicName}
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                {CLINIC_STAFF_ROLE_LABELS[m.staffRole]} ·{' '}
+                                {isApproved
+                                  ? m.specialty
+                                  : CLINIC_STAFF_APPROVAL_LABELS[m.approvalStatus]}
+                              </p>
+                            </div>
+                            <span
+                              className={`shrink-0 text-[11px] font-bold whitespace-nowrap ${
+                                !isApproved
+                                  ? m.approvalStatus === 'pending'
+                                    ? 'text-amber-700'
+                                    : 'text-rose-700'
+                                  : isActive
+                                    ? 'text-emerald-700'
+                                    : 'text-blue-700'
+                              }`}
+                            >
+                              {isBusy
+                                ? 'جاري التبديل...'
+                                : !isApproved
+                                  ? m.approvalStatus === 'pending'
+                                    ? 'معلق'
+                                    : 'موقوف'
+                                  : isActive
+                                    ? 'نشطة الآن'
+                                    : 'تبديل'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+              {/* Clinic Profile Shortcut for Clinic Staff */}
               {currentUser.role === 'doctor' && onOpenClinicProfile && (
                 <button
                   type="button"
@@ -533,15 +670,27 @@ export function AccountSidePanel({
                   className="flex w-full items-center justify-between rounded-xl border border-blue-200 bg-blue-50/50 px-4 py-3 text-right transition-colors hover:bg-blue-50"
                 >
                   <div className="min-w-0">
-                    <p className="text-xs font-bold text-blue-950">ملف العيادة والأطباء</p>
+                    <p className="text-xs font-bold text-blue-950">
+                      {currentUser.invitedClinicOwnerId
+                        ? 'ملف العيادة وصلاحياتك'
+                        : 'ملف العيادة وفريق العمل والصلاحيات'}
+                    </p>
                     <p className="mt-0.5 text-[11px] text-blue-800/85 tabular-nums">
-                      {clinicDoctorsCount > 0
-                        ? `${clinicDoctorsCount + 1} أطباء مسجلين · إضافة أو تعديل بالبريد`
-                        : 'إضافة أطباء آخرين بالبريد الإلكتروني'}
+                      {currentUser.invitedClinicOwnerId
+                        ? `صلاحيتك: ${
+                            currentUser.clinicRole === 'nursing'
+                              ? 'تمريض'
+                              : currentUser.clinicRole === 'reception'
+                                ? 'ريسبشن'
+                                : 'طبيب بالعيادة'
+                          }`
+                        : clinicDoctorsCount > 0
+                          ? `${clinicDoctorsCount + 1} أعضاء مسجلين · إدارة الصلاحيات بالبريد`
+                          : 'إضافة أطباء وتمريض وريسبشن وتحديد الصلاحيات'}
                     </p>
                   </div>
                   <span className="shrink-0 text-xs font-semibold text-blue-700 whitespace-nowrap">
-                    فتح ملف العيادة
+                    عرض
                   </span>
                 </button>
               )}
@@ -761,58 +910,65 @@ export function AccountSidePanel({
                   الانتقال السريع حسب الصلاحية
                 </div>
                 <div className="divide-y divide-slate-100">
-                  {currentUser.role === 'doctor' && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onNavigateWorkspace('stats');
-                          onClose();
-                        }}
-                        className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
-                      >
-                        <span>
-                          {currentUser.clinicType === 'polyclinic'
-                            ? 'إحصائيات المركز'
-                            : 'إحصائيات العيادة'}
-                        </span>
-                        <span className="text-blue-700">فتح</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onNavigateWorkspace('bookings');
-                          onClose();
-                        }}
-                        className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
-                      >
-                        <span>جدول حجوزات المرضى</span>
-                        <span className="text-blue-700">فتح</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onNavigateWorkspace('patients');
-                          onClose();
-                        }}
-                        className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
-                      >
-                        <span>ملفات المرضى</span>
-                        <span className="text-blue-700">فتح</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onNavigateWorkspace('suppliers');
-                          onClose();
-                        }}
-                        className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
-                      >
-                        <span>طلب خامات طبية</span>
-                        <span className="text-blue-700">فتح</span>
-                      </button>
-                    </>
-                  )}
+                  {currentUser.role === 'doctor' && (() => {
+                    const clinicPerms = getClinicPermissions(currentUser);
+                    return (
+                      <>
+                        {clinicPerms.canViewFinancialStats && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onNavigateWorkspace('stats');
+                              onClose();
+                            }}
+                            className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
+                          >
+                            <span>
+                              {currentUser.clinicType === 'polyclinic'
+                                ? 'إحصائيات المركز'
+                                : 'إحصائيات العيادة'}
+                            </span>
+                            <span className="text-blue-700">فتح</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onNavigateWorkspace('bookings');
+                            onClose();
+                          }}
+                          className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
+                        >
+                          <span>جدول حجوزات المرضى</span>
+                          <span className="text-blue-700">فتح</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onNavigateWorkspace('patients');
+                            onClose();
+                          }}
+                          className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
+                        >
+                          <span>ملفات المرضى</span>
+                          <span className="text-blue-700">فتح</span>
+                        </button>
+                        {clinicPerms.canManageSuppliesAndOrders && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onNavigateWorkspace('suppliers');
+                              onClose();
+                            }}
+                            className="flex w-full items-center justify-between px-4 py-2.5 text-right text-xs font-medium text-slate-800 hover:bg-slate-50"
+                          >
+                            <span>طلب خامات طبية</span>
+                            <span className="text-blue-700">فتح</span>
+                          </button>
+                        )}
+                      </>
+                    );
+                  })()}
                   {(currentUser.role === 'maintenance' ||
                     (currentUser.role === 'company' && currentUser.companyType !== 'lab')) && (
                     <>
@@ -979,6 +1135,10 @@ export function AccountSidePanel({
                     <p className="mt-1 text-[11px] leading-relaxed text-blue-900/80">
                       إذا كان لديك حساب معتمد مسبقاً يمكنك تسجيل الدخول مباشرة عبر Google أو البريد الإلكتروني.
                     </p>
+                    <p className="mt-2 border-t border-blue-200/70 pt-2 text-[11px] leading-relaxed text-blue-950/90">
+                      <span className="font-bold">فريق العمل (التمريض والريسبشن والأطباء):</span>{' '}
+                      يجب تسجيل الدخول ببريدك الإلكتروني الخاص بعد إضافة الإيميل وموافقة مدير العيادة. ويمكن تسجيل نفس البريد لأكثر من عيادة والتبديل بينها من هنا.
+                    </p>
                   </div>
 
                   <button
@@ -1090,6 +1250,10 @@ export function AccountSidePanel({
 
                   {selectedRole === 'doctor' ? (
                     <div className="space-y-3">
+                      <div className="rounded-lg border border-blue-200/80 bg-blue-50/50 px-3 py-2 text-[11px] leading-relaxed text-blue-950">
+                        <span className="font-bold">للانضمام كعضو عمل (تمريض / ريسبشن / طبيب):</span>{' '}
+                        سجّل ببريدك الإلكتروني الخاص وأكّده؛ ويمكن استخدام نفس البريد في أكثر من عيادة مع تفعيل كل عيادة بعد موافقة مديرها.
+                      </div>
                       <div>
                         <p className="mb-1.5 text-xs font-semibold text-slate-700">نوع العيادة</p>
                         <div className="grid grid-cols-2 gap-1.5">

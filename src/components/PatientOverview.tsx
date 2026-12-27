@@ -312,6 +312,8 @@ interface PatientOverviewProps {
   ) => Promise<PatientSpecialtyFile>;
   onDeletePatientSpecialtyFile?: (file: PatientSpecialtyFile) => Promise<void>;
   onOpenWhatsAppReminder: (booking: PatientBooking, isConfirmation?: boolean) => void;
+  canEditPayments?: boolean;
+  canEditClinicalRecords?: boolean;
 }
 
 function formatEgp(value: number): string {
@@ -453,6 +455,8 @@ export function PatientOverview({
   onSavePatientSpecialtyFile,
   onDeletePatientSpecialtyFile,
   onOpenWhatsAppReminder,
+  canEditPayments = true,
+  canEditClinicalRecords = true,
 }: PatientOverviewProps) {
   const { todayIso } = useCurrentDateIso();
   const [localSearch, setLocalSearch] = useState('');
@@ -1429,6 +1433,7 @@ export function PatientOverview({
   }
 
   function startEditPayment(booking: PatientBooking) {
+    if (!canEditPayments) return;
     const cost = inferBookingCost(booking);
     const paid = inferBookingPaid(booking, cost);
     setEditingPaymentId(booking.id);
@@ -1437,6 +1442,7 @@ export function PatientOverview({
   }
 
   async function savePaymentEdit(booking: PatientBooking) {
+    if (!canEditPayments) return;
     const parsedCost = Math.max(0, parseNumericValue(costInput) ?? 0);
     const parsedPaid = Math.max(0, Math.min(parsedCost, parseNumericValue(paymentInput) ?? 0));
     setSavingPayment(true);
@@ -1452,6 +1458,7 @@ export function PatientOverview({
   }
 
   async function settleFullBooking(booking: PatientBooking) {
+    if (!canEditPayments) return;
     const cost = inferBookingCost(booking);
     setSavingPayment(true);
     try {
@@ -1696,6 +1703,7 @@ export function PatientOverview({
   }
 
   async function handleDeleteXray(visit: PatientBooking, xrayId: string) {
+    if (!canEditClinicalRecords) return;
     setXrayError('');
     setDeletingXrayId(xrayId);
     try {
@@ -4855,7 +4863,7 @@ export function PatientOverview({
                                         إلغاء
                                       </button>
                                     </div>
-                                  ) : (
+                                  ) : canEditPayments ? (
                                     <div className="flex items-center gap-1.5">
                                       <button
                                         type="button"
@@ -4876,6 +4884,8 @@ export function PatientOverview({
                                         </button>
                                       )}
                                     </div>
+                                  ) : (
+                                    <span className="text-[11px] text-slate-400">عرض فقط</span>
                                   )}
                                 </td>
                               </tr>
@@ -5453,7 +5463,7 @@ export function PatientOverview({
                   <span>{lightboxState.zoomed ? 'تصغير' : 'تكبير'}</span>
                 </button>
 
-                {activeLightboxVisit.status !== 'ملغي' && (
+                {canEditClinicalRecords && activeLightboxVisit.status !== 'ملغي' && (
                   <button
                     type="button"
                     disabled={deletingXrayId === currentLightboxXray.id}

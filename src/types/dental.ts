@@ -294,6 +294,12 @@ export type ClinicType = 'single' | 'polyclinic';
 
 export type AccountApprovalStatus = 'pending' | 'approved' | 'rejected';
 
+export type ClinicStaffRole = 'manager' | 'doctor' | 'nursing' | 'reception';
+
+export type InvitedClinicStaffRole = 'doctor' | 'nursing' | 'reception';
+
+export type ClinicStaffApprovalStatus = 'pending' | 'approved' | 'suspended';
+
 export interface AuthUser {
   id: string;
   role: UserRole;
@@ -308,6 +314,7 @@ export interface AuthUser {
   workingSchedule?: WeeklyWorkingSchedule;
   autoConfirmOnlineBookings?: boolean;
   clinicType?: ClinicType;
+  clinicRole?: ClinicStaffRole;
   specialty?: string;
   targetSpecialty?: string;
   companyType?: 'maintenance' | 'lab';
@@ -326,11 +333,23 @@ export interface ClinicDoctorMember {
   name: string;
   email: string;
   specialty: string;
+  staffRole?: InvitedClinicStaffRole;
+  approvalStatus?: ClinicStaffApprovalStatus;
   phone?: string;
   chairNumber?: string;
   memberUid?: string;
   createdAt: string;
   updatedAt?: string;
+}
+
+export interface ClinicMembershipSummary {
+  clinicOwnerId: string;
+  clinicName: string;
+  doctorName: string;
+  specialty: string;
+  staffRole: InvitedClinicStaffRole;
+  approvalStatus: ClinicStaffApprovalStatus;
+  clinicDoctorId: string;
 }
 
 export interface DoctorProfile {
