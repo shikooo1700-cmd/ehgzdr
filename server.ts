@@ -350,17 +350,83 @@ function ensureDb(): WorkspaceData {
       'sup-9',
       'sup-10',
     ]);
+    const removedCompanyNames = [
+      'الافق الذهبي',
+      'افق ذهبي',
+      'ميديكال برو',
+      'دلتا دنت',
+      'gold horizon',
+      'goldhorizon',
+      'medical pro',
+      'medicalpro',
+      'delta dent',
+      'deltadent',
+    ];
+    const isRemovedCompanyName = (name?: string): boolean => {
+      if (typeof name !== 'string') return false;
+      const norm = name
+        .trim()
+        .toLowerCase()
+        .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+        .replace(/[أإآ]/g, 'ا')
+        .replace(/ى/g, 'ي')
+        .replace(/ة/g, 'ه')
+        .replace(/\s+/g, ' ');
+      return removedCompanyNames.some((target) => norm.includes(target));
+    };
     const rawSuppliers = Array.isArray(parsed.suppliers) ? parsed.suppliers : [];
-    parsed.suppliers = rawSuppliers.filter((s) => !legacyDefaultSupplierIds.has(s.id));
+    parsed.suppliers = rawSuppliers.filter(
+      (s) =>
+        !legacyDefaultSupplierIds.has(s.id) &&
+        Boolean(s.ownerId?.trim()) &&
+        !isRemovedCompanyName(s.name)
+    );
     if (parsed.suppliers.length !== rawSuppliers.length) {
       dirty = true;
     }
-    parsed.maintenanceCompanies = Array.isArray(parsed.maintenanceCompanies)
+    const legacyDefaultMaintenanceIds = new Set([
+      'mnt-1',
+      'mnt-2',
+      'mnt-3',
+      'mnt-4',
+      'mnt-5',
+      'mnt-6',
+      'mnt-7',
+      'mnt-8',
+      'mnt-9',
+      'mnt-10',
+    ]);
+    const rawMaintenance = Array.isArray(parsed.maintenanceCompanies)
       ? parsed.maintenanceCompanies
       : [];
-    const legacyDefaultLabIds = new Set(['lab-1', 'lab-2', 'lab-3']);
+    parsed.maintenanceCompanies = rawMaintenance.filter(
+      (m) =>
+        !legacyDefaultMaintenanceIds.has(m.id) &&
+        Boolean(m.ownerId?.trim()) &&
+        !isRemovedCompanyName(m.name)
+    );
+    if (parsed.maintenanceCompanies.length !== rawMaintenance.length) {
+      dirty = true;
+    }
+    const legacyDefaultLabIds = new Set([
+      'lab-1',
+      'lab-2',
+      'lab-3',
+      'lab-4',
+      'lab-5',
+      'lab-6',
+      'lab-7',
+      'lab-8',
+      'lab-9',
+      'lab-10',
+    ]);
     const rawLabs = Array.isArray(parsed.labs) ? parsed.labs : [];
-    parsed.labs = rawLabs.filter((l) => !legacyDefaultLabIds.has(l.id));
+    parsed.labs = rawLabs.filter(
+      (l) =>
+        !legacyDefaultLabIds.has(l.id) &&
+        Boolean(l.ownerId?.trim()) &&
+        !isRemovedCompanyName(l.name)
+    );
     if (parsed.labs.length !== rawLabs.length) {
       dirty = true;
     }

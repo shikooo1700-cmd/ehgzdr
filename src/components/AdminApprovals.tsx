@@ -65,6 +65,11 @@ interface AdminApprovalsProps {
   onArchiveDoctor?: (doctor: AuthUser, reason?: string) => Promise<void>;
   onRestoreArchivedDoctor?: (record: ArchivedDoctorRecord) => Promise<void>;
   onDeleteArchivedDoctor?: (recordId: string) => Promise<void>;
+  onCleanupUnregisteredCompanies?: () => Promise<{ deletedCount: number }>;
+  onDeleteDirectoryCompany?: (
+    collectionName: 'suppliers' | 'labs' | 'maintenanceCompanies',
+    companyId: string
+  ) => Promise<void>;
 }
 
 interface UnifiedEntityItem {
@@ -80,6 +85,8 @@ interface UnifiedEntityItem {
   approvalStatus: AccountApprovalStatus;
   isRegisteredAccount: boolean;
   registeredUser?: AuthUser;
+  rawEntityId?: string;
+  entityCollection?: 'suppliers' | 'labs' | 'maintenanceCompanies';
   createdAt?: string;
 }
 
@@ -164,6 +171,8 @@ export function AdminApprovals({
   onArchiveDoctor,
   onRestoreArchivedDoctor,
   onDeleteArchivedDoctor,
+  onCleanupUnregisteredCompanies,
+  onDeleteDirectoryCompany,
 }: AdminApprovalsProps) {
   const [viewMode, setViewMode] = useState<AdminViewMode>(initialMode);
   const [filter, setFilter] = useState<ApprovalFilter>('pending');
@@ -174,6 +183,7 @@ export function AdminApprovals({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState('');
   const [actionSuccess, setActionSuccess] = useState('');
+  const [cleaningUnregistered, setCleaningUnregistered] = useState(false);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
   const [archivingId, setArchivingId] = useState<string | null>(null);
@@ -336,6 +346,8 @@ export function AdminApprovals({
         metaText: `${sup.deliverySpeed} · حد أدنى ${sup.minOrder} ج.م`,
         approvalStatus: 'approved',
         isRegisteredAccount: false,
+        rawEntityId: sup.id,
+        entityCollection: 'suppliers',
       });
     }
 
@@ -354,6 +366,8 @@ export function AdminApprovals({
         metaText: `التسليم خلال ${lab.turnaroundDays} أيام${lab.digitalScanSupport ? ' · دعم STL رقمي' : ''}`,
         approvalStatus: 'approved',
         isRegisteredAccount: false,
+        rawEntityId: lab.id,
+        entityCollection: 'labs',
       });
     }
 
@@ -372,6 +386,8 @@ export function AdminApprovals({
         metaText: `${comp.responseTime} · ضمان ${comp.warrantyMonths} أشهر`,
         approvalStatus: 'approved',
         isRegisteredAccount: false,
+        rawEntityId: comp.id,
+        entityCollection: 'maintenanceCompanies',
       });
     }
 
@@ -1372,6 +1388,42 @@ export function AdminApprovals({
                   <option value="pending">بانتظار الموافقة</option>
                   <option value="rejected">المرفوض</option>
                 </select>
+
+                {onCleanupUnregisteredCompanies && (
+                  <button
+                    type="button"
+                    disabled={cleaningUnregistered}
+                    onClick={() => {
+                      setActionError('');
+                      setActionSuccess('');
+                      setCleaningUnregistered(true);
+                      void onCleanupUnregisteredCompanies()
+                        .then(({ deletedCount }) => {
+                          setActionSuccess(
+                            deletedCount > 0
+                              ? `تم مسح ${deletedCount} شركة/معمل غير مسجل بحساب إيميل.`
+                              : 'لا توجد شركات أو معامل غير مسجلة بالإيميل حالياً.'
+                          );
+                        })
+                        .catch((err) => {
+                          setActionError(
+                            err instanceof Error
+                              ? err.message
+                              : 'تعذر مسح الشركات غير المسجلة بالإيميل.'
+                          );
+                        })
+                        .finally(() => setCleaningUnregistered(false));
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800 transition-colors hover:bg-rose-100 disabled:opacity-60 whitespace-nowrap shrink-0"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>
+                      {cleaningUnregistered
+                        ? 'جاري المسح...'
+                        : 'مسح الشركات غير المسجلة بالإيميل'}
+                    </span>
+                  </button>
+                )}
               </div>
 
               <div className="relative w-full sm:w-72">
@@ -1395,6 +1447,12 @@ export function AdminApprovals({
                 )}
               </div>
             </div>
+
+            {actionSuccess && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900">
+                {actionSuccess}
+              </div>
+            )}
 
             {(error || actionError) && (
               <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800">
@@ -1450,9 +1508,19 @@ export function AdminApprovals({
                                 </span>
                               )}
                               {item.approvalStatus === 'approved' && (
-                                <span className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700">
-                                  <CheckCircle2 className="h-3.5 w-3.5" />
-                                  <span>{item.isRegisteredAccount ? 'حساب مفعّل' : 'مسجّل بالمنصة'}</span>
+                                <span
+                                  className={`inline-flex items-center gap-1 text-xs font-semibold ${
+                                    item.isRegisteredAccount ? 'text-sky-700' : 'text-amber-700'
+                                  }`}
+                                >
+                                  {item.isRegisteredAccount ? (
+                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <Clock className="h-3.5 w-3.5" />
+                                  )}
+                                  <span>
+                                    {item.isRegisteredAccount ? 'حساب مفعّل' : 'غير مرتبط بإيميل'}
+                                  </span>
                                 </span>
                               )}
                               {item.approvalStatus === 'rejected' && (
@@ -1568,6 +1636,39 @@ export function AdminApprovals({
                               )}
                           </div>
                         )}
+                        {!regUser &&
+                          !item.isRegisteredAccount &&
+                          onDeleteDirectoryCompany &&
+                          item.rawEntityId &&
+                          item.entityCollection && (
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                disabled={busyId === item.id}
+                                onClick={() => {
+                                  const col = item.entityCollection!;
+                                  const rawId = item.rawEntityId!;
+                                  setActionError('');
+                                  setActionSuccess('');
+                                  setBusyId(item.id);
+                                  void onDeleteDirectoryCompany(col, rawId)
+                                    .then(() => {
+                                      setActionSuccess(`تم حذف "${item.name}" نهائياً.`);
+                                    })
+                                    .catch((err) => {
+                                      setActionError(
+                                        err instanceof Error ? err.message : 'تعذر حذف الشركة.'
+                                      );
+                                    })
+                                    .finally(() => setBusyId(null));
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3.5 py-2 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50 disabled:opacity-60 whitespace-nowrap shrink-0"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>{busyId === item.id ? 'جاري الحذف...' : 'حذف الشركة'}</span>
+                              </button>
+                            </div>
+                          )}
                       </div>
 
                       {regUser && isRejecting && (

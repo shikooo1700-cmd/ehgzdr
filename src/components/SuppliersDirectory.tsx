@@ -429,9 +429,7 @@ export function SuppliersDirectory({
   const effectiveUserId = currentUser?.id ?? currentUserId;
   const isSupplierOwner = currentUser?.role === 'supplier';
 
-  const [activeCategory, setActiveCategory] = useState<ClinicCompanyCategory>(() =>
-    isSupplierOwner ? 'supplies' : 'all'
-  );
+  const [activeCategory, setActiveCategory] = useState<ClinicCompanyCategory>('supplies');
   const [selectedSpecialty, setSelectedSpecialty] = useState<string>(
     () => currentUser?.specialty?.trim() || 'all'
   );
@@ -1239,31 +1237,6 @@ export function SuppliersDirectory({
 
             {/* Colored Accordion Dropdown Groups */}
             <nav aria-label="قوائم أنواع الشركات المنسدلة" className="space-y-2.5 p-3">
-              {/* All Companies */}
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveCategory('all');
-                  setSelectedDropdownId('all');
-                  setFocusedCompanyId(null);
-                }}
-                className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-right text-xs font-bold text-indigo-950 transition-colors ${
-                  activeCategory === 'all'
-                    ? 'border-indigo-400 border-r-4 border-r-indigo-600 bg-indigo-100 shadow-xs'
-                    : 'border-indigo-200/80 bg-indigo-50/70 hover:border-indigo-300 hover:bg-indigo-100/80'
-                }`}
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white">
-                    <Building2 className="h-3.5 w-3.5" />
-                  </span>
-                  <span className="truncate">كل أنواع الشركات</span>
-                </span>
-                <span className="font-mono text-[11px] tabular-nums text-indigo-700">
-                  ({totalMatchingCompaniesCount})
-                </span>
-              </button>
-
               {/* Supplies Dropdown Group (Blue) */}
               <div
                 className={`overflow-hidden rounded-xl border transition-colors ${
@@ -2137,7 +2110,7 @@ export function SuppliersDirectory({
                     </button>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4">
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
                     {filteredOwnerCatalog.map((product) => {
                       const imgSrc = resolveProductImageUrl(product.imageUrl);
                       const imgFailed = Boolean(failedProductImgs[product.id]);
@@ -2149,9 +2122,9 @@ export function SuppliersDirectory({
                       return (
                         <article
                           key={product.id}
-                          className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs transition-all duration-150 hover:border-blue-300 hover:shadow-md"
+                          className="group flex flex-col overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xs transition-all duration-150 hover:border-blue-300 hover:shadow-md"
                         >
-                          <div className="relative aspect-square w-full overflow-hidden bg-slate-100">
+                          <div className="relative h-24 w-full overflow-hidden bg-slate-100 sm:h-28">
                             {imgSrc && !imgFailed ? (
                               <img
                                 src={imgSrc}
@@ -2167,7 +2140,7 @@ export function SuppliersDirectory({
                               />
                             ) : (
                               <div className="flex h-full w-full items-center justify-center">
-                                <Package className="h-10 w-10 text-blue-600/60" />
+                                <Package className="h-7 w-7 text-blue-600/60" />
                               </div>
                             )}
 
@@ -2176,7 +2149,7 @@ export function SuppliersDirectory({
                               disabled={savingCatalog}
                               onClick={() => void handleToggleProductStock(product)}
                               title="تغيير حالة التوفر"
-                              className={`absolute top-2.5 right-2.5 rounded-lg px-2 py-1 text-[10px] font-bold shadow-xs backdrop-blur-xs transition-colors ${
+                              className={`absolute top-1.5 right-1.5 rounded-md px-1.5 py-0.5 text-[10px] font-bold shadow-xs backdrop-blur-xs transition-colors ${
                                 product.inStock
                                   ? 'bg-sky-600/90 text-white hover:bg-sky-700'
                                   : 'bg-rose-600/90 text-white hover:bg-rose-700'
@@ -2186,28 +2159,28 @@ export function SuppliersDirectory({
                             </button>
                           </div>
 
-                          <div className="flex flex-1 flex-col gap-2 p-3">
-                            <div className="min-h-[2.4rem]">
-                              <h3 className="line-clamp-2 text-xs font-bold leading-snug text-slate-900 sm:text-sm">
+                          <div className="flex flex-1 flex-col gap-1.5 p-2">
+                            <div className="min-h-[2rem]">
+                              <h3 className="line-clamp-2 text-[11px] font-bold leading-snug text-slate-900 sm:text-xs">
                                 {product.name}
                               </h3>
                               {(product.brand || product.unit) && (
-                                <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                                <p className="mt-0.5 truncate text-[10px] text-slate-500">
                                   {[product.brand, product.unit].filter(Boolean).join(' · ')}
                                 </p>
                               )}
                             </div>
 
-                            <div className="flex items-center justify-between gap-2">
-                              <p className="font-mono text-sm font-extrabold tabular-nums text-blue-800 sm:text-base">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <p className="font-mono text-xs font-extrabold tabular-nums text-blue-800 sm:text-sm">
                                 {product.price.toLocaleString('en-US')}{' '}
-                                <span className="font-sans text-xs font-semibold text-blue-700">
+                                <span className="font-sans text-[10px] font-semibold text-blue-700">
                                   ج.م
                                 </span>
                               </p>
                               {typeof product.stockQty === 'number' && (
                                 <span
-                                  className={`font-mono text-[11px] font-bold tabular-nums ${
+                                  className={`font-mono text-[10px] font-bold tabular-nums ${
                                     product.stockQty <= 0
                                       ? 'text-rose-700'
                                       : product.stockQty <= (product.lowStockThreshold ?? 5)
@@ -2220,35 +2193,35 @@ export function SuppliersDirectory({
                               )}
                             </div>
 
-                            <div className="mt-auto space-y-2 pt-1">
+                            <div className="mt-auto space-y-1.5 pt-0.5">
                               {!product.inStock ? (
                                 <button
                                   type="button"
                                   disabled
-                                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-400"
+                                  className="flex w-full items-center justify-center gap-1 rounded-lg bg-slate-100 px-2 py-1.5 text-[11px] font-semibold text-slate-400"
                                 >
                                   <span>غير متوفر</span>
                                 </button>
                               ) : inCart ? (
-                                <div className="flex w-full items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-1.5 py-1">
+                                <div className="flex w-full items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-1 py-0.5">
                                   <button
                                     type="button"
                                     onClick={() => updateQty(product.id, 1)}
-                                    className="rounded-lg bg-white p-1.5 text-blue-800 shadow-xs hover:bg-blue-100"
+                                    className="rounded-md bg-white p-1 text-blue-800 shadow-xs hover:bg-blue-100"
                                     aria-label="زيادة الكمية"
                                   >
-                                    <Plus className="h-3.5 w-3.5" />
+                                    <Plus className="h-3 w-3" />
                                   </button>
-                                  <span className="font-mono text-xs font-bold tabular-nums text-blue-900">
+                                  <span className="font-mono text-[11px] font-bold tabular-nums text-blue-900">
                                     {inCart.qty} في السلة
                                   </span>
                                   <button
                                     type="button"
                                     onClick={() => updateQty(product.id, -1)}
-                                    className="rounded-lg bg-white p-1.5 text-blue-800 shadow-xs hover:bg-blue-100"
+                                    className="rounded-md bg-white p-1 text-blue-800 shadow-xs hover:bg-blue-100"
                                     aria-label="تقليل الكمية"
                                   >
-                                    <Minus className="h-3.5 w-3.5" />
+                                    <Minus className="h-3 w-3" />
                                   </button>
                                 </div>
                               ) : (
@@ -2257,18 +2230,18 @@ export function SuppliersDirectory({
                                   onClick={() => {
                                     if (ownSupplier) addToCart(ownSupplier, product);
                                   }}
-                                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-blue-700 px-3 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-blue-800"
+                                  className="flex w-full items-center justify-center gap-1 rounded-lg bg-blue-700 px-2 py-1.5 text-[11px] font-bold text-white shadow-xs transition-colors hover:bg-blue-800"
                                 >
-                                  <ShoppingBag className="h-3.5 w-3.5" />
+                                  <ShoppingBag className="h-3 w-3" />
                                   <span>إضافة للسلة</span>
                                 </button>
                               )}
 
-                              <div className="grid grid-cols-2 gap-1.5 border-t border-slate-100 pt-2">
+                              <div className="grid grid-cols-2 gap-1 border-t border-slate-100 pt-1.5">
                                 <button
                                   type="button"
                                   onClick={() => startEditProduct(product)}
-                                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50/60 px-2 py-1.5 text-[11px] font-semibold text-slate-700 transition-colors hover:border-blue-500 hover:bg-white hover:text-blue-800"
+                                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50/60 px-1.5 py-1 text-[10px] font-semibold text-slate-700 transition-colors hover:border-blue-500 hover:bg-white hover:text-blue-800"
                                 >
                                   <Pencil className="h-3 w-3" />
                                   <span>تعديل</span>
@@ -2278,7 +2251,7 @@ export function SuppliersDirectory({
                                   disabled={savingCatalog}
                                   onClick={() => void handleDeleteProduct(product.id)}
                                   aria-label={`حذف ${product.name}`}
-                                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-red-200/80 bg-red-50/50 px-2 py-1.5 text-[11px] font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:opacity-50"
+                                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-red-200/80 bg-red-50/50 px-1.5 py-1 text-[10px] font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:opacity-50"
                                 >
                                   <Trash2 className="h-3 w-3" />
                                   <span>حذف</span>
@@ -2640,7 +2613,7 @@ export function SuppliersDirectory({
                                           </button>
                                         </div>
                                       ) : (
-                                        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                                        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
                                           {filteredProducts.map((product) => {
                                             const inCart =
                                               cartSupplierId === supplier.id
@@ -2656,9 +2629,9 @@ export function SuppliersDirectory({
                                             return (
                                               <article
                                                 key={product.id}
-                                                className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs transition-all duration-150 hover:border-blue-300 hover:shadow-md"
+                                                className="group flex flex-col overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xs transition-all duration-150 hover:border-blue-300 hover:shadow-md"
                                               >
-                                                <div className="relative aspect-square w-full overflow-hidden bg-slate-100">
+                                                <div className="relative h-24 w-full overflow-hidden bg-slate-100 sm:h-28">
                                                   {prodImgSrc && !prodImgFailed ? (
                                                     <img
                                                       src={prodImgSrc}
@@ -2674,23 +2647,23 @@ export function SuppliersDirectory({
                                                     />
                                                   ) : (
                                                     <div className="flex h-full w-full items-center justify-center">
-                                                      <Package className="h-10 w-10 text-blue-600/60" />
+                                                      <Package className="h-7 w-7 text-blue-600/60" />
                                                     </div>
                                                   )}
                                                   {!product.inStock && (
-                                                    <span className="absolute top-2.5 right-2.5 rounded-lg bg-rose-600/90 px-2 py-1 text-[10px] font-bold text-white shadow-xs">
+                                                    <span className="absolute top-1.5 right-1.5 rounded-md bg-rose-600/90 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
                                                       غير متوفر
                                                     </span>
                                                   )}
                                                 </div>
 
-                                                <div className="flex flex-1 flex-col gap-2 p-3">
-                                                  <div className="min-h-[2.4rem]">
-                                                    <p className="line-clamp-2 text-xs font-bold leading-snug text-slate-900 sm:text-sm">
+                                                <div className="flex flex-1 flex-col gap-1.5 p-2">
+                                                  <div className="min-h-[2rem]">
+                                                    <p className="line-clamp-2 text-[11px] font-bold leading-snug text-slate-900 sm:text-xs">
                                                       {product.name}
                                                     </p>
                                                     {(product.brand || product.unit) && (
-                                                      <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                                                      <p className="mt-0.5 truncate text-[10px] text-slate-500">
                                                         {[product.brand, product.unit]
                                                           .filter(Boolean)
                                                           .join(' · ')}
@@ -2698,16 +2671,16 @@ export function SuppliersDirectory({
                                                     )}
                                                   </div>
 
-                                                  <div className="flex items-center justify-between gap-2">
-                                                    <p className="font-mono text-sm font-extrabold tabular-nums text-blue-800 sm:text-base">
+                                                  <div className="flex items-center justify-between gap-1.5">
+                                                    <p className="font-mono text-xs font-extrabold tabular-nums text-blue-800 sm:text-sm">
                                                       {product.price.toLocaleString('en-US')}{' '}
-                                                      <span className="font-sans text-xs font-semibold text-blue-700">
+                                                      <span className="font-sans text-[10px] font-semibold text-blue-700">
                                                         ج.م
                                                       </span>
                                                     </p>
                                                     {typeof product.stockQty === 'number' && (
                                                       <span
-                                                        className={`font-mono text-[11px] font-bold tabular-nums ${
+                                                        className={`font-mono text-[10px] font-bold tabular-nums ${
                                                           product.stockQty <= 0
                                                             ? 'text-rose-700'
                                                             : product.stockQty <=
@@ -2723,14 +2696,14 @@ export function SuppliersDirectory({
                                                     )}
                                                   </div>
 
-                                                  <div className="mt-auto pt-1">
+                                                  <div className="mt-auto pt-0.5">
                                                     {!product.inStock ||
                                                     (typeof product.stockQty === 'number' &&
                                                       product.stockQty <= 0) ? (
                                                       <button
                                                         type="button"
                                                         disabled
-                                                        className="flex w-full items-center justify-center rounded-xl bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-400"
+                                                        className="flex w-full items-center justify-center rounded-lg bg-slate-100 px-2 py-1.5 text-[11px] font-semibold text-slate-400"
                                                       >
                                                         {typeof product.stockQty === 'number' &&
                                                         product.stockQty <= 0
@@ -2738,34 +2711,34 @@ export function SuppliersDirectory({
                                                           : 'غير متوفر'}
                                                       </button>
                                                     ) : inCart ? (
-                                                      <div className="flex w-full items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-1.5 py-1">
+                                                      <div className="flex w-full items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-1 py-0.5">
                                                         <button
                                                           type="button"
                                                           onClick={() => updateQty(product.id, 1)}
-                                                          className="rounded-lg bg-white p-1.5 text-blue-800 shadow-xs hover:bg-blue-100"
+                                                          className="rounded-md bg-white p-1 text-blue-800 shadow-xs hover:bg-blue-100"
                                                           aria-label="زيادة الكمية"
                                                         >
-                                                          <Plus className="h-3.5 w-3.5" />
+                                                          <Plus className="h-3 w-3" />
                                                         </button>
-                                                        <span className="font-mono text-xs font-bold tabular-nums text-blue-900">
+                                                        <span className="font-mono text-[11px] font-bold tabular-nums text-blue-900">
                                                           {inCart.qty} في السلة
                                                         </span>
                                                         <button
                                                           type="button"
                                                           onClick={() => updateQty(product.id, -1)}
-                                                          className="rounded-lg bg-white p-1.5 text-blue-800 shadow-xs hover:bg-blue-100"
+                                                          className="rounded-md bg-white p-1 text-blue-800 shadow-xs hover:bg-blue-100"
                                                           aria-label="تقليل الكمية"
                                                         >
-                                                          <Minus className="h-3.5 w-3.5" />
+                                                          <Minus className="h-3 w-3" />
                                                         </button>
                                                       </div>
                                                     ) : (
                                                       <button
                                                         type="button"
                                                         onClick={() => addToCart(supplier, product)}
-                                                        className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-blue-700 px-3 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-blue-800"
+                                                        className="flex w-full items-center justify-center gap-1 rounded-lg bg-blue-700 px-2 py-1.5 text-[11px] font-bold text-white shadow-xs transition-colors hover:bg-blue-800"
                                                       >
-                                                        <ShoppingBag className="h-3.5 w-3.5" />
+                                                        <ShoppingBag className="h-3 w-3" />
                                                         <span>إضافة للسلة</span>
                                                       </button>
                                                     )}

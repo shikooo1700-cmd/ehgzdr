@@ -7,6 +7,7 @@ import {
   CalendarRange,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Globe,
@@ -15,9 +16,7 @@ import {
   Plus,
   RotateCcw,
   SlidersHorizontal,
-  Stethoscope,
   Trash2,
-  UserRound,
   Volume2,
   VolumeX,
   X,
@@ -1066,252 +1065,117 @@ export function BookingsManager({
         </div>
       )}
 
-      {/* Quick Specialty, Dentist, Status & Source Filter Bar */}
+      {/* Quick Specialty, Dentist, Status & Source Filter Bar (Single Compact Row) */}
       <section
         aria-label="تصفية سريعة لحجوزات العيادة حسب التخصص والطبيب والحالة والمصدر"
-        className="clinical-surface rounded-2xl px-4 py-3 space-y-2.5"
+        className="clinical-surface flex flex-wrap items-center gap-2 rounded-xl px-3 py-2 lg:flex-nowrap"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
-            <SlidersHorizontal className="h-3.5 w-3.5 text-blue-700" />
-            <span>تصفية سريعة للمواعيد</span>
-          </div>
-          {hasActiveQuickFilter && (
-            <button
-              type="button"
-              onClick={resetAllQuickFilters}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-800 whitespace-nowrap"
-            >
-              <X className="h-3 w-3" />
-              <span>مسح التصفية</span>
-            </button>
-          )}
+        <div className="flex shrink-0 items-center gap-1.5 text-[11px] font-bold text-slate-700 whitespace-nowrap">
+          <SlidersHorizontal className="h-3.5 w-3.5 text-blue-700" />
+          <span className="hidden sm:inline">تصفية:</span>
         </div>
 
-        {/* Status & Source Quick Filters */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="ml-0.5 text-[11px] font-semibold text-slate-500 whitespace-nowrap">
-              الحالة:
-            </span>
-            <button
-              type="button"
-              onClick={() => setSelectedStatusFilter('all')}
-              aria-pressed={selectedStatusFilter === 'all'}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                selectedStatusFilter === 'all'
-                  ? 'bg-slate-800 text-white shadow-xs'
-                  : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <span>الكل</span>
-              <span className="font-mono text-[10px] opacity-75 tabular-nums">
-                {statusCounts.total}
-              </span>
-            </button>
-            {ALL_BOOKING_STATUSES.map((st) => {
-              const isActive = selectedStatusFilter === st;
-              const cnt = statusCounts.counts.get(st) ?? 0;
-              const meta = getStatusBadgeMeta(st);
-              return (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setSelectedStatusFilter(isActive ? 'all' : st)}
-                  aria-pressed={isActive}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                    isActive
-                      ? 'border-blue-700 bg-blue-700 text-white shadow-xs'
-                      : cnt > 0
-                        ? `${meta.badgeClass} hover:opacity-90`
-                        : 'border-slate-200 bg-slate-50/50 text-slate-500 hover:bg-slate-100'
-                  }`}
-                >
-                  {!isActive && (
-                    <span className={`h-1.5 w-1.5 rounded-full ${meta.dotClass}`} />
-                  )}
-                  <span>{st}</span>
-                  <span className="font-mono text-[10px] opacity-80 tabular-nums">{cnt}</span>
-                </button>
-              );
-            })}
-          </div>
+        <div className="relative min-w-[130px] flex-1">
+          <select
+            aria-label="تصفية حسب حالة الموعد"
+            value={selectedStatusFilter}
+            onChange={(e) => setSelectedStatusFilter(e.target.value as 'all' | BookingStatus)}
+            className={`w-full appearance-none rounded-lg border py-1.5 pr-2.5 pl-7 text-[11px] font-semibold outline-none transition-colors ${
+              selectedStatusFilter !== 'all'
+                ? 'border-blue-400 bg-blue-50/70 text-blue-900'
+                : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-blue-300 focus:border-blue-600 focus:bg-white'
+            }`}
+          >
+            <option value="all">الحالة: الكل ({statusCounts.total})</option>
+            {ALL_BOOKING_STATUSES.map((st) => (
+              <option key={st} value={st}>
+                {st} ({statusCounts.counts.get(st) ?? 0})
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+        </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 border-slate-200 lg:border-r lg:pr-4">
-            <span className="ml-0.5 text-[11px] font-semibold text-slate-500 whitespace-nowrap">
-              المصدر:
-            </span>
-            <button
-              type="button"
-              onClick={() => setSelectedSourceFilter('all')}
-              aria-pressed={selectedSourceFilter === 'all'}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                selectedSourceFilter === 'all'
-                  ? 'bg-slate-800 text-white shadow-xs'
-                  : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <span>الكل</span>
-              <span className="font-mono text-[10px] opacity-75 tabular-nums">
-                {sourceCounts.total}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setSelectedSourceFilter((prev) =>
-                  prev === 'حجز إلكتروني' ? 'all' : 'حجز إلكتروني'
-                )
-              }
-              aria-pressed={selectedSourceFilter === 'حجز إلكتروني'}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                selectedSourceFilter === 'حجز إلكتروني'
-                  ? 'border-sky-700 bg-sky-700 text-white shadow-xs'
-                  : 'border-sky-200 bg-sky-50/70 text-sky-900 hover:bg-sky-100/70'
-              }`}
-            >
-              <Globe className="h-3 w-3" />
-              <span>حجز إلكتروني</span>
-              <span className="font-mono text-[10px] opacity-80 tabular-nums">
-                {sourceCounts.online}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setSelectedSourceFilter((prev) =>
-                  prev === 'استقبال العيادة' ? 'all' : 'استقبال العيادة'
-                )
-              }
-              aria-pressed={selectedSourceFilter === 'استقبال العيادة'}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                selectedSourceFilter === 'استقبال العيادة'
-                  ? 'border-blue-700 bg-blue-700 text-white shadow-xs'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <span>استقبال</span>
-              <span className="font-mono text-[10px] opacity-80 tabular-nums">
-                {sourceCounts.reception}
-              </span>
-            </button>
-          </div>
+        <div className="relative min-w-[130px] flex-1">
+          <select
+            aria-label="تصفية حسب مصدر الحجز"
+            value={selectedSourceFilter}
+            onChange={(e) =>
+              setSelectedSourceFilter(
+                e.target.value as 'all' | 'حجز إلكتروني' | 'استقبال العيادة'
+              )
+            }
+            className={`w-full appearance-none rounded-lg border py-1.5 pr-2.5 pl-7 text-[11px] font-semibold outline-none transition-colors ${
+              selectedSourceFilter !== 'all'
+                ? 'border-sky-400 bg-sky-50/70 text-sky-900'
+                : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-blue-300 focus:border-blue-600 focus:bg-white'
+            }`}
+          >
+            <option value="all">المصدر: الكل ({sourceCounts.total})</option>
+            <option value="حجز إلكتروني">حجز إلكتروني ({sourceCounts.online})</option>
+            <option value="استقبال العيادة">استقبال العيادة ({sourceCounts.reception})</option>
+          </select>
+          <ChevronDown className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
         </div>
 
         {specialtyOptions.items.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
-            <span className="ml-1 inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 whitespace-nowrap">
-              <Stethoscope className="h-3.5 w-3.5 text-slate-400" />
-              <span>التخصص:</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => setSelectedSpecialtyFilter('all')}
-              aria-pressed={selectedSpecialtyFilter === 'all'}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                selectedSpecialtyFilter === 'all'
-                  ? 'bg-blue-700 text-white shadow-xs'
-                  : 'border border-slate-200 bg-slate-50/70 text-slate-700 hover:border-blue-300 hover:bg-blue-50/60 hover:text-blue-800'
+          <div className="relative min-w-[135px] flex-1">
+            <select
+              aria-label="تصفية حسب التخصص"
+              value={selectedSpecialtyFilter}
+              onChange={(e) => setSelectedSpecialtyFilter(e.target.value)}
+              className={`w-full appearance-none rounded-lg border py-1.5 pr-2.5 pl-7 text-[11px] font-semibold outline-none transition-colors ${
+                selectedSpecialtyFilter !== 'all'
+                  ? 'border-blue-400 bg-blue-50/70 text-blue-900'
+                  : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-blue-300 focus:border-blue-600 focus:bg-white'
               }`}
             >
-              <span>جميع التخصصات</span>
-              <span
-                className={`font-mono text-[10px] tabular-nums ${
-                  selectedSpecialtyFilter === 'all' ? 'text-blue-100' : 'text-slate-400'
-                }`}
-              >
-                {specialtyOptions.totalCount}
-              </span>
-            </button>
-            {specialtyOptions.items.map((spec) => {
-              const isActive = selectedSpecialtyFilter === spec.key;
-              return (
-                <button
-                  key={spec.key}
-                  type="button"
-                  onClick={() => setSelectedSpecialtyFilter(isActive ? 'all' : spec.key)}
-                  aria-pressed={isActive}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    isActive
-                      ? 'bg-blue-700 text-white shadow-xs'
-                      : 'border border-slate-200 bg-slate-50/70 text-slate-700 hover:border-blue-300 hover:bg-blue-50/60 hover:text-blue-800'
-                  }`}
-                >
-                  <span>{spec.label}</span>
-                  <span
-                    className={`font-mono text-[10px] tabular-nums ${
-                      isActive ? 'text-blue-100' : 'text-slate-400'
-                    }`}
-                  >
-                    {spec.count}
-                  </span>
-                </button>
-              );
-            })}
+              <option value="all">التخصص: الكل ({specialtyOptions.totalCount})</option>
+              {specialtyOptions.items.map((spec) => (
+                <option key={spec.key} value={spec.key}>
+                  {spec.label} ({spec.count})
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
           </div>
         )}
 
         {doctorOptions.items.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
-            <span className="ml-1 inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 whitespace-nowrap">
-              <UserRound className="h-3.5 w-3.5 text-slate-400" />
-              <span>طبيب الأسنان:</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => setSelectedDoctorFilter('all')}
-              aria-pressed={selectedDoctorFilter === 'all'}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                selectedDoctorFilter === 'all'
-                  ? 'bg-sky-700 text-white shadow-xs'
-                  : 'border border-slate-200 bg-white text-slate-700 hover:border-sky-300 hover:bg-sky-50/70 hover:text-sky-800'
+          <div className="relative min-w-[140px] flex-1">
+            <select
+              aria-label="تصفية حسب الطبيب"
+              value={selectedDoctorFilter}
+              onChange={(e) => setSelectedDoctorFilter(e.target.value)}
+              className={`w-full appearance-none rounded-lg border py-1.5 pr-2.5 pl-7 text-[11px] font-semibold outline-none transition-colors ${
+                selectedDoctorFilter !== 'all'
+                  ? 'border-sky-400 bg-sky-50/70 text-sky-900'
+                  : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-blue-300 focus:border-blue-600 focus:bg-white'
               }`}
             >
-              <span>كل الأطباء</span>
-              <span
-                className={`font-mono text-[10px] tabular-nums ${
-                  selectedDoctorFilter === 'all' ? 'text-sky-100' : 'text-slate-400'
-                }`}
-              >
-                {doctorOptions.totalCount}
-              </span>
-            </button>
-            {doctorOptions.items.map((doc) => {
-              const isActive = selectedDoctorFilter === doc.key;
-              return (
-                <button
-                  key={doc.key}
-                  type="button"
-                  onClick={() => setSelectedDoctorFilter(isActive ? 'all' : doc.key)}
-                  aria-pressed={isActive}
-                  title={doc.specialty ? `${doc.label} — ${doc.specialty}` : doc.label}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    isActive
-                      ? 'bg-sky-700 text-white shadow-xs'
-                      : 'border border-slate-200 bg-white text-slate-700 hover:border-sky-300 hover:bg-sky-50/70 hover:text-sky-800'
-                  }`}
-                >
-                  <span>{doc.label}</span>
-                  {doc.specialty && selectedSpecialtyFilter === 'all' && (
-                    <span
-                      className={`hidden text-[10px] font-medium sm:inline ${
-                        isActive ? 'text-sky-100' : 'text-slate-400'
-                      }`}
-                    >
-                      · {doc.specialty}
-                    </span>
-                  )}
-                  <span
-                    className={`font-mono text-[10px] tabular-nums ${
-                      isActive ? 'text-sky-100' : 'text-slate-400'
-                    }`}
-                  >
-                    {doc.count}
-                  </span>
-                </button>
-              );
-            })}
+              <option value="all">الطبيب: الكل ({doctorOptions.totalCount})</option>
+              {doctorOptions.items.map((doc) => (
+                <option key={doc.key} value={doc.key}>
+                  {doc.label}
+                  {doc.specialty && selectedSpecialtyFilter === 'all' ? ` · ${doc.specialty}` : ''}{' '}
+                  ({doc.count})
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
           </div>
+        )}
+
+        {hasActiveQuickFilter && (
+          <button
+            type="button"
+            onClick={resetAllQuickFilters}
+            title="مسح التصفية"
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 whitespace-nowrap"
+          >
+            <X className="h-3 w-3" />
+            <span>مسح</span>
+          </button>
         )}
       </section>
 

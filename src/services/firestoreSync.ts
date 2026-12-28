@@ -1893,6 +1893,8 @@ export async function updateFirestoreUserProfile(
 const LEGACY_SEEDED_BOOKING_ID_REGEX =
   /^[a-zA-Z0-9_-]{1,12}_bk-(?:10\d|week-\d+|prev-\d+|hist-\d+)$/;
 const LEGACY_SEEDED_SUPPLIER_ID_REGEX = /^sup-(?:10|[1-9])$/;
+const LEGACY_SEEDED_LAB_ID_REGEX = /^lab-(?:10|[1-9])$/;
+const LEGACY_SEEDED_MAINTENANCE_ID_REGEX = /^mnt-(?:10|[1-9])$/;
 const LEGACY_SEEDED_SUPPLY_ORDER_ID = 'ord-501';
 const LEGACY_SEEDED_TICKET_ID = 'tkt-301';
 const LEGACY_SEEDED_LAB_ORDER_ID = 'labo-801';
@@ -1907,8 +1909,58 @@ function isLegacySeededSupplierDocId(docId: string): boolean {
   return LEGACY_SEEDED_SUPPLIER_ID_REGEX.test(docId);
 }
 
+function isLegacySeededLabDocId(docId: string): boolean {
+  return LEGACY_SEEDED_LAB_ID_REGEX.test(docId);
+}
+
+function isLegacySeededMaintenanceDocId(docId: string): boolean {
+  return LEGACY_SEEDED_MAINTENANCE_ID_REGEX.test(docId);
+}
+
+function hasValidCompanyOwnerId(data: DocumentData): boolean {
+  return typeof data.ownerId === 'string' && data.ownerId.trim().length > 0;
+}
+
+const REMOVED_LEGACY_COMPANY_NAMES = [
+  'الافق الذهبي',
+  'افق ذهبي',
+  'ميديكال برو',
+  'دلتا دنت',
+  'gold horizon',
+  'goldhorizon',
+  'medical pro',
+  'medicalpro',
+  'delta dent',
+  'deltadent',
+];
+
+function normalizeCompanyNameForMatch(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/\s+/g, ' ');
+}
+
+function isRemovedLegacyCompanyName(value: unknown): boolean {
+  const norm = normalizeCompanyNameForMatch(value);
+  if (!norm) return false;
+  return REMOVED_LEGACY_COMPANY_NAMES.some((target) => norm.includes(target));
+}
+
 function cleanupLegacyDocsInBackground(
-  collectionName: 'bookings' | 'supplyOrders' | 'maintenanceTickets' | 'labOrders' | 'suppliers',
+  collectionName:
+    | 'bookings'
+    | 'supplyOrders'
+    | 'maintenanceTickets'
+    | 'labOrders'
+    | 'suppliers'
+    | 'labs'
+    | 'maintenanceCompanies',
   docIds: string[]
 ): void {
   const pending = docIds.filter((id) => {
@@ -1928,20 +1980,165 @@ function cleanupLegacyDocsInBackground(
   );
 }
 
-export async function cleanupLegacySeededSuppliersForAdmin(): Promise<void> {
-  try {
-    const snap = await getDocs(
-      query(collection(db, 'suppliers'), where('verified', '==', true), limit(50))
-    );
-    const legacyIds = snap.docs
-      .filter((d) => isLegacySeededSupplierDocId(d.id))
-      .map((d) => d.id);
-    if (legacyIds.length > 0) {
-      cleanupLegacyDocsInBackground('suppliers', legacyIds);
+export interface UnregisteredCompanyCleanupResult {
+  deletedCount: number;
+  suppliers: string[];
+  labs: string[];
+  maintenanceCompanies: string[];
+}
+
+export async function cleanupUnregisteredCompaniesForAdmin(): Promise<UnregisteredCompanyCleanupResult> {
+  const result: UnregisteredCompanyCleanupResult = {
+    deletedCount: 0,
+    suppliers: [],
+    labs: [],
+    maintenanceCompanies: [],
+  };
+
+  const collections: Array<{
+    name: 'suppliers' | 'labs' | 'maintenanceCompanies';
+    isLegacyId: (id: string) => boolean;
+  }> = [
+    { name: 'suppliers', isLegacyId: isLegacySeededSupplierDocId },
+    { name: 'labs', isLegacyId: isLegacySeededLabDocId },
+    { name: 'maintenanceCompanies', isLegacyId: isLegacySeededMaintenanceDocId },
+  ];
+
+  // Cache ownerId -> true (registered with email & not rejected) | false (missing/no email/rejected) | null (transient error, skip deletion)
+  const ownerValidityCache = new Map<string, boolean | null>();
+
+  async function isRegisteredEmailOwner(ownerId: string): Promise<boolean | null> {
+    if (ownerValidityCache.has(ownerId)) {
+      return ownerValidityCache.get(ownerId) ?? null;
     }
-  } catch {
-    // Best-effort cleanup only
+    try {
+      const userSnap = await getDoc(doc(db, 'users', ownerId));
+      if (!userSnap.exists()) {
+        ownerValidityCache.set(ownerId, false);
+        return false;
+      }
+      const userData = userSnap.data();
+      if (userData?.approvalStatus === 'rejected') {
+        ownerValidityCache.set(ownerId, false);
+        return false;
+      }
+      const privateSnap = await getDoc(doc(db, 'users', ownerId, 'private', 'profile'));
+      if (!privateSnap.exists()) {
+        ownerValidityCache.set(ownerId, false);
+        return false;
+      }
+      const email = String(privateSnap.data()?.email || '').trim();
+      const valid = email.length > 3 && email.includes('@');
+      ownerValidityCache.set(ownerId, valid);
+      return valid;
+    } catch {
+      ownerValidityCache.set(ownerId, null);
+      return null;
+    }
   }
+
+  for (const col of collections) {
+    try {
+      const snap = await getDocs(query(collection(db, col.name), limit(200)));
+      for (const docSnap of snap.docs) {
+        const data = docSnap.data();
+        const ownerId = typeof data.ownerId === 'string' ? data.ownerId.trim() : '';
+        let shouldDelete = false;
+
+        if (
+          col.isLegacyId(docSnap.id) ||
+          isRemovedLegacyCompanyName(data.name) ||
+          !ownerId
+        ) {
+          shouldDelete = true;
+        } else {
+          const valid = await isRegisteredEmailOwner(ownerId);
+          if (valid === false) {
+            shouldDelete = true;
+          }
+        }
+
+        if (shouldDelete) {
+          try {
+            await deleteDoc(doc(db, col.name, docSnap.id));
+            result[col.name].push(docSnap.id);
+            result.deletedCount += 1;
+          } catch {
+            // Skip individual delete failures without aborting remaining docs
+          }
+        }
+      }
+    } catch {
+      // Best-effort per collection
+    }
+  }
+
+  return result;
+}
+
+export async function cleanupLegacySeededSuppliersForAdmin(): Promise<void> {
+  await cleanupUnregisteredCompaniesForAdmin();
+}
+
+export async function deleteFirestoreCompanyDirectoryEntry(
+  collectionName: 'suppliers' | 'labs' | 'maintenanceCompanies',
+  docId: string
+): Promise<void> {
+  const safeId = sanitizeId(docId);
+  const path = `${collectionName}/${safeId}`;
+  try {
+    await deleteDoc(doc(db, collectionName, safeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteFirestoreCompaniesByOwner(ownerId: string): Promise<{
+  suppliers: string[];
+  labs: string[];
+  maintenanceCompanies: string[];
+}> {
+  const removed = {
+    suppliers: [] as string[],
+    labs: [] as string[],
+    maintenanceCompanies: [] as string[],
+  };
+  const safeOwnerId = ownerId.trim();
+  if (!safeOwnerId) return removed;
+
+  const collections: Array<{
+    name: 'suppliers' | 'labs' | 'maintenanceCompanies';
+    prefixedId: string;
+  }> = [
+    { name: 'suppliers', prefixedId: sanitizeId(`sup_${safeOwnerId}`) },
+    { name: 'labs', prefixedId: sanitizeId(`lab_${safeOwnerId}`) },
+    { name: 'maintenanceCompanies', prefixedId: sanitizeId(`mnt_${safeOwnerId}`) },
+  ];
+
+  for (const col of collections) {
+    const idsToDelete = new Set<string>();
+    try {
+      const snap = await getDocs(
+        query(collection(db, col.name), where('ownerId', '==', safeOwnerId), limit(10))
+      );
+      for (const d of snap.docs) {
+        idsToDelete.add(d.id);
+      }
+    } catch {
+      // Fallback to deterministic id below
+    }
+    idsToDelete.add(col.prefixedId);
+    for (const id of idsToDelete) {
+      try {
+        await deleteDoc(doc(db, col.name, id));
+        removed[col.name].push(id);
+      } catch {
+        // Ignore missing/unauthorized ids
+      }
+    }
+  }
+
+  return removed;
 }
 
 export async function seedUserFirestoreIfEmpty(
@@ -2231,7 +2428,14 @@ export function subscribeUserWorkspace(
     query(collection(db, 'suppliers'), where('verified', '==', true), limit(50)),
     (snap) => {
       verifiedSuppliers = snap.docs
-        .filter((d) => !isLegacySeededSupplierDocId(d.id))
+        .filter((d) => {
+          const data = d.data();
+          return (
+            !isLegacySeededSupplierDocId(d.id) &&
+            hasValidCompanyOwnerId(data) &&
+            !isRemovedLegacyCompanyName(data.name)
+          );
+        })
         .map(mapDocToSupplierCompany);
       const merged = mergeById(INITIAL_WORKSPACE_DATA.suppliers, verifiedSuppliers, ownSuppliers);
       onUpdate((prev) => ({ ...makeBase(prev), suppliers: merged }));
@@ -2245,7 +2449,14 @@ export function subscribeUserWorkspace(
       query(collection(db, 'suppliers'), where('ownerId', '==', uid), limit(5)),
       (snap) => {
         ownSuppliers = snap.docs
-          .filter((d) => !isLegacySeededSupplierDocId(d.id))
+          .filter((d) => {
+            const data = d.data();
+            return (
+              !isLegacySeededSupplierDocId(d.id) &&
+              hasValidCompanyOwnerId(data) &&
+              !isRemovedLegacyCompanyName(data.name)
+            );
+          })
           .map(mapDocToSupplierCompany);
         const merged = mergeById(INITIAL_WORKSPACE_DATA.suppliers, verifiedSuppliers, ownSuppliers);
         onUpdate((prev) => ({ ...makeBase(prev), suppliers: merged }));
@@ -2257,7 +2468,16 @@ export function subscribeUserWorkspace(
   const unsubVerifiedLabs = onSnapshot(
     query(collection(db, 'labs'), where('verified', '==', true), limit(50)),
     (snap) => {
-      verifiedLabs = snap.docs.map(mapDocToDentalLab);
+      verifiedLabs = snap.docs
+        .filter((d) => {
+          const data = d.data();
+          return (
+            !isLegacySeededLabDocId(d.id) &&
+            hasValidCompanyOwnerId(data) &&
+            !isRemovedLegacyCompanyName(data.name)
+          );
+        })
+        .map(mapDocToDentalLab);
       const merged = mergeById(staticDirectories.labs, verifiedLabs, ownLabs);
       onUpdate((prev) => ({ ...makeBase(prev), labs: merged }));
     },
@@ -2269,7 +2489,16 @@ export function subscribeUserWorkspace(
     unsubOwnLabs = onSnapshot(
       query(collection(db, 'labs'), where('ownerId', '==', uid), limit(5)),
       (snap) => {
-        ownLabs = snap.docs.map(mapDocToDentalLab);
+        ownLabs = snap.docs
+          .filter((d) => {
+            const data = d.data();
+            return (
+              !isLegacySeededLabDocId(d.id) &&
+              hasValidCompanyOwnerId(data) &&
+              !isRemovedLegacyCompanyName(data.name)
+            );
+          })
+          .map(mapDocToDentalLab);
         const merged = mergeById(staticDirectories.labs, verifiedLabs, ownLabs);
         onUpdate((prev) => ({ ...makeBase(prev), labs: merged }));
       },
@@ -2280,7 +2509,16 @@ export function subscribeUserWorkspace(
   const unsubVerifiedMaintenance = onSnapshot(
     query(collection(db, 'maintenanceCompanies'), where('verified', '==', true), limit(50)),
     (snap) => {
-      verifiedMaintenance = snap.docs.map(mapDocToMaintenanceCompany);
+      verifiedMaintenance = snap.docs
+        .filter((d) => {
+          const data = d.data();
+          return (
+            !isLegacySeededMaintenanceDocId(d.id) &&
+            hasValidCompanyOwnerId(data) &&
+            !isRemovedLegacyCompanyName(data.name)
+          );
+        })
+        .map(mapDocToMaintenanceCompany);
       const merged = mergeById(
         staticDirectories.maintenanceCompanies,
         verifiedMaintenance,
@@ -2296,7 +2534,16 @@ export function subscribeUserWorkspace(
     unsubOwnMaintenance = onSnapshot(
       query(collection(db, 'maintenanceCompanies'), where('ownerId', '==', uid), limit(5)),
       (snap) => {
-        ownMaintenance = snap.docs.map(mapDocToMaintenanceCompany);
+        ownMaintenance = snap.docs
+          .filter((d) => {
+            const data = d.data();
+            return (
+              !isLegacySeededMaintenanceDocId(d.id) &&
+              hasValidCompanyOwnerId(data) &&
+              !isRemovedLegacyCompanyName(data.name)
+            );
+          })
+          .map(mapDocToMaintenanceCompany);
         const merged = mergeById(
           staticDirectories.maintenanceCompanies,
           verifiedMaintenance,

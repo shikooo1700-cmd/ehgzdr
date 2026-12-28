@@ -95,8 +95,8 @@ import type {
 import {
   ADMIN_BOOTSTRAP_EMAIL,
   archiveAndDeleteFirestoreDoctor,
-  cleanupLegacySeededSuppliersForAdmin,
   cleanupRejectedPublicDoctorsForAdmin,
+  cleanupUnregisteredCompaniesForAdmin,
   createFirestoreBooking,
   createFirestoreClinicExpense,
   createFirestoreLabOrder,
@@ -106,6 +106,8 @@ import {
   deleteFirestoreBooking,
   deleteFirestoreClinicDoctor,
   deleteFirestoreClinicExpense,
+  deleteFirestoreCompaniesByOwner,
+  deleteFirestoreCompanyDirectoryEntry,
   deleteFirestorePatientSpecialtyFile,
   deleteFirestoreServiceReview,
   ensureFirestoreCompanyDirectoryEntry,
@@ -842,7 +844,27 @@ export default function App() {
       olderAdminUsersRef.current = [];
       olderAdminBookingsRef.current = [];
 
-      void cleanupLegacySeededSuppliersForAdmin();
+      void cleanupUnregisteredCompaniesForAdmin()
+        .then((cleaned) => {
+          if (!cancelled && cleaned.deletedCount > 0) {
+            const supSet = new Set(cleaned.suppliers);
+            const labSet = new Set(cleaned.labs);
+            const mntSet = new Set(cleaned.maintenanceCompanies);
+            setWorkspace((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    suppliers: prev.suppliers.filter((s) => !supSet.has(s.id)),
+                    labs: prev.labs.filter((l) => !labSet.has(l.id)),
+                    maintenanceCompanies: prev.maintenanceCompanies.filter(
+                      (m) => !mntSet.has(m.id)
+                    ),
+                  }
+                : prev
+            );
+          }
+        })
+        .catch(() => undefined);
       void cleanupRejectedPublicDoctorsForAdmin()
         .then((rejectedList) => {
           if (!cancelled) {
@@ -1647,6 +1669,27 @@ export default function App() {
         }
       } else {
         await unpublishFirestorePublicDoctorsByOwner(userId).catch(() => undefined);
+        const removedCompanies = await deleteFirestoreCompaniesByOwner(userId).catch(() => null);
+        if (
+          removedCompanies &&
+          (removedCompanies.suppliers.length > 0 ||
+            removedCompanies.labs.length > 0 ||
+            removedCompanies.maintenanceCompanies.length > 0)
+        ) {
+          const supSet = new Set(removedCompanies.suppliers);
+          const labSet = new Set(removedCompanies.labs);
+          const mntSet = new Set(removedCompanies.maintenanceCompanies);
+          setWorkspace((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  suppliers: prev.suppliers.filter((s) => !supSet.has(s.id)),
+                  labs: prev.labs.filter((l) => !labSet.has(l.id)),
+                  maintenanceCompanies: prev.maintenanceCompanies.filter((m) => !mntSet.has(m.id)),
+                }
+              : prev
+          );
+        }
         setPublicDoctors((prev) =>
           prev.filter(
             (d) =>
@@ -3857,6 +3900,57 @@ export default function App() {
                       }
                       onDeleteArchivedDoctor={
                         firebaseUser ? handleDeleteArchivedDoctor : undefined
+                      }
+                      onCleanupUnregisteredCompanies={
+                        firebaseUser
+                          ? async () => {
+                              const cleaned = await cleanupUnregisteredCompaniesForAdmin();
+                              if (cleaned.deletedCount > 0) {
+                                const supSet = new Set(cleaned.suppliers);
+                                const labSet = new Set(cleaned.labs);
+                                const mntSet = new Set(cleaned.maintenanceCompanies);
+                                setWorkspace((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        suppliers: prev.suppliers.filter((s) => !supSet.has(s.id)),
+                                        labs: prev.labs.filter((l) => !labSet.has(l.id)),
+                                        maintenanceCompanies: prev.maintenanceCompanies.filter(
+                                          (m) => !mntSet.has(m.id)
+                                        ),
+                                      }
+                                    : prev
+                                );
+                              }
+                              return { deletedCount: cleaned.deletedCount };
+                            }
+                          : undefined
+                      }
+                      onDeleteDirectoryCompany={
+                        firebaseUser
+                          ? async (collectionName, id) => {
+                              await deleteFirestoreCompanyDirectoryEntry(collectionName, id);
+                              setWorkspace((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      suppliers:
+                                        collectionName === 'suppliers'
+                                          ? prev.suppliers.filter((s) => s.id !== id)
+                                          : prev.suppliers,
+                                      labs:
+                                        collectionName === 'labs'
+                                          ? prev.labs.filter((l) => l.id !== id)
+                                          : prev.labs,
+                                      maintenanceCompanies:
+                                        collectionName === 'maintenanceCompanies'
+                                          ? prev.maintenanceCompanies.filter((m) => m.id !== id)
+                                          : prev.maintenanceCompanies,
+                                    }
+                                  : prev
+                              );
+                            }
+                          : undefined
                       }
                     />
                   )}
