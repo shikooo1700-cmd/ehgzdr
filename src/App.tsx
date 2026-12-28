@@ -78,6 +78,7 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
+import { resolveLocationFromAddress } from './data/egyptLocations.ts';
 import { INITIAL_WORKSPACE_DATA } from './data/seedData.ts';
 import { auth, googleProvider } from './firebase.ts';
 import {
@@ -134,6 +135,7 @@ import {
   switchActiveClinicMembership,
   syncClinicBookedSlotsFromBookings,
   syncClinicDoctorToPublicDirectory,
+  unpublishFirestorePublicDoctor,
   unpublishFirestorePublicDoctorsByOwner,
   updateFirestoreBooking,
   updateFirestoreClinicDoctorApproval,
@@ -449,12 +451,14 @@ export default function App() {
   const [clinicExpenses, setClinicExpenses] = useState<ClinicExpense[]>([]);
   const [clinicExpensesLoading, setClinicExpensesLoading] = useState(false);
   const [clinicDoctors, setClinicDoctors] = useState<ClinicDoctorMember[]>([]);
+  const [clinicDoctorsLoaded, setClinicDoctorsLoaded] = useState(false);
   const [publicDoctors, setPublicDoctors] = useState<DoctorProfile[]>([]);
   const [publicBookedSlots, setPublicBookedSlots] = useState<BookedSlotEntry[]>([]);
   const [archivedDoctors, setArchivedDoctors] = useState<ArchivedDoctorRecord[]>([]);
   const [extraRejectedDoctors, setExtraRejectedDoctors] = useState<RejectedDoctorRef[]>([]);
   const syncedAdminDoctorsRef = useRef<Set<string>>(new Set());
   const syncedClinicDoctorsRef = useRef<Set<string>>(new Set());
+  const unpublishedOrphanDoctorsRef = useRef<Set<string>>(new Set());
   const syncedClinicSlotsRef = useRef<string>('');
   const [patientProfiles, setPatientProfiles] = useState<PatientGeneralProfile[]>([]);
   const [patientSpecialtyFiles, setPatientSpecialtyFiles] = useState<PatientSpecialtyFile[]>([]);
@@ -580,9 +584,19 @@ export default function App() {
 
     if (authUser?.role === 'doctor') {
       for (const m of clinicDoctors) {
+        if (
+          normalizeInvitedClinicStaffRole(m.staffRole) !== 'doctor' ||
+          normalizeClinicStaffApprovalStatus(m.approvalStatus) !== 'approved'
+        ) {
+          continue;
+        }
         const cleanName = m.name.trim();
         const cleanSpec = m.specialty?.trim() || 'أسنان';
         const fullLabel = `${cleanName} — ${cleanSpec}`;
+        const resolvedLoc = resolveLocationFromAddress(
+          authUser.clinicAddress,
+          m.clinicName
+        );
         addDoctor({
           id: `cd_${m.id}`,
           ownerId: m.clinicOwnerId,
@@ -591,8 +605,8 @@ export default function App() {
           title: `طبيب ${cleanSpec}`,
           specialty: cleanSpec,
           clinicName: m.clinicName,
-          city: 'القاهرة',
-          area: authUser.clinicAddress || m.clinicName || 'العيادة الرئيسية',
+          city: resolvedLoc.city,
+          area: resolvedLoc.area,
           clinicAddress: authUser.clinicAddress,
           chairNumber: m.chairNumber || 'عيادة 1',
           experienceYears: 5,
@@ -990,11 +1004,16 @@ export default function App() {
   useEffect(() => {
     if (!firebaseUser || authUser?.role !== 'doctor' || !effectiveClinicOwnerId) {
       setClinicDoctors([]);
+      setClinicDoctorsLoaded(false);
       syncedClinicDoctorsRef.current.clear();
+      unpublishedOrphanDoctorsRef.current.clear();
       return;
     }
+    setClinicDoctorsLoaded(false);
+    unpublishedOrphanDoctorsRef.current.clear();
     return subscribeClinicDoctors(effectiveClinicOwnerId, (members) => {
       setClinicDoctors(members);
+      setClinicDoctorsLoaded(true);
       if (!authUser.invitedClinicOwnerId) {
         const clinicDefaults = {
           clinicAddress: authUser.clinicAddress,
@@ -1035,6 +1054,50 @@ export default function App() {
     authUser?.workingSchedule,
     authUser?.autoConfirmOnlineBookings,
     effectiveClinicOwnerId,
+  ]);
+
+  // Self-heal any orphaned publicDoctors/cd_* entries left behind after deleting or suspending a clinic team doctor
+  useEffect(() => {
+    if (
+      !firebaseUser ||
+      authUser?.role !== 'doctor' ||
+      Boolean(authUser?.invitedClinicOwnerId) ||
+      !effectiveClinicOwnerId ||
+      !clinicDoctorsLoaded
+    ) {
+      return;
+    }
+    const activeApprovedDoctorPublicIds = new Set(
+      clinicDoctors
+        .filter(
+          (m) =>
+            normalizeInvitedClinicStaffRole(m.staffRole) === 'doctor' &&
+            normalizeClinicStaffApprovalStatus(m.approvalStatus) === 'approved'
+        )
+        .map((m) => `cd_${m.id}`)
+    );
+    const orphans = publicDoctors.filter(
+      (d) =>
+        d.ownerId === effectiveClinicOwnerId &&
+        d.id.startsWith('cd_') &&
+        !activeApprovedDoctorPublicIds.has(d.id) &&
+        !unpublishedOrphanDoctorsRef.current.has(d.id)
+    );
+    if (orphans.length === 0) return;
+    const orphanIdSet = new Set(orphans.map((o) => o.id));
+    setPublicDoctors((prev) => prev.filter((d) => !orphanIdSet.has(d.id)));
+    for (const orphan of orphans) {
+      unpublishedOrphanDoctorsRef.current.add(orphan.id);
+      void unpublishFirestorePublicDoctor(orphan.id).catch(() => undefined);
+    }
+  }, [
+    firebaseUser,
+    authUser?.role,
+    authUser?.invitedClinicOwnerId,
+    effectiveClinicOwnerId,
+    clinicDoctorsLoaded,
+    clinicDoctors,
+    publicDoctors,
   ]);
 
   useEffect(() => {
@@ -2691,6 +2754,9 @@ export default function App() {
       throw new Error('إزالة أعضاء الفريق متاحة لمدير العيادة فقط.');
     }
     await deleteFirestoreClinicDoctor(member);
+    const publicId = `cd_${member.id}`;
+    unpublishedOrphanDoctorsRef.current.add(publicId);
+    setPublicDoctors((prev) => prev.filter((d) => d.id !== publicId));
   }
 
   async function handleSavePatientProfile(

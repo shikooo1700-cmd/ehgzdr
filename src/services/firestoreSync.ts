@@ -22,6 +22,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
+import { resolveLocationFromAddress } from '../data/egyptLocations.ts';
 import { INITIAL_WORKSPACE_DATA } from '../data/seedData.ts';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase.ts';
 import type {
@@ -4418,16 +4419,31 @@ export async function deleteFirestoreClinicDoctor(
   member: Pick<ClinicDoctorMember, 'id' | 'clinicOwnerId' | 'memberUid'>
 ): Promise<void> {
   const safeId = sanitizeId(member.id);
+  const docRef = doc(db, 'clinicDoctors', safeId);
+
+  let resolvedMemberUid = member.memberUid?.trim() || undefined;
+  if (!resolvedMemberUid) {
+    try {
+      const snap = await getDoc(docRef);
+      const uidVal = snap.data()?.memberUid;
+      if (typeof uidVal === 'string' && uidVal.trim()) {
+        resolvedMemberUid = uidVal.trim();
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
   try {
-    await deleteDoc(doc(db, 'clinicDoctors', safeId));
+    await deleteDoc(docRef);
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `clinicDoctors/${safeId}`);
   }
 
-  void unpublishFirestorePublicDoctor(sanitizeId(`cd_${safeId}`)).catch(() => undefined);
+  await unpublishFirestorePublicDoctor(sanitizeId(`cd_${safeId}`)).catch(() => undefined);
 
-  if (member.memberUid?.trim()) {
-    const membershipId = sanitizeId(`${member.clinicOwnerId}_${member.memberUid.trim()}`);
+  if (resolvedMemberUid) {
+    const membershipId = sanitizeId(`${member.clinicOwnerId}_${resolvedMemberUid}`);
     try {
       await deleteDoc(doc(db, 'clinicMemberships', membershipId));
     } catch {
@@ -4495,6 +4511,17 @@ function mapDocToPublicDoctor(d: QueryDocumentSnapshot<DocumentData>): DoctorPro
     typeof data.autoConfirmOnlineBookings === 'boolean'
       ? data.autoConfirmOnlineBookings
       : true;
+  const inferredLocation = clinicAddress
+    ? resolveLocationFromAddress(clinicAddress, clinicName)
+    : null;
+  const rawCity = typeof data.city === 'string' && data.city.trim() ? data.city.trim() : '';
+  const rawArea = typeof data.area === 'string' && data.area.trim() ? data.area.trim() : '';
+  const resolvedCity = inferredLocation
+    ? inferredLocation.city
+    : rawCity || 'القاهرة';
+  const resolvedArea = inferredLocation
+    ? inferredLocation.area
+    : rawArea || clinicName || 'العيادة الرئيسية';
   return {
     id: String(data.id || d.id),
     ownerId: typeof data.ownerId === 'string' ? data.ownerId : undefined,
@@ -4503,8 +4530,8 @@ function mapDocToPublicDoctor(d: QueryDocumentSnapshot<DocumentData>): DoctorPro
     title: String(data.title || `طبيب ${specialty}`),
     specialty,
     clinicName,
-    city: String(data.city || 'القاهرة'),
-    area: String(data.area || clinicName || 'العيادة الرئيسية'),
+    city: resolvedCity,
+    area: resolvedArea,
     clinicAddress,
     chairNumber: String(data.chairNumber || 'عيادة 1'),
     experienceYears: typeof data.experienceYears === 'number' ? data.experienceYears : 5,
@@ -4646,12 +4673,16 @@ export async function ensureFirestorePublicDoctorEntry(
 
   try {
     if (!existingSnap.exists()) {
+      const resolvedLoc = resolveLocationFromAddress(
+        clinicMeta.clinicAddress,
+        fields.clinicName
+      );
       const payload: Record<string, unknown> = {
         id: docId,
         ownerId: safeUid,
         ...fields,
-        city: 'القاهرة',
-        area: clip(clinicMeta.clinicAddress || fields.clinicName, 80, 'العيادة الرئيسية'),
+        city: clip(resolvedLoc.city, 80, 'القاهرة'),
+        area: clip(resolvedLoc.area, 80, 'العيادة الرئيسية'),
         experienceYears: 5,
         consultationFee: clinicMeta.consultationFee ?? 350,
         rating: 5,
@@ -4688,10 +4719,20 @@ export async function ensureFirestorePublicDoctorEntry(
         return;
       }
       const prevSchedule = normalizeWorkingSchedule(prev?.workingSchedule);
-      const nextArea = clip(
+      const effectiveAddress =
         clinicMeta.clinicAddress !== undefined
-          ? clinicMeta.clinicAddress || fields.clinicName
-          : String(prev?.clinicAddress || fields.clinicName),
+          ? clinicMeta.clinicAddress
+          : typeof prev?.clinicAddress === 'string'
+            ? prev.clinicAddress
+            : undefined;
+      const resolvedLoc = resolveLocationFromAddress(effectiveAddress, fields.clinicName);
+      const nextCity = clip(
+        effectiveAddress ? resolvedLoc.city : String(prev?.city || resolvedLoc.city),
+        80,
+        'القاهرة'
+      );
+      const nextArea = clip(
+        effectiveAddress ? resolvedLoc.area : String(prev?.area || resolvedLoc.area),
         80,
         String(prev?.area || 'العيادة الرئيسية')
       );
@@ -4714,6 +4755,7 @@ export async function ensureFirestorePublicDoctorEntry(
         prev?.name !== fields.name ||
         prev?.specialty !== fields.specialty ||
         prev?.clinicName !== fields.clinicName ||
+        prev?.city !== nextCity ||
         prev?.area !== nextArea ||
         needsClinicMetaSync;
       if (needsSync) {
@@ -4723,6 +4765,7 @@ export async function ensureFirestorePublicDoctorEntry(
           title: fields.title,
           specialty: fields.specialty,
           clinicName: fields.clinicName,
+          city: nextCity,
           area: nextArea,
           qualifications: fields.qualifications,
           bio: fields.bio,
@@ -4810,13 +4853,17 @@ export async function syncClinicDoctorToPublicDirectory(
 
   try {
     if (!existingSnap.exists()) {
+      const resolvedLoc = resolveLocationFromAddress(
+        clinicMeta.clinicAddress,
+        fields.clinicName
+      );
       const payload: Record<string, unknown> = {
         id: docId,
         ownerId: safeOwnerId,
         clinicDoctorId: safeMemberId,
         ...fields,
-        city: 'القاهرة',
-        area: clip(clinicMeta.clinicAddress || fields.clinicName, 80, 'العيادة الرئيسية'),
+        city: clip(resolvedLoc.city, 80, 'القاهرة'),
+        area: clip(resolvedLoc.area, 80, 'العيادة الرئيسية'),
         experienceYears: 5,
         consultationFee: clinicMeta.consultationFee ?? 350,
         rating: 5,
@@ -4853,10 +4900,20 @@ export async function syncClinicDoctorToPublicDirectory(
         return;
       }
       const prevSchedule = normalizeWorkingSchedule(prev?.workingSchedule);
-      const nextArea = clip(
+      const effectiveAddress =
         clinicMeta.clinicAddress !== undefined
-          ? clinicMeta.clinicAddress || fields.clinicName
-          : String(prev?.clinicAddress || fields.clinicName),
+          ? clinicMeta.clinicAddress
+          : typeof prev?.clinicAddress === 'string'
+            ? prev.clinicAddress
+            : undefined;
+      const resolvedLoc = resolveLocationFromAddress(effectiveAddress, fields.clinicName);
+      const nextCity = clip(
+        effectiveAddress ? resolvedLoc.city : String(prev?.city || resolvedLoc.city),
+        80,
+        'القاهرة'
+      );
+      const nextArea = clip(
+        effectiveAddress ? resolvedLoc.area : String(prev?.area || resolvedLoc.area),
         80,
         String(prev?.area || 'العيادة الرئيسية')
       );
@@ -4879,6 +4936,7 @@ export async function syncClinicDoctorToPublicDirectory(
         prev?.specialty !== fields.specialty ||
         prev?.clinicName !== fields.clinicName ||
         prev?.chairNumber !== fields.chairNumber ||
+        prev?.city !== nextCity ||
         prev?.area !== nextArea ||
         needsClinicMetaSync;
       if (needsSync) {
@@ -4888,6 +4946,7 @@ export async function syncClinicDoctorToPublicDirectory(
           title: fields.title,
           specialty: fields.specialty,
           clinicName: fields.clinicName,
+          city: nextCity,
           area: nextArea,
           chairNumber: fields.chairNumber,
           qualifications: fields.qualifications,

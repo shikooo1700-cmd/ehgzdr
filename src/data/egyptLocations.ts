@@ -508,16 +508,69 @@ export function getAreasForCity(city: string): string[] {
 }
 
 export function inferGovernorateFromAddress(address?: string): string {
+  return resolveLocationFromAddress(address).city;
+}
+
+function normalizeLocationArabic(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/[\u064B-\u065F]/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+export function resolveLocationFromAddress(
+  address?: string,
+  fallbackClinicName?: string
+): { city: string; area: string } {
   const clean = (address || '').trim();
-  if (!clean) return 'القاهرة';
-  for (const loc of EGYPT_LOCATIONS) {
-    if (clean.includes(loc.city)) return loc.city;
+  const fallbackArea = (clean || fallbackClinicName || 'العيادة الرئيسية').trim().slice(0, 80);
+  if (!clean) {
+    return { city: 'القاهرة', area: fallbackArea };
   }
+  const normalized = normalizeLocationArabic(clean);
+
+  // Match the longest known area first (e.g. "زهراء المعادي" before "المعادي")
+  let bestAreaMatch: { city: string; area: string; len: number } | null = null;
   for (const loc of EGYPT_LOCATIONS) {
     for (const area of loc.areas) {
-      if (area.length >= 4 && clean.includes(area)) return loc.city;
+      const normArea = normalizeLocationArabic(area);
+      if (normArea.length >= 3 && normalized.includes(normArea)) {
+        if (!bestAreaMatch || normArea.length > bestAreaMatch.len) {
+          bestAreaMatch = { city: loc.city, area, len: normArea.length };
+        }
+      }
     }
   }
-  return 'القاهرة';
+
+  let matchedCity: string | undefined;
+  for (const loc of EGYPT_LOCATIONS) {
+    const normCity = normalizeLocationArabic(loc.city);
+    if (normCity && normalized.includes(normCity)) {
+      matchedCity = loc.city;
+      break;
+    }
+  }
+
+  if (bestAreaMatch && matchedCity) {
+    const cityAreas = getAreasForCity(matchedCity);
+    const areaBelongsToCity = cityAreas.some(
+      (a) => normalizeLocationArabic(a) === normalizeLocationArabic(bestAreaMatch!.area)
+    );
+    return {
+      city: matchedCity,
+      area: areaBelongsToCity ? bestAreaMatch.area : fallbackArea,
+    };
+  }
+  if (bestAreaMatch) {
+    return { city: bestAreaMatch.city, area: bestAreaMatch.area };
+  }
+  if (matchedCity) {
+    return { city: matchedCity, area: fallbackArea };
+  }
+  return { city: 'القاهرة', area: fallbackArea };
 }
 

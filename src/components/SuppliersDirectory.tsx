@@ -441,6 +441,13 @@ export function SuppliersDirectory({
   const [failedProductImgs, setFailedProductImgs] = useState<Record<string, boolean>>({});
   const [selectedCity, setSelectedCity] = useState<string>('all');
   const [selectedDropdownId, setSelectedDropdownId] = useState<string>('all');
+  const [expandedSidebarGroups, setExpandedSidebarGroups] = useState<
+    Record<'supplies' | 'labs' | 'maintenance', boolean>
+  >({
+    supplies: true,
+    labs: false,
+    maintenance: false,
+  });
   const [expandedSupplierIds, setExpandedSupplierIds] = useState<string[]>(() =>
     suppliers[0]?.id ? [suppliers[0].id] : []
   );
@@ -1149,10 +1156,20 @@ export function SuppliersDirectory({
     setFocusedCompanyId(itemId);
     setSelectedCity('all');
     if (kind === 'supplies') {
-      setSelectedDropdownId('all');
+      setSelectedDropdownId(itemId);
       setExpandedSupplierIds((prev) => (prev.includes(itemId) ? prev : [...prev, itemId]));
     }
+    setExpandedSidebarGroups((prev) => ({ ...prev, [kind]: true }));
     setActiveCategory(kind);
+  }
+
+  function toggleSidebarCategory(group: 'supplies' | 'labs' | 'maintenance') {
+    setExpandedSidebarGroups((prev) => ({ ...prev, [group]: !prev[group] }));
+    setActiveCategory(group);
+    setFocusedCompanyId(null);
+    if (group === 'supplies') {
+      setSelectedDropdownId('all');
+    }
   }
 
   return (
@@ -1167,154 +1184,363 @@ export function SuppliersDirectory({
         />
       )}
 
-      {showCategoryFilterBar && (
-        <section
-          aria-label="تصفية الجهات حسب نوع الشركة والتخصص"
-          className="clinical-surface space-y-3 rounded-2xl p-3.5 sm:p-4"
-        >
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="min-w-0">
-              <h2 className="font-display text-sm font-bold text-slate-900">
-                دليل الشركات والمعامل التي تخدم التخصص
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500">
-                التخصص المعروض:{' '}
-                <span className="font-semibold text-blue-800">
-                  {selectedSpecialty === 'all' ? 'جميع التخصصات' : selectedSpecialty}
-                </span>
-                <span className="mx-1.5 text-slate-300">·</span>
-                <span className="font-mono tabular-nums text-slate-600">
-                  {totalMatchingCompaniesCount} جهة متاحة
-                </span>
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
-              <div className="relative">
-                <select
-                  aria-label="قائمة نوع الشركة"
-                  value={activeCategory}
-                  onChange={(e) => {
-                    setActiveCategory(e.target.value as ClinicCompanyCategory);
-                    setSelectedDropdownId('all');
-                  }}
-                  className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-blue-500/60 focus:border-blue-600 focus:bg-white sm:w-52"
-                >
-                  <option value="all">
-                    كل أنواع الشركات ({totalMatchingCompaniesCount})
-                  </option>
-                  <option value="supplies">شركات خامات ({matchingSuppliers.length})</option>
-                  <option value="labs">معامل ({matchingLabs.length})</option>
-                  <option value="maintenance">
-                    شركات صيانة وخدمات أخرى ({matchingMaintenance.length})
-                  </option>
-                </select>
-                <ChevronDown className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+      <div
+        dir="rtl"
+        className={showCategoryFilterBar ? 'flex flex-col items-start gap-5 md:flex-row' : ''}
+      >
+        {showCategoryFilterBar && (
+          <aside
+            aria-label="القائمة الجانبية لأنواع الشركات"
+            className="w-full overflow-hidden rounded-2xl border border-indigo-200/80 border-r-4 border-r-indigo-600 bg-white shadow-sm md:order-1 md:sticky md:top-20 md:w-60 md:shrink-0 lg:w-64"
+          >
+            {/* Colorful Gradient Header */}
+            <div className="bg-indigo-700 bg-gradient-to-br from-blue-700 via-indigo-700 to-teal-600 p-4 text-white">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/15 backdrop-blur-xs">
+                  <Building2 className="h-5 w-5 text-white" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="font-display text-sm font-bold leading-tight">
+                    أنواع الشركات
+                  </h2>
+                  <p className="mt-0.5 text-[11px] text-blue-100">
+                    <span className="font-mono tabular-nums font-semibold text-white">
+                      {totalMatchingCompaniesCount}
+                    </span>{' '}
+                    جهة متاحة حالياً
+                  </p>
+                </div>
               </div>
 
-              <div className="relative">
+              <div className="relative mt-3">
                 <select
                   aria-label="تصفية الشركات حسب التخصص الطبي"
                   value={selectedSpecialty}
                   onChange={(e) => {
                     setSelectedSpecialty(e.target.value);
                     setSelectedDropdownId('all');
+                    setFocusedCompanyId(null);
                   }}
-                  className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-8 text-xs font-semibold text-slate-800 outline-none transition-colors hover:border-blue-500/60 focus:border-blue-600 focus:bg-white sm:w-52"
+                  className="w-full appearance-none rounded-xl border border-white/25 bg-white/15 py-2 pr-3 pl-8 text-xs font-semibold text-white outline-none transition-colors hover:bg-white/20 focus:border-white focus:bg-white/25"
                 >
-                  <option value="all">كل التخصصات</option>
+                  <option value="all" className="text-slate-900">
+                    كل التخصصات
+                  </option>
                   {specialtyOptions.map((spec) => (
-                    <option key={spec} value={spec}>
+                    <option key={spec} value={spec} className="text-slate-900">
                       {spec}
                       {currentUser?.specialty?.trim() === spec ? ' (تخصصي)' : ''}
                     </option>
                   ))}
                 </select>
-                <ChevronDown className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                <ChevronDown className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-white/85" />
               </div>
             </div>
-          </div>
 
-          <div
-            role="tablist"
-            aria-label="تصنيف شركات التوريد والخدمات"
-            className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200/80 bg-slate-100/80 p-1 sm:grid-cols-4"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeCategory === 'all'}
-              onClick={() => setActiveCategory('all')}
-              className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
-                activeCategory === 'all'
-                  ? 'bg-white text-blue-800 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Building2 className="h-4 w-4 shrink-0" />
-              <span>كل الأنواع</span>
-              <span className="font-mono text-[11px] tabular-nums text-slate-400">
-                ({totalMatchingCompaniesCount})
-              </span>
-            </button>
+            {/* Colored Accordion Dropdown Groups */}
+            <nav aria-label="قوائم أنواع الشركات المنسدلة" className="space-y-2.5 p-3">
+              {/* All Companies */}
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveCategory('all');
+                  setSelectedDropdownId('all');
+                  setFocusedCompanyId(null);
+                }}
+                className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-right text-xs font-bold text-indigo-950 transition-colors ${
+                  activeCategory === 'all'
+                    ? 'border-indigo-400 border-r-4 border-r-indigo-600 bg-indigo-100 shadow-xs'
+                    : 'border-indigo-200/80 bg-indigo-50/70 hover:border-indigo-300 hover:bg-indigo-100/80'
+                }`}
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white">
+                    <Building2 className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="truncate">كل أنواع الشركات</span>
+                </span>
+                <span className="font-mono text-[11px] tabular-nums text-indigo-700">
+                  ({totalMatchingCompaniesCount})
+                </span>
+              </button>
 
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeCategory === 'supplies'}
-              onClick={() => setActiveCategory('supplies')}
-              className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
-                activeCategory === 'supplies'
-                  ? 'bg-white text-blue-800 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Package className="h-4 w-4 shrink-0" />
-              <span>شركات خامات</span>
-              <span className="font-mono text-[11px] tabular-nums text-slate-400">
-                ({matchingSuppliers.length})
-              </span>
-            </button>
+              {/* Supplies Dropdown Group (Blue) */}
+              <div
+                className={`overflow-hidden rounded-xl border transition-colors ${
+                  activeCategory === 'supplies'
+                    ? 'border-blue-400 border-r-4 border-r-blue-600 bg-blue-50/80 shadow-xs'
+                    : 'border-blue-200/80 bg-blue-50/35'
+                }`}
+              >
+                <button
+                  type="button"
+                  aria-expanded={expandedSidebarGroups.supplies}
+                  onClick={() => toggleSidebarCategory('supplies')}
+                  className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-right text-xs font-bold text-blue-950 transition-colors ${
+                    activeCategory === 'supplies'
+                      ? 'bg-blue-100/90'
+                      : 'hover:bg-blue-100/70'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white">
+                      <Package className="h-3.5 w-3.5" />
+                    </span>
+                    <span className="truncate">شركات الخامات</span>
+                  </span>
+                  <span className="flex items-center gap-1.5 shrink-0 text-blue-700">
+                    <span className="font-mono text-[11px] tabular-nums">
+                      ({matchingSuppliers.length})
+                    </span>
+                    <ChevronDown
+                      className={`h-4 w-4 transition-transform ${
+                        expandedSidebarGroups.supplies ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </span>
+                </button>
 
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeCategory === 'labs'}
-              onClick={() => setActiveCategory('labs')}
-              className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
-                activeCategory === 'labs'
-                  ? 'bg-white text-blue-800 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <FlaskConical className="h-4 w-4 shrink-0" />
-              <span>معامل</span>
-              <span className="font-mono text-[11px] tabular-nums text-slate-400">
-                ({matchingLabs.length})
-              </span>
-            </button>
+                {expandedSidebarGroups.supplies && (
+                  <div className="max-h-60 space-y-1 overflow-y-auto border-t border-blue-200/70 bg-white/95 p-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveCategory('supplies');
+                        setSelectedDropdownId('all');
+                        setFocusedCompanyId(null);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-right text-[11px] font-semibold text-blue-950 transition-colors ${
+                        activeCategory === 'supplies' && selectedDropdownId === 'all'
+                          ? 'bg-blue-100 ring-1 ring-inset ring-blue-300'
+                          : 'hover:bg-blue-50'
+                      }`}
+                    >
+                      <span>عرض كل شركات الخامات</span>
+                      <span className="font-mono text-[10px] tabular-nums text-blue-700">
+                        {matchingSuppliers.length}
+                      </span>
+                    </button>
+                    {matchingSuppliers.length === 0 ? (
+                      <p className="px-2.5 py-2 text-[11px] text-slate-500">
+                        لا توجد شركات خامات مطابقة
+                      </p>
+                    ) : (
+                      matchingSuppliers.map((sup) => {
+                        const isSelected =
+                          activeCategory === 'supplies' && selectedDropdownId === sup.id;
+                        return (
+                          <button
+                            key={`sidebar-sup-${sup.id}`}
+                            type="button"
+                            onClick={() => openCompanyFromUnifiedList(sup.id, 'supplies')}
+                            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-right text-[11px] text-slate-800 transition-colors ${
+                              isSelected
+                                ? 'bg-blue-100 font-bold text-blue-950 ring-1 ring-inset ring-blue-300'
+                                : 'font-medium hover:bg-blue-50'
+                            }`}
+                          >
+                            <span className="truncate">{sup.name}</span>
+                            <span
+                              className={`shrink-0 font-mono text-[10px] tabular-nums ${
+                                isSelected ? 'text-blue-700' : 'text-slate-500'
+                              }`}
+                            >
+                              {sup.catalog.length}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
 
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeCategory === 'maintenance'}
-              onClick={() => setActiveCategory('maintenance')}
-              className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
-                activeCategory === 'maintenance'
-                  ? 'bg-white text-blue-800 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Wrench className="h-4 w-4 shrink-0" />
-              <span>صيانة وخدمات أخرى</span>
-              <span className="font-mono text-[11px] tabular-nums text-slate-400">
-                ({matchingMaintenance.length})
-              </span>
-            </button>
-          </div>
-        </section>
-      )}
+              {/* Labs Dropdown Group (Violet) */}
+              <div
+                className={`overflow-hidden rounded-xl border transition-colors ${
+                  activeCategory === 'labs'
+                    ? 'border-violet-400 border-r-4 border-r-violet-600 bg-violet-50/80 shadow-xs'
+                    : 'border-violet-200/80 bg-violet-50/35'
+                }`}
+              >
+                <button
+                  type="button"
+                  aria-expanded={expandedSidebarGroups.labs}
+                  onClick={() => toggleSidebarCategory('labs')}
+                  className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-right text-xs font-bold text-violet-950 transition-colors ${
+                    activeCategory === 'labs'
+                      ? 'bg-violet-100/90'
+                      : 'hover:bg-violet-100/70'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-violet-600 text-white">
+                      <FlaskConical className="h-3.5 w-3.5" />
+                    </span>
+                    <span className="truncate">المعامل الفنية</span>
+                  </span>
+                  <span className="flex items-center gap-1.5 shrink-0 text-violet-700">
+                    <span className="font-mono text-[11px] tabular-nums">
+                      ({matchingLabs.length})
+                    </span>
+                    <ChevronDown
+                      className={`h-4 w-4 transition-transform ${
+                        expandedSidebarGroups.labs ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </span>
+                </button>
 
+                {expandedSidebarGroups.labs && (
+                  <div className="max-h-60 space-y-1 overflow-y-auto border-t border-violet-200/70 bg-white/95 p-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveCategory('labs');
+                        setFocusedCompanyId(null);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-right text-[11px] font-semibold text-violet-950 transition-colors ${
+                        activeCategory === 'labs' && !focusedCompanyId
+                          ? 'bg-violet-100 ring-1 ring-inset ring-violet-300'
+                          : 'hover:bg-violet-50'
+                      }`}
+                    >
+                      <span>عرض كل المعامل</span>
+                      <span className="font-mono text-[10px] tabular-nums text-violet-700">
+                        {matchingLabs.length}
+                      </span>
+                    </button>
+                    {matchingLabs.length === 0 ? (
+                      <p className="px-2.5 py-2 text-[11px] text-slate-500">
+                        لا توجد معامل مطابقة
+                      </p>
+                    ) : (
+                      matchingLabs.map((lab) => {
+                        const isSelected =
+                          activeCategory === 'labs' && focusedCompanyId === lab.id;
+                        return (
+                          <button
+                            key={`sidebar-lab-${lab.id}`}
+                            type="button"
+                            onClick={() => openCompanyFromUnifiedList(lab.id, 'labs')}
+                            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-right text-[11px] text-slate-800 transition-colors ${
+                              isSelected
+                                ? 'bg-violet-100 font-bold text-violet-950 ring-1 ring-inset ring-violet-300'
+                                : 'font-medium hover:bg-violet-50'
+                            }`}
+                          >
+                            <span className="truncate">{lab.name}</span>
+                            <span
+                              className={`shrink-0 text-[10px] ${
+                                isSelected ? 'text-violet-700' : 'text-slate-500'
+                              }`}
+                            >
+                              {lab.city}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Maintenance Dropdown Group (Emerald/Teal) */}
+              <div
+                className={`overflow-hidden rounded-xl border transition-colors ${
+                  activeCategory === 'maintenance'
+                    ? 'border-emerald-400 border-r-4 border-r-emerald-600 bg-emerald-50/80 shadow-xs'
+                    : 'border-emerald-200/80 bg-emerald-50/35'
+                }`}
+              >
+                <button
+                  type="button"
+                  aria-expanded={expandedSidebarGroups.maintenance}
+                  onClick={() => toggleSidebarCategory('maintenance')}
+                  className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-right text-xs font-bold text-emerald-950 transition-colors ${
+                    activeCategory === 'maintenance'
+                      ? 'bg-emerald-100/90'
+                      : 'hover:bg-emerald-100/70'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white">
+                      <Wrench className="h-3.5 w-3.5" />
+                    </span>
+                    <span className="truncate">صيانة وخدمات أخرى</span>
+                  </span>
+                  <span className="flex items-center gap-1.5 shrink-0 text-emerald-700">
+                    <span className="font-mono text-[11px] tabular-nums">
+                      ({matchingMaintenance.length})
+                    </span>
+                    <ChevronDown
+                      className={`h-4 w-4 transition-transform ${
+                        expandedSidebarGroups.maintenance ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </span>
+                </button>
+
+                {expandedSidebarGroups.maintenance && (
+                  <div className="max-h-60 space-y-1 overflow-y-auto border-t border-emerald-200/70 bg-white/95 p-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveCategory('maintenance');
+                        setFocusedCompanyId(null);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-right text-[11px] font-semibold text-emerald-950 transition-colors ${
+                        activeCategory === 'maintenance' && !focusedCompanyId
+                          ? 'bg-emerald-100 ring-1 ring-inset ring-emerald-300'
+                          : 'hover:bg-emerald-50'
+                      }`}
+                    >
+                      <span>عرض كل شركات الصيانة</span>
+                      <span className="font-mono text-[10px] tabular-nums text-emerald-700">
+                        {matchingMaintenance.length}
+                      </span>
+                    </button>
+                    {matchingMaintenance.length === 0 ? (
+                      <p className="px-2.5 py-2 text-[11px] text-slate-500">
+                        لا توجد شركات صيانة مطابقة
+                      </p>
+                    ) : (
+                      matchingMaintenance.map((comp) => {
+                        const isSelected =
+                          activeCategory === 'maintenance' && focusedCompanyId === comp.id;
+                        return (
+                          <button
+                            key={`sidebar-mnt-${comp.id}`}
+                            type="button"
+                            onClick={() => openCompanyFromUnifiedList(comp.id, 'maintenance')}
+                            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-right text-[11px] text-slate-800 transition-colors ${
+                              isSelected
+                                ? 'bg-emerald-100 font-bold text-emerald-950 ring-1 ring-inset ring-emerald-300'
+                                : 'font-medium hover:bg-emerald-50'
+                            }`}
+                          >
+                            <span className="truncate">{comp.name}</span>
+                            <span
+                              className={`shrink-0 text-[10px] ${
+                                isSelected ? 'text-emerald-700' : 'text-slate-500'
+                              }`}
+                            >
+                              {comp.city}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+            </nav>
+          </aside>
+        )}
+
+        <div
+          className={showCategoryFilterBar ? 'min-w-0 w-full flex-1 space-y-5 md:order-2' : 'space-y-5'}
+        >
       {activeCategory === 'all' && !isSupplierOwner ? (
         <section
           aria-label="قائمة الشركات والجهات المطابقة للتخصص"
@@ -2104,11 +2330,11 @@ export function SuppliersDirectory({
           )}
 
           {!isSupplierOwner && (
-          <div className={`grid grid-cols-1 gap-5 ${hasCart ? 'lg:grid-cols-12' : ''}`}>
+          <div className={`grid grid-cols-1 gap-5 ${hasCart ? 'xl:grid-cols-12' : ''}`}>
             {/* Dropdown Companies & Expandable Product Tables */}
             <section
               aria-label="قوائم شركات توريد الخامات"
-              className={`clinical-surface overflow-hidden rounded-2xl ${hasCart ? 'lg:col-span-8' : ''}`}
+              className={`clinical-surface overflow-hidden rounded-2xl ${hasCart ? 'xl:col-span-8' : ''}`}
             >
               <div className="flex flex-col gap-3 border-b border-slate-200/80 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                 <div className="flex items-center gap-2">
@@ -2414,7 +2640,7 @@ export function SuppliersDirectory({
                                           </button>
                                         </div>
                                       ) : (
-                                        <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4">
+                                        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                                           {filteredProducts.map((product) => {
                                             const inCart =
                                               cartSupplierId === supplier.id
@@ -2566,7 +2792,7 @@ export function SuppliersDirectory({
 
             {/* Cart & Checkout Panel (Shown when items added) */}
             {hasCart && cartSupplier && (
-              <div className="lg:col-span-4">
+              <div className="xl:col-span-4">
                 <form
                   onSubmit={submitOrder}
                   className="clinical-surface sticky top-20 space-y-3 rounded-2xl border-blue-200 p-5"
@@ -2649,6 +2875,8 @@ export function SuppliersDirectory({
           )}
         </>
       )}
+        </div>
+      </div>
 
       <ServiceReviewsModal
         target={reviewTarget}

@@ -18,6 +18,7 @@ function createFirestoreInstance(): Firestore {
     return initializeFirestore(
       app,
       {
+        experimentalAutoDetectLongPolling: true,
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
@@ -85,11 +86,20 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection() {
+async function testConnection(isRetry = false) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
+      if (!isRetry) {
+        window.setTimeout(() => {
+          void testConnection(true);
+        }, 4000);
+        return;
+      }
       console.error('Please check your Firebase configuration.');
     }
   }

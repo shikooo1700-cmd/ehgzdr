@@ -356,22 +356,29 @@ export function DoctorSearchHome({
       if (selectedSpecialty !== 'الكل' && doc.specialty !== selectedSpecialty) {
         return false;
       }
-      if (
-        selectedCity !== 'كل المدن' &&
-        normalizeArabicText(doc.city) !== normalizeArabicText(selectedCity)
-      ) {
-        return false;
+      const normAddress = normalizeArabicText(doc.clinicAddress || '');
+      if (selectedCity !== 'كل المدن') {
+        const normCity = normalizeArabicText(selectedCity);
+        if (
+          normalizeArabicText(doc.city) !== normCity &&
+          !normAddress.includes(normCity)
+        ) {
+          return false;
+        }
       }
-      if (
-        selectedArea !== 'كل المناطق' &&
-        normalizeArabicText(doc.area) !== normalizeArabicText(selectedArea)
-      ) {
-        return false;
+      if (selectedArea !== 'كل المناطق') {
+        const normArea = normalizeArabicText(selectedArea);
+        if (
+          normalizeArabicText(doc.area) !== normArea &&
+          !normAddress.includes(normArea)
+        ) {
+          return false;
+        }
       }
       if (!normQuery) return true;
 
       const searchable = normalizeArabicText(
-        `${doc.name} ${doc.fullLabel} ${doc.title} ${doc.specialty} ${doc.clinicName || ''} ${doc.city} ${doc.area}`
+        `${doc.name} ${doc.fullLabel} ${doc.title} ${doc.specialty} ${doc.clinicName || ''} ${doc.clinicAddress || ''} ${doc.city} ${doc.area}`
       );
       return normQuery.split(' ').every((token) => searchable.includes(token));
     });
@@ -830,7 +837,7 @@ export function DoctorSearchHome({
                           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
                             <span className="font-semibold text-slate-700">{doc.specialty}</span>
                             <span aria-hidden="true">·</span>
-                            <span>{doc.area}، {doc.city}</span>
+                            <span>{doc.clinicAddress || `${doc.area}، ${doc.city}`}</span>
                             <span aria-hidden="true">·</span>
                             <span className="font-mono font-semibold tabular-nums text-slate-800">
                               {doc.consultationFee} ج.م
