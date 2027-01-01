@@ -25,6 +25,7 @@ import {
   MEDICAL_SPECIALTIES,
 } from '../data/seedData.ts';
 import { useCurrentDateIso } from '../utils/dateSync.ts';
+import { normalizeInvitedClinicStaffRole } from '../utils/clinicPermissions.ts';
 import type {
   BookedSlotEntry,
   ClinicDoctorMember,
@@ -189,12 +190,32 @@ export function BookingModal({
   const effectiveDefaultDate = defaultDate || todayIso;
   const isPatientBooking = patientMode || Boolean(prefillDoctor);
 
+  const doctorMembersOnly = useMemo(
+    () => clinicDoctors.filter((m) => normalizeInvitedClinicStaffRole(m.staffRole) === 'doctor'),
+    [clinicDoctors]
+  );
+
+  const nonDoctorNames = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of clinicDoctors) {
+      if (normalizeInvitedClinicStaffRole(m.staffRole) !== 'doctor') {
+        if (m.name?.trim()) set.add(m.name.trim().toLowerCase());
+        const fullLabel = m.specialty ? `${m.name} — ${m.specialty}` : m.name;
+        if (fullLabel?.trim()) set.add(fullLabel.trim().toLowerCase());
+      }
+    }
+    return set;
+  }, [clinicDoctors]);
+
   const availableDoctors = useMemo(() => {
     const seen = new Set<string>();
     const list: string[] = [];
     const addDoc = (raw?: string) => {
       const clean = raw?.trim();
       if (!clean || seen.has(clean)) return;
+      const lower = clean.toLowerCase();
+      const baseName = clean.split('—')[0]?.trim().toLowerCase() || '';
+      if (nonDoctorNames.has(lower) || (baseName && nonDoctorNames.has(baseName))) return;
       seen.add(clean);
       list.push(clean);
     };
@@ -209,7 +230,7 @@ export function BookingModal({
       return list;
     }
     addDoc(defaultDoctorName);
-    for (const member of clinicDoctors) {
+    for (const member of doctorMembersOnly) {
       const label = member.specialty
         ? `${member.name} — ${member.specialty}`
         : member.name;
@@ -225,7 +246,8 @@ export function BookingModal({
     isPatientBooking,
     prefillDoctor?.doctorName,
     defaultDoctorName,
-    clinicDoctors,
+    doctorMembersOnly,
+    nonDoctorNames,
     registeredDoctors,
     existingBookings,
   ]);
@@ -241,10 +263,10 @@ export function BookingModal({
       prefillDoctor?.doctorName ||
       prefillPatient?.doctorName ||
       defaultDoctorName ||
-      (clinicDoctors[0]
-        ? clinicDoctors[0].specialty
-          ? `${clinicDoctors[0].name} — ${clinicDoctors[0].specialty}`
-          : clinicDoctors[0].name
+      (doctorMembersOnly[0]
+        ? doctorMembersOnly[0].specialty
+          ? `${doctorMembersOnly[0].name} — ${doctorMembersOnly[0].specialty}`
+          : doctorMembersOnly[0].name
         : '') ||
       registeredDoctors[0]?.fullLabel ||
       DOCTORS_LIST[0] ||
@@ -1407,7 +1429,7 @@ export function BookingModal({
               <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                 الطبيب المعالج
               </label>
-              {availableDoctors.length > 0 ? (
+              {isPatientBooking && availableDoctors.length > 0 ? (
                 <select
                   value={doctorName}
                   onChange={(e) => {
@@ -1415,7 +1437,7 @@ export function BookingModal({
                     setDoctorName(nextDoc);
                     const inferredSpec = inferSpecialtyFromDoctor(
                       nextDoc,
-                      clinicDoctors,
+                      doctorMembersOnly,
                       registeredDoctors,
                       defaultDoctorSpecialty
                     );
@@ -1432,7 +1454,7 @@ export function BookingModal({
                       setTreatmentCost(String(found.consultationFee));
                       return;
                     }
-                    const clinicMember = clinicDoctors.find((m) => {
+                    const clinicMember = doctorMembersOnly.find((m) => {
                       const label = m.specialty ? `${m.name} — ${m.specialty}` : m.name;
                       return label === nextDoc || m.name === nextDoc;
                     });
@@ -1452,14 +1474,53 @@ export function BookingModal({
                   ))}
                 </select>
               ) : (
-                <input
-                  type="text"
-                  required
-                  value={doctorName}
-                  onChange={(e) => setDoctorName(e.target.value)}
-                  placeholder="أدخل اسم الطبيب المعالج..."
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-all focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/15"
-                />
+                <>
+                  <input
+                    type="text"
+                    required
+                    list={availableDoctors.length > 0 ? 'booking-clinic-doctors-list' : undefined}
+                    value={doctorName}
+                    onChange={(e) => {
+                      const nextDoc = e.target.value;
+                      setDoctorName(nextDoc);
+                      const inferredSpec = inferSpecialtyFromDoctor(
+                        nextDoc,
+                        doctorMembersOnly,
+                        registeredDoctors,
+                        defaultDoctorSpecialty
+                      );
+                      if (inferredSpec && !prefillPatient?.specialty) {
+                        setSpecialty(inferredSpec);
+                      }
+                      const found =
+                        registeredDoctors.find((d) => d.fullLabel === nextDoc || d.name === nextDoc) ||
+                        DOCTORS_DIRECTORY.find((d) => d.fullLabel === nextDoc);
+                      if (found) {
+                        if (CHAIRS_LIST.includes(found.chairNumber)) {
+                          setChairNumber(found.chairNumber);
+                        }
+                        setTreatmentCost(String(found.consultationFee));
+                        return;
+                      }
+                      const clinicMember = doctorMembersOnly.find((m) => {
+                        const label = m.specialty ? `${m.name} — ${m.specialty}` : m.name;
+                        return label === nextDoc || m.name === nextDoc;
+                      });
+                      if (clinicMember?.chairNumber && CHAIRS_LIST.includes(clinicMember.chairNumber)) {
+                        setChairNumber(clinicMember.chairNumber);
+                      }
+                    }}
+                    placeholder="اكتب اسم الطبيب المعالج..."
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-all focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/15"
+                  />
+                  {availableDoctors.length > 0 && (
+                    <datalist id="booking-clinic-doctors-list">
+                      {availableDoctors.map((doc) => (
+                        <option key={doc} value={doc} />
+                      ))}
+                    </datalist>
+                  )}
+                </>
               )}
             </div>
 

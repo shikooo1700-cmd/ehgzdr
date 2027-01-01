@@ -904,6 +904,22 @@ const app = express();
       const cleanSpec = body.specialty.trim().slice(0, 100);
       sanitizedBody.specialty = cleanSpec || undefined;
     }
+    if (body.procedure !== undefined) {
+      const cleanProc = typeof body.procedure === 'string' ? body.procedure.trim().slice(0, 200) : '';
+      if (!cleanProc) {
+        res.status(400).json({ error: 'نوع الإجراء أو العلاج مطلوب.' });
+        return;
+      }
+      sanitizedBody.procedure = cleanProc;
+    }
+    if (body.doctorName !== undefined) {
+      const cleanDoc = typeof body.doctorName === 'string' ? body.doctorName.trim().slice(0, 140) : '';
+      if (!cleanDoc) {
+        res.status(400).json({ error: 'اسم الطبيب المعالج مطلوب.' });
+        return;
+      }
+      sanitizedBody.doctorName = cleanDoc;
+    }
     db.bookings[idx] = {
       ...db.bookings[idx],
       ...sanitizedBody,

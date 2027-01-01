@@ -705,6 +705,20 @@ export default function App() {
     ).length;
   }, [authUser?.role, clinicPermissions.canManageTeam, clinicDoctors]);
 
+  const clinicalDoctorsOnly = useMemo(
+    () =>
+      clinicDoctors.filter(
+        (m) =>
+          normalizeInvitedClinicStaffRole(m.staffRole) === 'doctor' &&
+          normalizeClinicStaffApprovalStatus(m.approvalStatus) === 'approved'
+      ),
+    [clinicDoctors]
+  );
+
+  const isCurrentUserPracticingDoctor =
+    authUser?.role === 'doctor' &&
+    (clinicPermissions.isManager || clinicPermissions.staffRole === 'doctor');
+
   const allClinicAlerts = useMemo(() => {
     if (!workspace || authUser?.role !== 'doctor') return [];
     return computeClinicAlerts(workspace, isOnline, todayIso);
@@ -2076,7 +2090,7 @@ export default function App() {
 
   async function handleUpdateBookingPayment(
     id: string,
-    payload: { paidAmount: number; treatmentCost?: number }
+    payload: { paidAmount: number; treatmentCost?: number; procedure?: string; doctorName?: string }
   ) {
     if (authUser?.role === 'doctor' && !clinicPermissions.canEditPayments) {
       throw new Error('تعديل المدفوعات غير متاح لصلاحيتك الحالية.');
@@ -3978,9 +3992,11 @@ export default function App() {
                   {activeSection === 'bookings' && authUser?.role === 'doctor' && (
                     <BookingsManager
                       bookings={workspace.bookings}
-                      clinicDoctors={clinicDoctors}
-                      currentDoctorName={authUser?.fullName}
-                      currentDoctorSpecialty={authUser?.specialty}
+                      clinicDoctors={clinicalDoctorsOnly}
+                      currentDoctorName={isCurrentUserPracticingDoctor ? authUser?.fullName : undefined}
+                      currentDoctorSpecialty={
+                        isCurrentUserPracticingDoctor ? authUser?.specialty : undefined
+                      }
                       searchQuery={globalSearch}
                       onOpenNewBooking={() => {
                         setBookingPrefill(null);
@@ -4010,9 +4026,11 @@ export default function App() {
                       labOrders={workspace.labOrders}
                       patientProfiles={patientProfiles}
                       patientSpecialtyFiles={patientSpecialtyFiles}
-                      clinicDoctors={clinicDoctors}
-                      currentDoctorName={authUser?.fullName}
-                      currentDoctorSpecialty={authUser?.specialty}
+                      clinicDoctors={clinicalDoctorsOnly}
+                      currentDoctorName={isCurrentUserPracticingDoctor ? authUser?.fullName : undefined}
+                      currentDoctorSpecialty={
+                        isCurrentUserPracticingDoctor ? authUser?.specialty : undefined
+                      }
                       clinicName={authUser?.entityName}
                       clinicPhone={authUser?.phone}
                       clinicAddress={authUser?.clinicAddress}
@@ -4264,19 +4282,19 @@ export default function App() {
           }}
           existingBookings={workspace.bookings}
           bookedSlots={publicBookedSlots}
-          clinicDoctors={clinicDoctors}
+          clinicDoctors={clinicalDoctorsOnly}
           registeredDoctors={allRegisteredDoctors}
           prefillPatient={bookingPrefill}
           prefillDoctor={doctorBookingPrefill}
           patientMode={!authUser || Boolean(doctorBookingPrefill)}
           defaultDoctorName={
-            authUser?.role === 'doctor'
+            isCurrentUserPracticingDoctor && authUser
               ? authUser.specialty
                 ? `${authUser.fullName} — ${authUser.specialty}`
                 : authUser.fullName
               : undefined
           }
-          defaultDoctorSpecialty={authUser?.role === 'doctor' ? authUser.specialty : undefined}
+          defaultDoctorSpecialty={isCurrentUserPracticingDoctor ? authUser?.specialty : undefined}
           onSubmit={handleCreateBooking}
           onTriggerWhatsAppReminder={(booking) =>
             setWhatsAppTarget({ booking, isConfirmation: true })

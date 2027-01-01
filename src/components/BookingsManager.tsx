@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { getTodayIso, useCurrentDateIso } from '../utils/dateSync.ts';
+import { normalizeInvitedClinicStaffRole } from '../utils/clinicPermissions.ts';
 import type {
   BookingStatus,
   ClinicDoctorMember,
@@ -267,18 +268,33 @@ export function BookingsManager({
 
   const effectiveSearch = searchQuery.trim().toLowerCase();
 
+  const doctorMembersOnly = useMemo(
+    () => clinicDoctors.filter((m) => normalizeInvitedClinicStaffRole(m.staffRole) === 'doctor'),
+    [clinicDoctors]
+  );
+
+  const nonDoctorKeys = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of clinicDoctors) {
+      if (normalizeInvitedClinicStaffRole(m.staffRole) !== 'doctor' && m.name?.trim()) {
+        set.add(normalizeFilterKey(m.name));
+      }
+    }
+    return set;
+  }, [clinicDoctors]);
+
   const doctorSpecialtyMap = useMemo(() => {
     const map = new Map<string, string>();
     if (currentDoctorName?.trim() && currentDoctorSpecialty?.trim()) {
       map.set(normalizeFilterKey(currentDoctorName), currentDoctorSpecialty.trim());
     }
-    for (const member of clinicDoctors) {
+    for (const member of doctorMembersOnly) {
       if (member.name?.trim() && member.specialty?.trim()) {
         map.set(normalizeFilterKey(member.name), member.specialty.trim());
       }
     }
     return map;
-  }, [clinicDoctors, currentDoctorName, currentDoctorSpecialty]);
+  }, [doctorMembersOnly, currentDoctorName, currentDoctorSpecialty]);
 
   const getBookingDoctorMeta = useMemo(() => {
     return (booking: PatientBooking) => {
@@ -327,7 +343,7 @@ export function BookingsManager({
     };
 
     if (currentDoctorSpecialty?.trim()) addLabel(currentDoctorSpecialty);
-    for (const member of clinicDoctors) addLabel(member.specialty);
+    for (const member of doctorMembersOnly) addLabel(member.specialty);
     for (const b of bookings) {
       addLabel(getBookingDoctorMeta(b).specialtyLabel);
     }
@@ -355,7 +371,7 @@ export function BookingsManager({
     return { items, totalCount: totalMatchingDoctor };
   }, [
     bookings,
-    clinicDoctors,
+    doctorMembersOnly,
     currentDoctorSpecialty,
     getBookingDoctorMeta,
     scheduleDisplay,
@@ -369,6 +385,7 @@ export function BookingsManager({
       const cleanName = rawName?.trim();
       if (!cleanName) return;
       const key = normalizeFilterKey(cleanName);
+      if (nonDoctorKeys.has(key)) return;
       const cleanSpec = rawSpecialty?.trim() || doctorSpecialtyMap.get(key) || '';
       const existing = infoByKey.get(key);
       if (!existing) {
@@ -387,7 +404,7 @@ export function BookingsManager({
     };
 
     if (currentDoctorName?.trim()) addDoctor(currentDoctorName, currentDoctorSpecialty);
-    for (const member of clinicDoctors) addDoctor(member.name, member.specialty);
+    for (const member of doctorMembersOnly) addDoctor(member.name, member.specialty);
     for (const b of bookings) {
       const meta = getBookingDoctorMeta(b);
       if (meta.doctorLabel !== 'غير محدد') {
@@ -423,7 +440,8 @@ export function BookingsManager({
     return { items, totalCount: totalMatchingSpecialty };
   }, [
     bookings,
-    clinicDoctors,
+    doctorMembersOnly,
+    nonDoctorKeys,
     currentDoctorName,
     currentDoctorSpecialty,
     doctorSpecialtyMap,

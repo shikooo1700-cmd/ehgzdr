@@ -1287,7 +1287,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['date', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['date', 'timeSlot', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['patientNationalId', 'updatedAt']) ||
-            (canClinicEditPayments(existing().ownerId) && incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'treatmentCost', 'updatedAt'])) ||
+            (canClinicEditPayments(existing().ownerId) && incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'treatmentCost', 'procedure', 'doctorName', 'updatedAt'])) ||
             (canClinicManageClinicalRecords(existing().ownerId) && incoming().diff(existing()).affectedKeys().hasOnly(['treatmentSite', 'treatmentTeeth', 'treatmentColor', 'updatedAt'])) ||
             (canClinicManageClinicalRecords(existing().ownerId) && incoming().diff(existing()).affectedKeys().hasOnly(['xrayImages', 'updatedAt'])) ||
             (canClinicManageClinicalRecords(existing().ownerId) && incoming().diff(existing()).affectedKeys().hasOnly(['specialty', 'updatedAt'])) ||

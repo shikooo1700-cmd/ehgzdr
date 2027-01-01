@@ -2,7 +2,8 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import { Check, Eraser, MapPin, Palette, Scan, X } from 'lucide-react';
 
 export const TREATMENT_SITE_COLORS = [
-  { hex: '#dc2626', label: 'أحمر · عصب / جراحة' },
+  { hex: '#dc2626', label: 'أحمر · جراحة' },
+  { hex: '#7c3aed', label: 'بنفسجي · علاج عصب' },
   { hex: '#0284c7', label: 'أزرق سماوي · حشو / علاج' },
   { hex: '#eab308', label: 'أصفر · تاج / تركيبة' },
   { hex: '#2563eb', label: 'أزرق · زراعة' },
@@ -451,6 +452,7 @@ interface DentalChartCanvas2DProps {
   dentition: 'permanent' | 'primary';
   selectedTeeth: number[];
   selectedColor?: string;
+  preferMetaColor?: boolean;
   inspectedFdi?: number | null;
   toothMetaByFdi?: Record<number, ToothChartMeta>;
   onToothClick: (fdi: number) => void;
@@ -462,6 +464,7 @@ export function DentalChartCanvas2D({
   dentition,
   selectedTeeth,
   selectedColor = DEFAULT_TREATMENT_COLOR,
+  preferMetaColor = false,
   inspectedFdi = null,
   toothMetaByFdi,
   onToothClick,
@@ -617,7 +620,7 @@ export function DentalChartCanvas2D({
             const isHovered = hoveredFdi === def.fdi;
 
             const activeColor = isSelected
-              ? selectedColor
+              ? (preferMetaColor && meta?.color) || selectedColor
               : hasTreatments
                 ? meta?.color || DEFAULT_TREATMENT_COLOR
                 : undefined;

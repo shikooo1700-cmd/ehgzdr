@@ -101,7 +101,8 @@ export function PatientPrintModal({
     return [...list].sort((a, b) => {
       const dateCmp = (b.date || '').localeCompare(a.date || '');
       if (dateCmp !== 0) return dateCmp;
-      return a.toothFdi - b.toothFdi;
+      if (a.toothFdi !== b.toothFdi) return a.toothFdi - b.toothFdi;
+      return (b.sessionNumber ?? 0) - (a.sessionNumber ?? 0);
     });
   }, [target]);
 
@@ -154,7 +155,7 @@ export function PatientPrintModal({
       lines.push('سجل علاج الأسنان:');
       for (const rec of sortedToothTreatments) {
         lines.push(
-          `- سن #${rec.toothFdi}: ${rec.procedure}${rec.date ? ` (${rec.date})` : ''}${rec.notes ? ` — ${rec.notes}` : ''}`
+          `- سن #${rec.toothFdi}: ${rec.procedure}${rec.sessionNumber ? ` (جلسة ${rec.sessionNumber})` : ''}${rec.date ? ` (${rec.date})` : ''}${rec.notes ? ` — ${rec.notes}` : ''}`
         );
       }
     }
@@ -384,7 +385,14 @@ export function PatientPrintModal({
                     <td className="px-3 py-2 font-mono font-bold tabular-nums text-blue-900">
                       #{rec.toothFdi}
                     </td>
-                    <td className="px-3 py-2 font-semibold text-slate-900">{rec.procedure}</td>
+                    <td className="px-3 py-2 font-semibold text-slate-900">
+                      <span>{rec.procedure}</span>
+                      {rec.sessionNumber ? (
+                        <span className="mr-2 inline-block rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-blue-800">
+                          جلسة {rec.sessionNumber}
+                        </span>
+                      ) : null}
+                    </td>
                     <td className="px-3 py-2 font-mono text-[11px] tabular-nums text-slate-600">
                       {rec.date || '—'}
                     </td>

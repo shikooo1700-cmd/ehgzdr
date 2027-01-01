@@ -176,6 +176,7 @@ export interface ToothTreatmentRecord {
   procedure: string;
   doctorName: string;
   date: string;
+  sessionNumber?: number;
   color?: string;
   notes?: string;
   updatedAt?: string;

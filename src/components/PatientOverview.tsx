@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Contrast,
   CreditCard,
+  Download,
   FilePlus2,
   FolderOpen,
   History,
@@ -17,6 +18,7 @@ import {
   Printer,
   Scan,
   Search,
+  SlidersHorizontal,
   Stethoscope,
   Trash2,
   User,
@@ -31,6 +33,7 @@ import {
   type PatientPrintTarget,
   type PrintDocumentMode,
 } from './PatientPrintModal.tsx';
+import { PatientsExportModal } from './PatientsExportModal.tsx';
 import { resolveXrayUrl } from '../assets/media.ts';
 import {
   XRAY_ASSET_PREFIX,
@@ -46,6 +49,7 @@ import {
   sanitizeDecimalInput,
   sanitizeIntegerInput,
 } from '../utils/numericInput.ts';
+import { normalizeInvitedClinicStaffRole } from '../utils/clinicPermissions.ts';
 import type {
   BloodType,
   BookingStatus,
@@ -297,7 +301,7 @@ interface PatientOverviewProps {
   onUpdateBookingStatus: (id: string, status: BookingStatus) => Promise<void>;
   onUpdateBookingPayment: (
     id: string,
-    payload: { paidAmount: number; treatmentCost?: number }
+    payload: { paidAmount: number; treatmentCost?: number; procedure?: string; doctorName?: string }
   ) => Promise<void>;
   onUpdateBookingTreatmentSite: (
     id: string,
@@ -314,6 +318,155 @@ interface PatientOverviewProps {
   onOpenWhatsAppReminder: (booking: PatientBooking, isConfirmation?: boolean) => void;
   canEditPayments?: boolean;
   canEditClinicalRecords?: boolean;
+}
+
+const DENTAL_PROCEDURE_SUGGESTIONS = [
+  'علاج عصب (جذور)',
+  'حشو كومبوزيت',
+  'حشو عادي',
+  'تاج / تركيبة',
+  'خلع',
+  'زراعة',
+  'تنظيف وتلميع',
+  'تقويم أسنان',
+  'فحص وتشخيص',
+];
+
+function parseProcedureWithSession(raw: string): {
+  treatmentType: string;
+  sessionNumber: string;
+} {
+  const clean = (raw || '').trim();
+  const dashMatch = clean.match(/^(.*?)\s*[—–-]\s*جلسة\s*(\d{1,2})\s*$/);
+  if (dashMatch) {
+    return {
+      treatmentType: dashMatch[1].trim(),
+      sessionNumber: dashMatch[2].trim(),
+    };
+  }
+  const parenMatch = clean.match(/^(.*?)\s*\(\s*جلسة\s*(\d{1,2})\s*\)\s*$/);
+  if (parenMatch) {
+    return {
+      treatmentType: parenMatch[1].trim(),
+      sessionNumber: parenMatch[2].trim(),
+    };
+  }
+  return { treatmentType: clean, sessionNumber: '' };
+}
+
+function formatProcedureWithSession(treatmentType: string, sessionRaw: string): string {
+  const cleanType = treatmentType.trim();
+  const cleanSession = sessionRaw.trim();
+  if (!cleanType) return '';
+  if (!cleanSession) return cleanType.slice(0, 200);
+  const suffix = ` — جلسة ${cleanSession}`;
+  return `${cleanType.slice(0, Math.max(1, 200 - suffix.length))}${suffix}`;
+}
+
+function normalizeSearchDigits(raw?: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/\D/g, '');
+}
+
+function resolvePatientLastVisitDate(p: PatientRecordSummary): string {
+  const candidates: string[] = [];
+  if (p.lastPreviousVisitDate && /^\d{4}-\d{2}-\d{2}$/.test(p.lastPreviousVisitDate)) {
+    candidates.push(p.lastPreviousVisitDate);
+  }
+  for (const file of p.specialtyFiles) {
+    if (file.lastVisitDate && /^\d{4}-\d{2}-\d{2}$/.test(file.lastVisitDate)) {
+      candidates.push(file.lastVisitDate);
+    }
+  }
+  if (candidates.length === 0) return '';
+  candidates.sort();
+  return candidates[candidates.length - 1];
+}
+
+function buildBookingToothTreatmentId(bookingId: string, fdi: number): string {
+  const suffix = `-${fdi}`;
+  const maxPrefixLen = 64 - suffix.length;
+  return `tt-bk-${bookingId}`.slice(0, maxPrefixLen) + suffix;
+}
+
+function isBookingToothTreatmentPrefix(recordId: string, bookingId: string): boolean {
+  const rawPrefix = `tt-bk-${bookingId}`.slice(0, 56);
+  return recordId.startsWith(`${rawPrefix}-`);
+}
+
+function syncBookingToDentalTreatments(
+  existing: ToothTreatmentRecord[] | undefined,
+  params: {
+    bookingId: string;
+    teeth: number[];
+    procedure: string;
+    sessionNumber?: number;
+    doctorName: string;
+    date: string;
+    color?: string;
+  }
+): ToothTreatmentRecord[] {
+  const baseList = Array.isArray(existing) ? existing : [];
+  const nextTeethSet = new Set(params.teeth);
+  const nowIso = new Date().toISOString();
+  const cleanProc = params.procedure.trim().slice(0, 200);
+  const cleanDoc = params.doctorName.trim().slice(0, 140) || 'طبيب العيادة';
+  const cleanDate = params.date.trim().slice(0, 20) || new Date().toISOString().slice(0, 10);
+  const validSession =
+    params.sessionNumber &&
+    Number.isInteger(params.sessionNumber) &&
+    params.sessionNumber >= 1 &&
+    params.sessionNumber <= 99
+      ? params.sessionNumber
+      : undefined;
+
+  const updatedIds = new Set<string>();
+  const kept: ToothTreatmentRecord[] = [];
+  for (const rec of baseList) {
+    if (isBookingToothTreatmentPrefix(rec.id, params.bookingId)) {
+      if (!nextTeethSet.has(rec.toothFdi)) {
+        continue;
+      }
+      updatedIds.add(rec.id);
+      if (cleanProc) {
+        kept.push({
+          ...rec,
+          procedure: cleanProc,
+          doctorName: cleanDoc,
+          date: cleanDate,
+          sessionNumber: validSession,
+          color: params.color || rec.color,
+          updatedAt: nowIso,
+        });
+      } else {
+        kept.push(rec);
+      }
+    } else {
+      kept.push(rec);
+    }
+  }
+
+  const additions: ToothTreatmentRecord[] = [];
+  if (cleanProc) {
+    for (const fdi of params.teeth) {
+      const id = buildBookingToothTreatmentId(params.bookingId, fdi);
+      if (updatedIds.has(id)) continue;
+      additions.push({
+        id,
+        toothFdi: fdi,
+        procedure: cleanProc,
+        doctorName: cleanDoc,
+        date: cleanDate,
+        sessionNumber: validSession,
+        color: params.color,
+        updatedAt: nowIso,
+      });
+    }
+  }
+
+  return [...additions, ...kept].slice(0, 100);
 }
 
 function formatEgp(value: number): string {
@@ -460,11 +613,17 @@ export function PatientOverview({
 }: PatientOverviewProps) {
   const { todayIso } = useCurrentDateIso();
   const [localSearch, setLocalSearch] = useState('');
+  const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(false);
+  const [filterPhone, setFilterPhone] = useState('');
+  const [filterNationalId, setFilterNationalId] = useState('');
+  const [filterLastVisitFrom, setFilterLastVisitFrom] = useState('');
+  const [filterLastVisitTo, setFilterLastVisitTo] = useState('');
   const [printModalState, setPrintModalState] = useState<{
     open: boolean;
     mode: PrintDocumentMode;
     target: PatientPrintTarget | null;
   }>({ open: false, mode: 'prescription', target: null });
+  const [exportModalOpen, setExportModalOpen] = useState(false);
   const [listFilter, setListFilter] = useState<'all' | 'repeat' | 'upcoming' | 'balance'>('all');
   const [visitHistoryFilter, setVisitHistoryFilter] = useState<'all' | 'completed' | 'cancelled'>(
     'all'
@@ -541,6 +700,10 @@ export function PatientOverview({
   const [editingPaymentId, setEditingPaymentId] = useState<string | null>(null);
   const [paymentInput, setPaymentInput] = useState('');
   const [costInput, setCostInput] = useState('');
+  const [procedureInput, setProcedureInput] = useState('');
+  const [procedureSessionInput, setProcedureSessionInput] = useState('');
+  const [paymentDoctorInput, setPaymentDoctorInput] = useState('');
+  const [paymentEditError, setPaymentEditError] = useState('');
   const [savingPayment, setSavingPayment] = useState(false);
 
   const [editingNationalId, setEditingNationalId] = useState(false);
@@ -555,6 +718,7 @@ export function PatientOverview({
   const [ttProcedure, setTtProcedure] = useState('');
   const [ttDoctorName, setTtDoctorName] = useState('');
   const [ttDate, setTtDate] = useState('');
+  const [ttSessionNumber, setTtSessionNumber] = useState('');
   const [ttColor, setTtColor] = useState<string>(DEFAULT_TREATMENT_COLOR);
   const [ttNotes, setTtNotes] = useState('');
   const [savingToothTreatment, setSavingToothTreatment] = useState(false);
@@ -625,6 +789,7 @@ export function PatientOverview({
       );
     }
     for (const member of clinicDoctors) {
+      if (normalizeInvitedClinicStaffRole(member.staffRole) !== 'doctor') continue;
       add(member.specialty ? `${member.name} — ${member.specialty}` : member.name);
     }
     return list;
@@ -775,9 +940,19 @@ export function PatientOverview({
 
   const effectiveSearch = normalizeArabicSearch(localSearch || searchQuery);
   const hasSearchQuery = effectiveSearch.length > 0;
+  const phoneFilterDigits = normalizeSearchDigits(filterPhone);
+  const phoneFilterText = normalizeArabicSearch(filterPhone);
+  const nationalIdFilterDigits = normalizeSearchDigits(filterNationalId);
+  const nationalIdFilterText = normalizeArabicSearch(filterNationalId);
+  const activeAdvancedFilterCount =
+    (filterPhone.trim() ? 1 : 0) +
+    (filterNationalId.trim() ? 1 : 0) +
+    (filterLastVisitFrom || filterLastVisitTo ? 1 : 0);
+  const hasAdvancedFilters = activeAdvancedFilterCount > 0;
+  const hasAnyPatientFilter = hasSearchQuery || hasAdvancedFilters;
 
   const filteredPatients = useMemo(() => {
-    if (!hasSearchQuery) {
+    if (!hasAnyPatientFilter) {
       if (selectedKey) {
         const directMatch = patientSummaries.find((p) => p.key === selectedKey);
         return directMatch ? [directMatch] : [];
@@ -788,24 +963,84 @@ export function PatientOverview({
       if (listFilter === 'repeat' && p.completedVisitsCount < 1) return false;
       if (listFilter === 'balance' && p.outstandingBalance <= 0) return false;
       if (listFilter === 'upcoming' && p.upcomingVisits.length === 0) return false;
-      const specialtiesText = p.specialtyFiles.map((f) => f.specialty).join(' ');
-      const hay = normalizeArabicSearch(
-        `${p.patientName} ${p.patientPhone} ${p.patientNationalId ?? ''} ${p.primaryDoctor} ${specialtiesText}`
-      );
-      return hay.includes(effectiveSearch);
+
+      if (hasSearchQuery) {
+        const specialtiesText = p.specialtyFiles.map((f) => f.specialty).join(' ');
+        const hay = normalizeArabicSearch(
+          `${p.patientName} ${p.patientPhone} ${p.patientNationalId ?? ''} ${p.primaryDoctor} ${specialtiesText}`
+        );
+        const searchDigits = normalizeSearchDigits(localSearch || searchQuery);
+        const phoneDigits = normalizeSearchDigits(p.patientPhone);
+        const idDigits = normalizeSearchDigits(p.patientNationalId);
+        const matchedText = hay.includes(effectiveSearch);
+        const matchedDigits =
+          searchDigits.length >= 3 &&
+          (phoneDigits.includes(searchDigits) || idDigits.includes(searchDigits));
+        if (!matchedText && !matchedDigits) return false;
+      }
+
+      if (filterPhone.trim()) {
+        const pDigits = normalizeSearchDigits(p.patientPhone);
+        const pText = normalizeArabicSearch(p.patientPhone);
+        const matchedPhone = phoneFilterDigits
+          ? pDigits.includes(phoneFilterDigits)
+          : pText.includes(phoneFilterText);
+        if (!matchedPhone) return false;
+      }
+
+      if (filterNationalId.trim()) {
+        const allIds = [
+          p.patientNationalId ?? '',
+          ...p.bookings.map((b) => b.patientNationalId ?? ''),
+        ];
+        const matchedId = allIds.some((idVal) => {
+          if (!idVal.trim()) return false;
+          if (nationalIdFilterDigits) {
+            return normalizeSearchDigits(idVal).includes(nationalIdFilterDigits);
+          }
+          return normalizeArabicSearch(idVal).includes(nationalIdFilterText);
+        });
+        if (!matchedId) return false;
+      }
+
+      if (filterLastVisitFrom || filterLastVisitTo) {
+        const lastDate = resolvePatientLastVisitDate(p);
+        if (!lastDate) return false;
+        if (filterLastVisitFrom && lastDate < filterLastVisitFrom) return false;
+        if (filterLastVisitTo && lastDate > filterLastVisitTo) return false;
+      }
+
+      return true;
     });
-  }, [patientSummaries, listFilter, effectiveSearch, hasSearchQuery, selectedKey]);
+  }, [
+    patientSummaries,
+    listFilter,
+    effectiveSearch,
+    hasSearchQuery,
+    hasAnyPatientFilter,
+    selectedKey,
+    localSearch,
+    searchQuery,
+    filterPhone,
+    phoneFilterDigits,
+    phoneFilterText,
+    filterNationalId,
+    nationalIdFilterDigits,
+    nationalIdFilterText,
+    filterLastVisitFrom,
+    filterLastVisitTo,
+  ]);
 
   const activePatient = useMemo(() => {
     if (selectedKey) {
       const exact = patientSummaries.find((p) => p.key === selectedKey);
-      if (exact && (!hasSearchQuery || filteredPatients.some((p) => p.key === exact.key))) {
+      if (exact && (!hasAnyPatientFilter || filteredPatients.some((p) => p.key === exact.key))) {
         return exact;
       }
     }
-    if (!hasSearchQuery) return null;
+    if (!hasAnyPatientFilter) return null;
     return filteredPatients[0] || null;
-  }, [selectedKey, patientSummaries, filteredPatients, hasSearchQuery]);
+  }, [selectedKey, patientSummaries, filteredPatients, hasAnyPatientFilter]);
 
   const activeSpecialtyFile = useMemo(() => {
     if (!activePatient || !activeFileTab.startsWith('spec:')) return null;
@@ -960,19 +1195,6 @@ export function PatientOverview({
     });
   }, [activePatient, visitSpecialtyFilter, clinicDoctors, currentDoctorSpecialty]);
 
-  const filteredFinancialBookings = useMemo(() => {
-    if (!activePatient) return [];
-    if (visitSpecialtyFilter === 'all') return activePatient.bookings;
-    return activePatient.bookings.filter((visit) => {
-      const label =
-        extractBookingSpecialty(visit, clinicDoctors, currentDoctorSpecialty) ||
-        'غير محدد التخصص';
-      const normKey =
-        label === 'غير محدد التخصص' ? '__unspecified__' : normalizeArabicSearch(label);
-      return normKey === visitSpecialtyFilter;
-    });
-  }, [activePatient, visitSpecialtyFilter, clinicDoctors, currentDoctorSpecialty]);
-
   const visitSpecialtyCountByNorm = useMemo(() => {
     const map = new Map<string, number>();
     if (!activePatient) return map;
@@ -1031,9 +1253,13 @@ export function PatientOverview({
         allRecords.push(rec);
       }
     }
-    allRecords.sort((a, b) =>
-      `${b.date} ${b.updatedAt || ''}`.localeCompare(`${a.date} ${a.updatedAt || ''}`)
-    );
+    allRecords.sort((a, b) => {
+      const dateDiff = b.date.localeCompare(a.date);
+      if (dateDiff !== 0) return dateDiff;
+      const sessionDiff = (b.sessionNumber ?? 0) - (a.sessionNumber ?? 0);
+      if (sessionDiff !== 0) return sessionDiff;
+      return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+    });
     for (const rec of allRecords) {
       const list = map.get(rec.toothFdi);
       if (list) {
@@ -1062,6 +1288,10 @@ export function PatientOverview({
         (!latestVisit || latestTreatment.date >= latestVisit.date);
       const latest = useTreatmentAsLatest ? latestTreatment : latestVisit;
       if (!latest) continue;
+      const syncedIds = new Set(treatments.map((t) => t.id));
+      const unsyncedVisitsCount = visits.filter(
+        (v) => !syncedIds.has(buildBookingToothTreatmentId(v.id, fdi))
+      ).length;
       meta[fdi] = {
         color:
           (useTreatmentAsLatest
@@ -1070,7 +1300,7 @@ export function PatientOverview({
           latestTreatment?.color ||
           latestVisit?.treatmentColor ||
           DEFAULT_TREATMENT_COLOR,
-        visitsCount: treatments.length + visits.length,
+        visitsCount: treatments.length + unsyncedVisitsCount,
         xrayCount,
         latestDoctor: useTreatmentAsLatest
           ? latestTreatment?.doctorName
@@ -1078,6 +1308,12 @@ export function PatientOverview({
         latestDate: useTreatmentAsLatest ? latestTreatment?.date : latestVisit?.date,
         latestProcedure: useTreatmentAsLatest
           ? latestTreatment?.procedure
+            ? `${latestTreatment.procedure}${
+                latestTreatment.sessionNumber
+                  ? ` (جلسة ${latestTreatment.sessionNumber})`
+                  : ''
+              }`
+            : undefined
           : latestVisit?.procedure,
       };
     }
@@ -1436,25 +1672,131 @@ export function PatientOverview({
     if (!canEditPayments) return;
     const cost = inferBookingCost(booking);
     const paid = inferBookingPaid(booking, cost);
+    const parsedProc = parseProcedureWithSession(booking.procedure);
     setEditingPaymentId(booking.id);
     setCostInput(String(cost));
     setPaymentInput(String(paid));
+    setProcedureInput(parsedProc.treatmentType);
+    setProcedureSessionInput(parsedProc.sessionNumber);
+    setPaymentDoctorInput(booking.doctorName || '');
+    setPaymentEditError('');
   }
 
   async function savePaymentEdit(booking: PatientBooking) {
     if (!canEditPayments) return;
+    const cleanType = procedureInput.trim();
+    if (!cleanType) {
+      setPaymentEditError('يُرجى كتابة نوع العلاج أو الإجراء.');
+      return;
+    }
+    const cleanDoctor = paymentDoctorInput.trim().slice(0, 140);
+    if (!cleanDoctor) {
+      setPaymentEditError('يُرجى كتابة اسم الطبيب المعالج.');
+      return;
+    }
+    const rawSession = procedureSessionInput.trim();
+    let validSession = '';
+    let validSessionNum: number | undefined;
+    if (rawSession !== '') {
+      const parsedSession = Number(rawSession);
+      if (!Number.isInteger(parsedSession) || parsedSession < 1 || parsedSession > 99) {
+        setPaymentEditError('رقم الجلسة يجب أن يكون رقماً صحيحاً بين 1 و 99.');
+        return;
+      }
+      validSession = String(parsedSession);
+      validSessionNum = parsedSession;
+    }
+    const isRowDental = isDentalVisit(booking);
+    const nextProcedure = isRowDental
+      ? formatProcedureWithSession(cleanType, validSession)
+      : cleanType.slice(0, 200);
     const parsedCost = Math.max(0, parseNumericValue(costInput) ?? 0);
     const parsedPaid = Math.max(0, Math.min(parsedCost, parseNumericValue(paymentInput) ?? 0));
+    setPaymentEditError('');
     setSavingPayment(true);
     try {
       await onUpdateBookingPayment(booking.id, {
         treatmentCost: parsedCost,
         paidAmount: parsedPaid,
+        ...(nextProcedure !== booking.procedure ? { procedure: nextProcedure } : {}),
+        ...(cleanDoctor !== booking.doctorName ? { doctorName: cleanDoctor } : {}),
       });
       setEditingPaymentId(null);
-    } finally {
+    } catch (err) {
+      setPaymentEditError(err instanceof Error ? err.message : 'تعذر حفظ التعديلات.');
       setSavingPayment(false);
+      return;
     }
+
+    if (isRowDental && onSavePatientSpecialtyFile && activePatient) {
+      const visitTeeth = resolveBookingTeeth(booking.treatmentSite, booking.treatmentTeeth);
+      if (visitTeeth.length > 0) {
+        const visitSpecNorm = normalizeArabicSearch(
+          extractBookingSpecialty(booking, clinicDoctors, currentDoctorSpecialty) || ''
+        );
+        const targetFile =
+          activePatient.specialtyFiles.find(
+            (f) =>
+              isDentalSpecialty(f.specialty) &&
+              visitSpecNorm &&
+              normalizeArabicSearch(f.specialty) === visitSpecNorm
+          ) || activePatient.specialtyFiles.find((f) => isDentalSpecialty(f.specialty));
+        if (targetFile) {
+          const existingTeeth = resolveBookingTeeth(
+            targetFile.treatmentSite,
+            targetFile.treatmentTeeth
+          );
+          const mergedTeeth = Array.from(new Set([...existingTeeth, ...visitTeeth]))
+            .sort((a, b) => a - b)
+            .slice(0, 32);
+          const mergedSite = formatTeethToArabicSite(mergedTeeth);
+          const nextTreatments = syncBookingToDentalTreatments(targetFile.toothTreatments, {
+            bookingId: booking.id,
+            teeth: visitTeeth,
+            procedure: cleanType,
+            sessionNumber: validSessionNum,
+            doctorName: cleanDoctor,
+            date: booking.date,
+            color: booking.treatmentColor || targetFile.treatmentColor || DEFAULT_TREATMENT_COLOR,
+          });
+          const nextLastVisit =
+            !targetFile.lastVisitDate || booking.date >= targetFile.lastVisitDate
+              ? booking.date
+              : targetFile.lastVisitDate;
+          try {
+            await onSavePatientSpecialtyFile({
+              id: targetFile.id,
+              patientKey: targetFile.patientKey,
+              patientName: targetFile.patientName,
+              patientPhone: targetFile.patientPhone,
+              specialty: targetFile.specialty,
+              fileCode: targetFile.fileCode,
+              attendingDoctor: targetFile.attendingDoctor,
+              chiefComplaint: targetFile.chiefComplaint,
+              specialtyMetrics: targetFile.specialtyMetrics,
+              diagnosis: targetFile.diagnosis,
+              treatmentPlan: targetFile.treatmentPlan,
+              prescriptions: targetFile.prescriptions,
+              clinicalNotes: targetFile.clinicalNotes,
+              treatmentSite: mergedSite,
+              treatmentTeeth: mergedTeeth,
+              treatmentColor: targetFile.treatmentColor || booking.treatmentColor,
+              toothTreatments: nextTreatments,
+              lastVisitDate: nextLastVisit,
+              status: targetFile.status,
+            });
+            setSpecialtyNotice(
+              'تم حفظ البيانات وربط الإجراء ورقم الجلسة بموضع العلاج في ملف الأسنان.'
+            );
+          } catch {
+            setPaymentEditError(
+              'تم حفظ التعديلات في الحساب المالي، لكن تعذر تحديث سجل السن في ملف التخصص تلقائياً.'
+            );
+          }
+        }
+      }
+    }
+    setSavingPayment(false);
   }
 
   async function settleFullBooking(booking: PatientBooking) {
@@ -1805,308 +2147,492 @@ export function PatientOverview({
         : visits.some((visit) => isDentalVisit(visit));
 
     return (
-      <div className="overflow-x-auto">
-        <table className="w-full text-right text-xs">
-          <thead className="border-b border-slate-200/80 bg-slate-50/70 font-semibold text-slate-600">
-            <tr>
-              <th className="px-4 py-3 whitespace-nowrap">الزيارة</th>
-              <th className="px-4 py-3 whitespace-nowrap">التاريخ والوقت</th>
-              <th className="px-4 py-3 whitespace-nowrap">الإجراء والتخصص</th>
-              {showTreatmentSiteColumn && (
-                <th className="px-4 py-3 whitespace-nowrap">موضع العلاج</th>
-              )}
-              <th className="px-4 py-3 whitespace-nowrap">الطبيب والعيادة</th>
-              <th className="px-4 py-3 whitespace-nowrap">صور الأشعة</th>
-              <th className="px-4 py-3 whitespace-nowrap">الحالة</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {visits.map((visit) => {
-              const visitNumber = activePatient?.visitSequenceById.get(visit.id);
-              const weekday = getArabicWeekday(visit.date);
-              const xrays = visit.xrayImages ?? [];
-              const isUploading = uploadingBookingId === visit.id;
-              const canUpload = canEditClinicalRecords && visit.status !== 'ملغي' && xrays.length < 10;
-              const canEditSite = canEditClinicalRecords && visit.status !== 'ملغي';
-              const isRowDental = options?.forceDental
-                ? true
-                : options?.forceNonDental
-                  ? false
-                  : isDentalVisit(visit);
-              const resolvedTeeth = resolveBookingTeeth(visit.treatmentSite, visit.treatmentTeeth);
-              const siteColor = visit.treatmentColor || DEFAULT_TREATMENT_COLOR;
-              const isUpcoming = visit.date > todayIso;
-              const resolvedSpec = resolveVisitSpecialtyLabel(visit);
-              const isUpdatingSpec = updatingVisitSpecialtyId === visit.id;
+      <div className="space-y-2">
+        {paymentEditError && (
+          <div className="mx-4 mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+            {paymentEditError}
+          </div>
+        )}
+        <div className="overflow-x-auto">
+          <table className="w-full text-right text-xs">
+            <thead className="border-b border-slate-200/80 bg-slate-50/70 font-semibold text-slate-600">
+              <tr>
+                <th className="px-3.5 py-3 whitespace-nowrap">الزيارة</th>
+                <th className="px-3.5 py-3 whitespace-nowrap">التاريخ والوقت</th>
+                <th className="px-3.5 py-3 whitespace-nowrap">الإجراء والتخصص</th>
+                {showTreatmentSiteColumn && (
+                  <th className="px-3.5 py-3 whitespace-nowrap">موضع العلاج</th>
+                )}
+                <th className="px-3.5 py-3 whitespace-nowrap">الطبيب والعيادة</th>
+                <th className="px-3.5 py-3 whitespace-nowrap">صور الأشعة</th>
+                <th className="px-3.5 py-3 whitespace-nowrap">الحساب المالي</th>
+                <th className="px-3.5 py-3 whitespace-nowrap">الحالة والإجراء</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {visits.map((visit) => {
+                const visitNumber = activePatient?.visitSequenceById.get(visit.id);
+                const weekday = getArabicWeekday(visit.date);
+                const xrays = visit.xrayImages ?? [];
+                const isUploading = uploadingBookingId === visit.id;
+                const canUpload = canEditClinicalRecords && visit.status !== 'ملغي' && xrays.length < 10;
+                const canEditSite = canEditClinicalRecords && visit.status !== 'ملغي';
+                const isRowDental = options?.forceDental
+                  ? true
+                  : options?.forceNonDental
+                    ? false
+                    : isDentalVisit(visit);
+                const resolvedTeeth = resolveBookingTeeth(visit.treatmentSite, visit.treatmentTeeth);
+                const siteColor = visit.treatmentColor || DEFAULT_TREATMENT_COLOR;
+                const isUpcoming = visit.date > todayIso;
+                const resolvedSpec = resolveVisitSpecialtyLabel(visit);
+                const isUpdatingSpec = updatingVisitSpecialtyId === visit.id;
+                const isEditing = editingPaymentId === visit.id;
+                const cost = inferBookingCost(visit);
+                const paid = Math.min(cost, inferBookingPaid(visit, cost));
+                const remaining = visit.status === 'ملغي' ? 0 : Math.max(0, cost - paid);
 
-              return (
-                <tr key={visit.id} className="transition-colors hover:bg-slate-50/70">
-                  <td className="px-4 py-3.5 align-top font-mono font-bold tabular-nums text-blue-800 whitespace-nowrap">
-                    {visitNumber ? `#${visitNumber}` : isUpcoming ? 'قادمة' : '—'}
-                  </td>
-                  <td className="px-4 py-3.5 align-top whitespace-nowrap">
-                    <div className="font-mono font-semibold tabular-nums text-slate-900">
-                      {visit.date}
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-slate-500">
-                      {weekday ? `${weekday} · ` : ''}
-                      <span className="font-mono tabular-nums">{visit.timeSlot}</span>
-                    </div>
-                  </td>
-                  <td className="px-4 py-3.5 align-top">
-                    <div className="font-semibold text-slate-900">{visit.procedure}</div>
-                    <div className="mt-0.5 text-[11px] text-slate-500">
-                      {visit.visitType || 'كشف'} · {visit.source}
-                    </div>
-                    {onUpdateBookingSpecialty && visit.status !== 'ملغي' ? (
-                      <div className="mt-1.5 flex items-center gap-1.5">
-                        <span className="text-[11px] text-slate-500">التخصص:</span>
-                        <select
-                          value={
-                            visit.specialty?.trim() ||
-                            (resolvedSpec !== 'غير محدد التخصص' ? resolvedSpec : '')
-                          }
-                          disabled={isUpdatingSpec}
-                          onChange={(e) =>
-                            void handleChangeVisitSpecialty(visit.id, e.target.value)
-                          }
-                          aria-label={`تحديد التخصص الطبي لزيارة ${visit.date}`}
-                          className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-blue-800 outline-none focus:border-blue-600 disabled:opacity-60"
-                        >
-                          <option value="">غير محدد</option>
-                          {specialtySelectChoices.map((spec) => (
-                            <option key={spec} value={spec}>
-                              {spec}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    ) : (
-                      <div className="mt-0.5 text-[11px] font-medium text-blue-800">
-                        التخصص: {resolvedSpec}
-                      </div>
-                    )}
-                    {visit.notes && (
-                      <p className="mt-1 text-[11px] leading-relaxed text-slate-600">{visit.notes}</p>
-                    )}
-                  </td>
-                  {showTreatmentSiteColumn && (
-                    <td className="px-4 py-4 align-top">
-                      {isRowDental ? (
-                        <div className="flex min-w-[138px] flex-col gap-1.5">
-                          <button
-                            type="button"
-                            disabled={!canEditSite}
-                            onClick={() => canEditSite && setChartModalVisitId(visit.id)}
-                            title={
-                              canEditSite
-                                ? 'اضغط لتحديد موضع العلاج على المخطط'
-                                : !canEditClinicalRecords
-                                  ? 'تعديل موضع العلاج متاح لمدير العيادة والطبيب فقط'
-                                  : 'زيارة ملغاة'
-                            }
-                            className={`group flex w-fit flex-col items-start gap-1 rounded-xl border border-transparent p-0.5 text-right transition-colors ${
-                              canEditSite
-                                ? 'cursor-pointer hover:border-blue-300 hover:bg-blue-50/40'
-                                : 'cursor-default opacity-70'
-                            }`}
-                          >
-                            <DentalSketchMini teeth={resolvedTeeth} color={siteColor} />
-                            <div className="flex w-full items-center justify-between gap-1.5 px-1">
-                              <span className="flex min-w-0 items-center gap-1.5">
-                                <span
-                                  className="h-2.5 w-2.5 shrink-0 rounded-full border border-slate-300"
-                                  style={{
-                                    backgroundColor:
-                                      resolvedTeeth.length > 0 ? siteColor : '#e2e8f0',
-                                  }}
-                                  aria-hidden="true"
-                                />
-                                <span
-                                  className={`truncate max-w-[115px] text-[11px] ${
-                                    visit.treatmentSite
-                                      ? 'font-medium text-slate-800'
-                                      : 'text-slate-400'
-                                  }`}
-                                >
-                                  {visit.treatmentSite || (canEditSite ? 'تحديد على المخطط' : 'غير محدد')}
-                                </span>
-                              </span>
-                              {canEditSite && (
-                                <Pencil className="h-3 w-3 shrink-0 text-slate-400 transition-colors group-hover:text-blue-700" />
-                              )}
-                            </div>
-                          </button>
-                        </div>
-                      ) : (
-                        <span className="text-[11px] text-slate-400">—</span>
-                      )}
+                return (
+                  <tr
+                    key={visit.id}
+                    className={`transition-colors ${
+                      isEditing ? 'bg-blue-50/35' : 'hover:bg-slate-50/70'
+                    }`}
+                  >
+                    <td className="px-3.5 py-3.5 align-top font-mono font-bold tabular-nums text-blue-800 whitespace-nowrap">
+                      {visitNumber ? `#${visitNumber}` : isUpcoming ? 'قادمة' : '—'}
                     </td>
-                  )}
-                  <td className="px-4 py-4 align-top whitespace-nowrap">
-                    <div className="font-medium text-slate-800">
-                      {visit.doctorName.split('—')[0].trim()}
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-slate-500">{visit.chairNumber}</div>
-                  </td>
-                  <td className="px-4 py-4 align-top">
-                    {(() => {
-                      const zoneKey = `table-${visit.id}`;
-                      const isDragActive = dragOverZoneKey === zoneKey;
-                      return (
-                        <div
-                          onDragEnter={(e) => {
-                            if (!canUpload || isUploading) return;
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setDragOverZoneKey(zoneKey);
-                          }}
-                          onDragOver={(e) => {
-                            if (!canUpload || isUploading) return;
-                            e.preventDefault();
-                            e.stopPropagation();
-                            e.dataTransfer.dropEffect = 'copy';
-                            if (dragOverZoneKey !== zoneKey) {
-                              setDragOverZoneKey(zoneKey);
+                    <td className="px-3.5 py-3.5 align-top whitespace-nowrap">
+                      <div className="font-mono font-semibold tabular-nums text-slate-900">
+                        {visit.date}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-500">
+                        {weekday ? `${weekday} · ` : ''}
+                        <span className="font-mono tabular-nums">{visit.timeSlot}</span>
+                      </div>
+                    </td>
+                    <td className="px-3.5 py-3.5 align-top">
+                      {isEditing ? (
+                        <div className="flex min-w-[210px] flex-wrap items-center gap-1.5">
+                          <input
+                            type="text"
+                            maxLength={160}
+                            list={isRowDental ? 'ledger-dental-procedures-list' : undefined}
+                            value={procedureInput}
+                            onChange={(e) => setProcedureInput(e.target.value)}
+                            placeholder={
+                              isRowDental
+                                ? 'نوع العلاج (علاج عصب، حشو...)'
+                                : 'نوع الإجراء'
                             }
-                          }}
-                          onDragLeave={(e) => {
-                            if (!canUpload) return;
-                            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                              setDragOverZoneKey((prev) => (prev === zoneKey ? null : prev));
-                            }
-                          }}
-                          onDrop={(e) => {
-                            if (!canUpload || isUploading) return;
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setDragOverZoneKey(null);
-                            if (e.dataTransfer.files?.length) {
-                              void handleXrayUpload(visit, e.dataTransfer.files);
-                            }
-                          }}
-                          className={`flex min-w-[148px] flex-wrap items-center gap-1.5 rounded-xl p-1 -m-1 transition-all ${
-                            isDragActive
-                              ? 'border-2 border-dashed border-blue-600 bg-blue-50/90 ring-2 ring-blue-600/15'
-                              : 'border-2 border-transparent'
-                          }`}
-                        >
-                          {xrays.map((img, idx) => {
-                            const isBroken = Boolean(failedImageKeys[img.id]);
-                            return (
-                              <button
-                                key={img.id}
-                                type="button"
-                                title={img.title}
-                                onClick={() =>
-                                  setLightboxState({
-                                    visitId: visit.id,
-                                    index: idx,
-                                    inverted: false,
-                                    zoomed: false,
-                                  })
-                                }
-                                className="group relative h-11 w-14 overflow-hidden rounded-lg border border-slate-300 bg-slate-950 shadow-xs transition-all hover:border-blue-600 hover:ring-2 hover:ring-blue-600/20"
-                              >
-                                {isBroken ? (
-                                  <div className="flex h-full w-full items-center justify-center bg-slate-900 text-blue-400">
-                                    <Scan className="h-4 w-4" />
-                                  </div>
-                                ) : (
-                                  <XrayImage
-                                    url={img.url}
-                                    alt={img.title}
-                                    onError={() =>
-                                      setFailedImageKeys((prev) => ({
-                                        ...prev,
-                                        [img.id]: true,
-                                      }))
-                                    }
-                                    className="h-full w-full object-cover opacity-90 transition-transform duration-150 group-hover:scale-105 group-hover:opacity-100"
-                                  />
-                                )}
-                                <span className="sr-only">{img.title}</span>
-                              </button>
-                            );
-                          })}
-
-                          {canUpload ? (
-                            <label
-                              title="اضغط لاختيار الصور أو اسحبها وأفلتها هنا"
-                              className={`inline-flex h-11 cursor-pointer items-center gap-1 rounded-lg border border-dashed px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                                isDragActive
-                                  ? 'border-blue-600 bg-white text-blue-800'
-                                  : 'border-slate-300 bg-slate-50/80 text-slate-700 hover:border-blue-600 hover:bg-blue-50/70 hover:text-blue-800'
-                              } ${isUploading ? 'pointer-events-none opacity-60' : ''}`}
-                            >
-                              <ImagePlus className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                              <span>
-                                {isUploading
-                                  ? uploadProgressText
-                                    ? `رفع ${uploadProgressText}...`
-                                    : 'جاري الرفع...'
-                                  : isDragActive
-                                    ? 'أفلت هنا'
-                                    : xrays.length === 0
-                                      ? 'رفع أو سحب'
-                                      : 'إضافة'}
-                              </span>
-                              <input
-                                type="file"
-                                multiple
-                                accept="image/jpeg,image/png,image/webp,image/bmp,.jpg,.jpeg,.png,.webp,.bmp"
-                                disabled={isUploading}
-                                className="sr-only"
-                                onChange={(e) => {
-                                  const files = e.target.files;
-                                  if (files?.length) {
-                                    void handleXrayUpload(visit, files);
-                                  }
-                                  e.target.value = '';
-                                }}
-                              />
-                            </label>
-                          ) : (
-                            xrays.length === 0 && (
-                              <span className="text-[11px] text-slate-400">لا توجد أشعة</span>
-                            )
+                            aria-label="تعديل نوع العلاج أو الإجراء"
+                            className="min-w-[140px] flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 outline-none focus:border-blue-600"
+                          />
+                          {isRowDental && (
+                            <input
+                              type="number"
+                              min={1}
+                              max={99}
+                              step={1}
+                              inputMode="numeric"
+                              dir="ltr"
+                              value={procedureSessionInput}
+                              onChange={(e) => setProcedureSessionInput(e.target.value)}
+                              placeholder="جلسة"
+                              aria-label="رقم الجلسة"
+                              className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
+                            />
                           )}
                         </div>
-                      );
-                    })()}
-                  </td>
-                  <td className="px-4 py-3.5 align-top whitespace-nowrap">
-                    <div className="flex flex-col items-start gap-1.5">
-                      <StatusText status={visit.status} />
-                      {isUpcoming && (
-                        <select
-                          value={visit.status}
-                          onChange={(e) =>
-                            void onUpdateBookingStatus(visit.id, e.target.value as BookingStatus)
-                          }
-                          aria-label={`تغيير حالة زيارة ${visit.procedure}`}
-                          className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-700 outline-none focus:border-blue-600"
-                        >
-                          <option value="مؤكد">مؤكد</option>
-                          <option value="في الانتظار">في الانتظار</option>
-                          <option value="قيد الكشف">قيد الكشف</option>
-                          <option value="مكتمل">مكتمل</option>
-                          <option value="ملغي">ملغي</option>
-                        </select>
+                      ) : (
+                        (() => {
+                          const parsed = parseProcedureWithSession(visit.procedure);
+                          return (
+                            <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-900">
+                              <span>{parsed.treatmentType || visit.procedure}</span>
+                              {parsed.sessionNumber && (
+                                <span className="inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-blue-800 whitespace-nowrap">
+                                  جلسة {parsed.sessionNumber}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()
                       )}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                      <div className="mt-0.5 text-[11px] text-slate-500">
+                        {visit.visitType || 'كشف'} · {visit.source}
+                      </div>
+                      {onUpdateBookingSpecialty && visit.status !== 'ملغي' ? (
+                        <div className="mt-1.5 flex items-center gap-1.5">
+                          <span className="text-[11px] text-slate-500">التخصص:</span>
+                          <select
+                            value={
+                              visit.specialty?.trim() ||
+                              (resolvedSpec !== 'غير محدد التخصص' ? resolvedSpec : '')
+                            }
+                            disabled={isUpdatingSpec}
+                            onChange={(e) =>
+                              void handleChangeVisitSpecialty(visit.id, e.target.value)
+                            }
+                            aria-label={`تحديد التخصص الطبي لزيارة ${visit.date}`}
+                            className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-blue-800 outline-none focus:border-blue-600 disabled:opacity-60"
+                          >
+                            <option value="">غير محدد</option>
+                            {specialtySelectChoices.map((spec) => (
+                              <option key={spec} value={spec}>
+                                {spec}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      ) : (
+                        <div className="mt-0.5 text-[11px] font-medium text-blue-800">
+                          التخصص: {resolvedSpec}
+                        </div>
+                      )}
+                      {visit.notes && (
+                        <p className="mt-1 text-[11px] leading-relaxed text-slate-600">{visit.notes}</p>
+                      )}
+                    </td>
+                    {showTreatmentSiteColumn && (
+                      <td className="px-3.5 py-3.5 align-top">
+                        {isRowDental ? (
+                          <div className="flex min-w-[132px] flex-col gap-1.5">
+                            <button
+                              type="button"
+                              disabled={!canEditSite}
+                              onClick={() => canEditSite && setChartModalVisitId(visit.id)}
+                              title={
+                                canEditSite
+                                  ? 'اضغط لتحديد موضع العلاج على المخطط وربطه بالإجراء ورقم الجلسة'
+                                  : !canEditClinicalRecords
+                                    ? 'تعديل موضع العلاج متاح لمدير العيادة والطبيب فقط'
+                                    : 'زيارة ملغاة'
+                              }
+                              className={`group flex w-fit flex-col items-start gap-1 rounded-xl border border-transparent p-0.5 text-right transition-colors ${
+                                canEditSite
+                                  ? 'cursor-pointer hover:border-blue-300 hover:bg-blue-50/40'
+                                  : 'cursor-default opacity-70'
+                              }`}
+                            >
+                              <DentalSketchMini teeth={resolvedTeeth} color={siteColor} />
+                              <div className="flex w-full items-center justify-between gap-1.5 px-1">
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  <span
+                                    className="h-2.5 w-2.5 shrink-0 rounded-full border border-slate-300"
+                                    style={{
+                                      backgroundColor:
+                                        resolvedTeeth.length > 0 ? siteColor : '#e2e8f0',
+                                    }}
+                                    aria-hidden="true"
+                                  />
+                                  <span
+                                    className={`truncate max-w-[110px] text-[11px] ${
+                                      visit.treatmentSite
+                                        ? 'font-medium text-slate-800'
+                                        : 'text-slate-400'
+                                    }`}
+                                  >
+                                    {visit.treatmentSite || (canEditSite ? 'تحديد على المخطط' : 'غير محدد')}
+                                  </span>
+                                </span>
+                                {canEditSite && (
+                                  <Pencil className="h-3 w-3 shrink-0 text-slate-400 transition-colors group-hover:text-blue-700" />
+                                )}
+                              </div>
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">—</span>
+                        )}
+                      </td>
+                    )}
+                    <td className="px-3.5 py-3.5 align-top whitespace-nowrap">
+                      {isEditing ? (
+                        <input
+                          type="text"
+                          maxLength={140}
+                          list={doctorNameOptions.length > 0 ? 'ledger-doctors-list' : undefined}
+                          value={paymentDoctorInput}
+                          onChange={(e) => setPaymentDoctorInput(e.target.value)}
+                          placeholder="اسم الطبيب المعالج"
+                          aria-label="تعديل اسم الطبيب المعالج"
+                          className="w-36 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 outline-none focus:border-blue-600"
+                        />
+                      ) : (
+                        <div className="font-medium text-slate-800">
+                          {visit.doctorName.split('—')[0].trim() || 'غير محدد'}
+                        </div>
+                      )}
+                      <div className="mt-0.5 text-[11px] text-slate-500">{visit.chairNumber}</div>
+                    </td>
+                    <td className="px-3.5 py-3.5 align-top">
+                      {(() => {
+                        const zoneKey = `table-${visit.id}`;
+                        const isDragActive = dragOverZoneKey === zoneKey;
+                        return (
+                          <div
+                            onDragEnter={(e) => {
+                              if (!canUpload || isUploading) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setDragOverZoneKey(zoneKey);
+                            }}
+                            onDragOver={(e) => {
+                              if (!canUpload || isUploading) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              e.dataTransfer.dropEffect = 'copy';
+                              if (dragOverZoneKey !== zoneKey) {
+                                setDragOverZoneKey(zoneKey);
+                              }
+                            }}
+                            onDragLeave={(e) => {
+                              if (!canUpload) return;
+                              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                                setDragOverZoneKey((prev) => (prev === zoneKey ? null : prev));
+                              }
+                            }}
+                            onDrop={(e) => {
+                              if (!canUpload || isUploading) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setDragOverZoneKey(null);
+                              if (e.dataTransfer.files?.length) {
+                                void handleXrayUpload(visit, e.dataTransfer.files);
+                              }
+                            }}
+                            className={`flex min-w-[126px] flex-wrap items-center gap-1.5 rounded-xl p-1 -m-1 transition-all ${
+                              isDragActive
+                                ? 'border-2 border-dashed border-blue-600 bg-blue-50/90 ring-2 ring-blue-600/15'
+                                : 'border-2 border-transparent'
+                            }`}
+                          >
+                            {xrays.map((img, idx) => {
+                              const isBroken = Boolean(failedImageKeys[img.id]);
+                              return (
+                                <button
+                                  key={img.id}
+                                  type="button"
+                                  title={img.title}
+                                  onClick={() =>
+                                    setLightboxState({
+                                      visitId: visit.id,
+                                      index: idx,
+                                      inverted: false,
+                                      zoomed: false,
+                                    })
+                                  }
+                                  className="group relative h-11 w-14 overflow-hidden rounded-lg border border-slate-300 bg-slate-950 shadow-xs transition-all hover:border-blue-600 hover:ring-2 hover:ring-blue-600/20"
+                                >
+                                  {isBroken ? (
+                                    <div className="flex h-full w-full items-center justify-center bg-slate-900 text-blue-400">
+                                      <Scan className="h-4 w-4" />
+                                    </div>
+                                  ) : (
+                                    <XrayImage
+                                      url={img.url}
+                                      alt={img.title}
+                                      onError={() =>
+                                        setFailedImageKeys((prev) => ({
+                                          ...prev,
+                                          [img.id]: true,
+                                        }))
+                                      }
+                                      className="h-full w-full object-cover opacity-90 transition-transform duration-150 group-hover:scale-105 group-hover:opacity-100"
+                                    />
+                                  )}
+                                  <span className="sr-only">{img.title}</span>
+                                </button>
+                              );
+                            })}
+
+                            {canUpload ? (
+                              <label
+                                title="اضغط لاختيار الصور أو اسحبها وأفلتها هنا"
+                                className={`inline-flex h-10 cursor-pointer items-center gap-1 rounded-lg border border-dashed px-2 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                                  isDragActive
+                                    ? 'border-blue-600 bg-white text-blue-800'
+                                    : 'border-slate-300 bg-slate-50/80 text-slate-700 hover:border-blue-600 hover:bg-blue-50/70 hover:text-blue-800'
+                                } ${isUploading ? 'pointer-events-none opacity-60' : ''}`}
+                              >
+                                <ImagePlus className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                                <span>
+                                  {isUploading
+                                    ? uploadProgressText
+                                      ? `رفع ${uploadProgressText}...`
+                                      : 'جاري الرفع...'
+                                    : isDragActive
+                                      ? 'أفلت هنا'
+                                      : xrays.length === 0
+                                        ? 'رفع أشعة'
+                                        : 'إضافة'}
+                                </span>
+                                <input
+                                  type="file"
+                                  multiple
+                                  accept="image/jpeg,image/png,image/webp,image/bmp,.jpg,.jpeg,.png,.webp,.bmp"
+                                  disabled={isUploading}
+                                  className="sr-only"
+                                  onChange={(e) => {
+                                    const files = e.target.files;
+                                    if (files?.length) {
+                                      void handleXrayUpload(visit, files);
+                                    }
+                                    e.target.value = '';
+                                  }}
+                                />
+                              </label>
+                            ) : (
+                              xrays.length === 0 && (
+                                <span className="text-[11px] text-slate-400">لا توجد أشعة</span>
+                              )
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </td>
+                    <td className="px-3.5 py-3.5 align-top whitespace-nowrap">
+                      {visit.status === 'ملغي' ? (
+                        <span className="text-[11px] text-slate-400">ملغي — 0 ج.م</span>
+                      ) : isEditing ? (
+                        <div className="space-y-1.5 text-[11px]">
+                          <label className="flex items-center justify-between gap-2">
+                            <span className="text-slate-600">التكلفة:</span>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              dir="ltr"
+                              autoComplete="off"
+                              value={costInput}
+                              onChange={(e) => setCostInput(sanitizeDecimalInput(e.target.value))}
+                              aria-label="تعديل تكلفة العلاج"
+                              className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-right font-mono text-xs tabular-nums outline-none focus:border-blue-600"
+                            />
+                          </label>
+                          <label className="flex items-center justify-between gap-2">
+                            <span className="text-sky-700">المدفوع:</span>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              dir="ltr"
+                              autoComplete="off"
+                              value={paymentInput}
+                              onChange={(e) => setPaymentInput(sanitizeDecimalInput(e.target.value))}
+                              aria-label="تعديل المبلغ المدفوع"
+                              className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-right font-mono text-xs tabular-nums outline-none focus:border-blue-600"
+                            />
+                          </label>
+                        </div>
+                      ) : (
+                        <div className="space-y-0.5 text-[11px] font-mono tabular-nums">
+                          <div className="text-slate-900">
+                            <span className="font-sans text-slate-500">التكلفة: </span>
+                            <span className="font-semibold">{formatEgp(cost)}</span>
+                          </div>
+                          <div className="text-sky-700">
+                            <span className="font-sans text-slate-500">المدفوع: </span>
+                            <span className="font-semibold">{formatEgp(paid)}</span>
+                          </div>
+                          <div className={remaining > 0 ? 'font-bold text-rose-700' : 'font-semibold text-sky-700'}>
+                            <span className="font-sans text-slate-500">المتبقي: </span>
+                            <span>{formatEgp(remaining)}</span>
+                          </div>
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-3.5 py-3.5 align-top whitespace-nowrap">
+                      <div className="flex flex-col items-start gap-1.5">
+                        <StatusText status={visit.status} />
+                        {isUpcoming && (
+                          <select
+                            value={visit.status}
+                            onChange={(e) =>
+                              void onUpdateBookingStatus(visit.id, e.target.value as BookingStatus)
+                            }
+                            aria-label={`تغيير حالة زيارة ${visit.procedure}`}
+                            className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-700 outline-none focus:border-blue-600"
+                          >
+                            <option value="مؤكد">مؤكد</option>
+                            <option value="في الانتظار">في الانتظار</option>
+                            <option value="قيد الكشف">قيد الكشف</option>
+                            <option value="مكتمل">مكتمل</option>
+                            <option value="ملغي">ملغي</option>
+                          </select>
+                        )}
+                        {visit.status !== 'ملغي' && (
+                          isEditing ? (
+                            <div className="flex items-center gap-1.5 pt-0.5">
+                              <button
+                                type="button"
+                                disabled={savingPayment}
+                                onClick={() => void savePaymentEdit(visit)}
+                                className="rounded-lg bg-blue-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+                              >
+                                حفظ
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingPaymentId(null);
+                                  setPaymentEditError('');
+                                }}
+                                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-100"
+                              >
+                                إلغاء
+                              </button>
+                            </div>
+                          ) : canEditPayments ? (
+                            <div className="flex items-center gap-1.5 pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => startEditPayment(visit)}
+                                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-blue-600 hover:text-blue-800"
+                              >
+                                تعديل
+                              </button>
+                              {remaining > 0 && (
+                                <button
+                                  type="button"
+                                  disabled={savingPayment}
+                                  onClick={() => void settleFullBooking(visit)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-700 disabled:opacity-60"
+                                >
+                                  <Check className="h-3 w-3" />
+                                  <span>سداد</span>
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">عرض فقط</span>
+                          )
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
     );
   }
 
   return (
     <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+      <datalist id="ledger-dental-procedures-list">
+        {DENTAL_PROCEDURE_SUGGESTIONS.map((proc) => (
+          <option key={proc} value={proc} />
+        ))}
+      </datalist>
+      {doctorNameOptions.length > 0 && (
+        <datalist id="ledger-doctors-list">
+          {doctorNameOptions.map((docOpt) => (
+            <option key={docOpt} value={docOpt} />
+          ))}
+        </datalist>
+      )}
       {/* Patient Directory List */}
       <aside className="clinical-surface overflow-hidden rounded-2xl lg:sticky lg:top-24 lg:col-span-4 xl:col-span-3">
         <div className="space-y-3.5 border-b border-slate-200/80 p-4 sm:p-5">
@@ -2114,7 +2640,7 @@ export function PatientOverview({
             <div>
               <h2 className="font-display text-sm font-bold text-slate-900">ملفات المرضى</h2>
               <p className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-500">
-                {hasSearchQuery || selectedKey
+                {hasAnyPatientFilter || selectedKey
                   ? `${filteredPatients.length} / ${patientSummaries.length} ملف`
                   : `${patientSummaries.length} ملف مسجل`}
               </p>
@@ -2139,7 +2665,7 @@ export function PatientOverview({
               onChange={(e) => {
                 const nextValue = e.target.value;
                 setLocalSearch(nextValue);
-                if (!nextValue.trim() && !searchQuery.trim()) {
+                if (!nextValue.trim() && !searchQuery.trim() && !hasAdvancedFilters) {
                   setSelectedKey(null);
                 }
               }}
@@ -2147,15 +2673,19 @@ export function PatientOverview({
               aria-label="البحث عن مريض"
               className="w-full rounded-xl border border-slate-200/90 bg-slate-50/70 py-2.5 pr-9 pl-8 text-xs text-slate-900 outline-none transition-all focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/10"
             />
-            {(localSearch || selectedKey) && (
+            {(localSearch || selectedKey || hasAdvancedFilters) && (
               <button
                 type="button"
                 onClick={() => {
                   setLocalSearch('');
+                  setFilterPhone('');
+                  setFilterNationalId('');
+                  setFilterLastVisitFrom('');
+                  setFilterLastVisitTo('');
                   setSelectedKey(null);
                   setListFilter('all');
                 }}
-                aria-label="مسح البحث"
+                aria-label="مسح البحث والفلاتر"
                 className="absolute left-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700"
               >
                 <X className="h-3.5 w-3.5" />
@@ -2163,7 +2693,123 @@ export function PatientOverview({
             )}
           </div>
 
-          {hasSearchQuery && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setAdvancedFiltersOpen((prev) => !prev)}
+              aria-expanded={advancedFiltersOpen}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                advancedFiltersOpen || hasAdvancedFilters
+                  ? 'border-blue-300 bg-blue-50 text-blue-800'
+                  : 'border-slate-200 bg-white text-slate-600 hover:border-blue-300 hover:text-blue-800'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>فلترة متقدمة</span>
+              {activeAdvancedFilterCount > 0 && (
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-blue-700 px-1 font-mono text-[10px] font-bold text-white tabular-nums">
+                  {activeAdvancedFilterCount}
+                </span>
+              )}
+            </button>
+
+            <div className="flex items-center gap-2">
+              {hasAdvancedFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterPhone('');
+                    setFilterNationalId('');
+                    setFilterLastVisitFrom('');
+                    setFilterLastVisitTo('');
+                  }}
+                  className="text-[11px] font-semibold text-rose-700 hover:text-rose-800"
+                >
+                  مسح الفلترة
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={patientSummaries.length === 0}
+                onClick={() => {
+                  setPrintModalState((prev) => ({ ...prev, open: false }));
+                  setExportModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 transition-colors hover:border-blue-300 hover:text-blue-800 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>تصدير CSV/PDF</span>
+              </button>
+            </div>
+          </div>
+
+          {advancedFiltersOpen && (
+            <div className="space-y-2.5 rounded-xl border border-slate-200/90 bg-slate-50/80 p-3">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  رقم الهاتف
+                </label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  inputMode="tel"
+                  value={filterPhone}
+                  onChange={(e) => setFilterPhone(e.target.value)}
+                  placeholder="مثال: 01012345678"
+                  aria-label="تصفية برقم الهاتف"
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  الرقم القومي
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  inputMode="numeric"
+                  value={filterNationalId}
+                  onChange={(e) => setFilterNationalId(e.target.value)}
+                  placeholder="مثال: 29501011234567"
+                  aria-label="تصفية بالرقم القومي"
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  تاريخ الزيارة الأخيرة
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <span className="mb-0.5 block text-[10px] text-slate-500">من</span>
+                    <input
+                      type="date"
+                      value={filterLastVisitFrom}
+                      max={filterLastVisitTo || undefined}
+                      onChange={(e) => setFilterLastVisitFrom(e.target.value)}
+                      aria-label="تاريخ الزيارة الأخيرة من"
+                      className="w-full rounded-lg border border-slate-200 bg-white px-1.5 py-1.5 font-mono text-[11px] tabular-nums text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <span className="mb-0.5 block text-[10px] text-slate-500">إلى</span>
+                    <input
+                      type="date"
+                      value={filterLastVisitTo}
+                      min={filterLastVisitFrom || undefined}
+                      onChange={(e) => setFilterLastVisitTo(e.target.value)}
+                      aria-label="تاريخ الزيارة الأخيرة إلى"
+                      className="w-full rounded-lg border border-slate-200 bg-white px-1.5 py-1.5 font-mono text-[11px] tabular-nums text-slate-900 outline-none focus:border-blue-600"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {hasAnyPatientFilter && (
             <div className="grid grid-cols-4 gap-1 rounded-xl bg-slate-100/90 p-1">
               <button
                 type="button"
@@ -2223,18 +2869,18 @@ export function PatientOverview({
               أنشئ ملف مريض جديد أو أضف حجزاً ليظهر هنا.
             </p>
           </div>
-        ) : !hasSearchQuery && !selectedKey ? (
+        ) : !hasAnyPatientFilter && !selectedKey ? (
           <div className="px-5 py-6 text-center">
             <Search className="mx-auto mb-2 h-5 w-5 text-blue-600/60" />
-            <p className="text-xs font-semibold text-slate-800">ابحث لفتح ملف المريض</p>
+            <p className="text-xs font-semibold text-slate-800">ابحث أو استخدم الفلترة المتقدمة</p>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-              الاسم، الهاتف، الرقم القومي، أو التخصص.
+              الاسم، الهاتف، الرقم القومي، أو تاريخ الزيارة الأخيرة.
             </p>
           </div>
         ) : filteredPatients.length === 0 ? (
           <div className="p-6 text-center">
             <User className="mx-auto mb-2 h-6 w-6 text-slate-300" />
-            <p className="text-xs text-slate-600">لا توجد ملفات مطابقة للبحث</p>
+            <p className="text-xs text-slate-600">لا توجد ملفات مطابقة للبحث أو الفلترة</p>
           </div>
         ) : (
           <div className="max-h-[calc(100vh-14rem)] divide-y divide-slate-100 overflow-y-auto">
@@ -3125,16 +3771,19 @@ export function PatientOverview({
                                 ? `الطبيب: ${file.attendingDoctor.split('—')[0].trim()}`
                                 : 'لم يُحدد الطبيب'}
                               {file.diagnosis ? ` · التشخيص: ${file.diagnosis}` : ''}
-                              {isDentalSpecialty(file.specialty) &&
-                              resolveBookingTeeth(file.treatmentSite, file.treatmentTeeth).length >
-                                0
-                                ? ` · Dental Chart: ${resolveBookingTeeth(
-                                    file.treatmentSite,
-                                    file.treatmentTeeth
-                                  )
-                                    .map((t) => `#${t}`)
-                                    .join('، ')}`
-                                : ''}
+                              {(() => {
+                                if (!isDentalSpecialty(file.specialty)) return null;
+                                const combined = Array.from(
+                                  new Set([
+                                    ...resolveBookingTeeth(file.treatmentSite, file.treatmentTeeth),
+                                    ...(file.toothTreatments ?? []).map((t) => t.toothFdi),
+                                    ...dentalVisitsByTooth.keys(),
+                                  ])
+                                ).sort((a, b) => a - b);
+                                return combined.length > 0
+                                  ? ` · Dental Chart: ${combined.map((t) => `#${t}`).join('، ')}`
+                                  : '';
+                              })()}
                               {file.lastVisitDate ? ` · آخر تحديث: ${file.lastVisitDate}` : ''}
                               {` · ${
                                 visitSpecialtyCountByNorm.get(normalizeArabicSearch(file.specialty)) ??
@@ -3158,6 +3807,96 @@ export function PatientOverview({
                     </div>
                   )}
                 </section>
+
+                {(() => {
+                  const dentalFiles = activePatient.specialtyFiles.filter((f) =>
+                    isDentalSpecialty(f.specialty)
+                  );
+                  const primaryDentalFile = dentalFiles[0];
+                  const generalTeeth = Array.from(
+                    new Set([
+                      ...dentalFiles.flatMap((f) => [
+                        ...resolveBookingTeeth(f.treatmentSite, f.treatmentTeeth),
+                        ...(f.toothTreatments ?? []).map((t) => t.toothFdi),
+                      ]),
+                      ...dentalVisitsByTooth.keys(),
+                      ...dentalTreatmentsByTooth.keys(),
+                    ])
+                  ).sort((a, b) => a - b);
+                  if (generalTeeth.length === 0) return null;
+                  const hasPrimaryTeeth = generalTeeth.some((t) => t >= 51);
+                  const generalDentition =
+                    hasPrimaryTeeth && !generalTeeth.some((t) => t < 51)
+                      ? 'primary'
+                      : inlineDentition;
+                  return (
+                    <section className="clinical-surface overflow-hidden rounded-2xl">
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-5 py-3.5">
+                        <div className="min-w-0 space-y-0.5">
+                          <h3 className="font-display text-sm font-bold text-slate-900">
+                            مخطط الأسنان العام للمريض — Dental Chart
+                          </h3>
+                          <p className="text-xs text-slate-500">
+                            {formatTeethToArabicSite(generalTeeth)}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <div className="flex items-center gap-1 rounded-xl bg-slate-200/70 p-1">
+                            <button
+                              type="button"
+                              onClick={() => setInlineDentition('permanent')}
+                              className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                                generalDentition === 'permanent'
+                                  ? 'bg-white text-slate-900 shadow-xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              دائمة (32)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setInlineDentition('primary')}
+                              className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                                generalDentition === 'primary'
+                                  ? 'bg-white text-slate-900 shadow-xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              لبنية (20)
+                            </button>
+                          </div>
+                          {primaryDentalFile && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveFileTab(`spec:${primaryDentalFile.id}`)}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-1.5 text-[11px] font-semibold text-blue-800 transition-colors hover:bg-blue-100 whitespace-nowrap"
+                            >
+                              <FolderOpen className="h-3.5 w-3.5" />
+                              <span>فتح ملف الأسنان</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="bg-slate-50/40 px-4 py-4 sm:px-5">
+                        <DentalChartCanvas2D
+                          dentition={generalDentition}
+                          selectedTeeth={generalTeeth}
+                          selectedColor={primaryDentalFile?.treatmentColor || DEFAULT_TREATMENT_COLOR}
+                          preferMetaColor
+                          toothMetaByFdi={dentalToothMetaByFdi}
+                          onToothClick={(fdi) => {
+                            setInspectedToothFdi(fdi);
+                            if (primaryDentalFile) {
+                              setActiveFileTab(`spec:${primaryDentalFile.id}`);
+                            } else {
+                              setActiveFileTab('visits');
+                            }
+                          }}
+                        />
+                      </div>
+                    </section>
+                  );
+                })()}
               </>
             )}
 
@@ -3345,29 +4084,62 @@ export function PatientOverview({
                       new Set([
                         ...fileTeeth,
                         ...existingToothTreatments.map((t) => t.toothFdi),
+                        ...dentalVisitsByTooth.keys(),
                       ])
                     ).sort((a, b) => a - b);
-                    const inspectedVisits =
-                      inspectedToothFdi !== null
-                        ? dentalVisitsByTooth.get(inspectedToothFdi) ?? []
-                        : [];
                     const inspectedToothTreatments =
                       inspectedToothFdi !== null
                         ? existingToothTreatments
                             .filter((t) => t.toothFdi === inspectedToothFdi)
-                            .sort((a, b) =>
-                              `${b.date} ${b.updatedAt || ''}`.localeCompare(
-                                `${a.date} ${a.updatedAt || ''}`
-                              )
-                            )
+                            .sort((a, b) => {
+                              const dateDiff = b.date.localeCompare(a.date);
+                              if (dateDiff !== 0) return dateDiff;
+                              const sessionDiff = (b.sessionNumber ?? 0) - (a.sessionNumber ?? 0);
+                              if (sessionDiff !== 0) return sessionDiff;
+                              return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+                            })
+                        : [];
+                    const syncedVisitIdsForTooth = new Set(
+                      inspectedToothTreatments.map((t) => t.id)
+                    );
+                    const inspectedVisits =
+                      inspectedToothFdi !== null
+                        ? (dentalVisitsByTooth.get(inspectedToothFdi) ?? []).filter(
+                            (v) =>
+                              !syncedVisitIdsForTooth.has(
+                                buildBookingToothTreatmentId(v.id, inspectedToothFdi)
+                              ) || (v.xrayImages?.length ?? 0) > 0
+                          )
                         : [];
                     const isInspectedMarked =
                       inspectedToothFdi !== null &&
                       chartHighlightedTeeth.includes(inspectedToothFdi);
                     const totalToothEntries =
-                      inspectedToothTreatments.length + inspectedVisits.length;
+                      inspectedToothTreatments.length +
+                      (inspectedToothFdi !== null
+                        ? (dentalVisitsByTooth.get(inspectedToothFdi) ?? []).filter(
+                            (v) =>
+                              !syncedVisitIdsForTooth.has(
+                                buildBookingToothTreatmentId(v.id, inspectedToothFdi)
+                              )
+                          ).length
+                        : 0);
 
                     const openNewToothTreatmentForm = (fdi: number) => {
+                      const toothRecords = existingToothTreatments.filter(
+                        (t) => t.toothFdi === fdi
+                      );
+                      const maxExistingSession = toothRecords.reduce(
+                        (max, item) =>
+                          item.sessionNumber && item.sessionNumber > max
+                            ? item.sessionNumber
+                            : max,
+                        0
+                      );
+                      const suggestedSession = Math.min(
+                        99,
+                        Math.max(maxExistingSession, toothRecords.length) + 1
+                      );
                       setEditingToothTreatmentId(null);
                       setTtProcedure('');
                       setTtDoctorName(
@@ -3377,6 +4149,7 @@ export function PatientOverview({
                           ''
                       );
                       setTtDate(todayIso);
+                      setTtSessionNumber(String(suggestedSession));
                       setTtColor(dentalToothMetaByFdi[fdi]?.color || fileColor);
                       setTtNotes('');
                       setSpecialtyChartError('');
@@ -3388,6 +4161,9 @@ export function PatientOverview({
                       setTtProcedure(rec.procedure);
                       setTtDoctorName(rec.doctorName);
                       setTtDate(rec.date || todayIso);
+                      setTtSessionNumber(
+                        rec.sessionNumber ? String(rec.sessionNumber) : ''
+                      );
                       setTtColor(rec.color || fileColor);
                       setTtNotes(rec.notes || '');
                       setSpecialtyChartError('');
@@ -3409,6 +4185,16 @@ export function PatientOverview({
                         doctorNameOptions[0] ||
                         'طبيب العيادة';
                       const cleanDate = ttDate.trim() || todayIso;
+                      const rawSession = ttSessionNumber.trim();
+                      let cleanSessionNumber: number | undefined;
+                      if (rawSession !== '') {
+                        const parsed = Number(rawSession);
+                        if (!Number.isInteger(parsed) || parsed < 1 || parsed > 99) {
+                          setSpecialtyChartError('يُرجى إدخال رقم جلسة صحيح بين 1 و 99.');
+                          return;
+                        }
+                        cleanSessionNumber = parsed;
+                      }
                       const nowIso = new Date().toISOString();
 
                       const nextTreatments: ToothTreatmentRecord[] = editingToothTreatmentId
@@ -3419,6 +4205,7 @@ export function PatientOverview({
                                   procedure: cleanProc,
                                   doctorName: cleanDoctor,
                                   date: cleanDate,
+                                  sessionNumber: cleanSessionNumber,
                                   color: ttColor,
                                   notes: ttNotes.trim() || undefined,
                                   updatedAt: nowIso,
@@ -3432,6 +4219,7 @@ export function PatientOverview({
                               procedure: cleanProc,
                               doctorName: cleanDoctor,
                               date: cleanDate,
+                              sessionNumber: cleanSessionNumber,
                               color: ttColor,
                               notes: ttNotes.trim() || undefined,
                               updatedAt: nowIso,
@@ -3571,9 +4359,10 @@ export function PatientOverview({
                               )}
                             </div>
                             <p className="text-xs text-slate-500">
-                              {activeSpecialtyFile.treatmentSite
-                                ? activeSpecialtyFile.treatmentSite
-                                : 'اضغط على أي سن لتسجيل العلاج الذي تم به أو تعديله ومعاينة الطبيب وتاريخ العلاج والأشعة'}
+                              {chartHighlightedTeeth.length > 0
+                                ? formatTeethToArabicSite(chartHighlightedTeeth)
+                                : activeSpecialtyFile.treatmentSite ||
+                                  'اضغط على أي سن لتسجيل العلاج الذي تم به أو تعديله ومعاينة الطبيب وتاريخ العلاج والأشعة'}
                             </p>
                           </div>
 
@@ -3629,6 +4418,7 @@ export function PatientOverview({
                           dentition={inlineDentition}
                           selectedTeeth={chartHighlightedTeeth}
                           selectedColor={fileColor}
+                          preferMetaColor
                           inspectedFdi={inspectedToothFdi}
                           toothMetaByFdi={dentalToothMetaByFdi}
                           onToothClick={(fdi) =>
@@ -3752,7 +4542,7 @@ export function PatientOverview({
                                   ))}
                                 </div>
 
-                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
                                   <div className="sm:col-span-1">
                                     <label className="mb-1 block text-[11px] font-semibold text-slate-700">
                                       العلاج الذي تم في السن *
@@ -3765,6 +4555,24 @@ export function PatientOverview({
                                       onChange={(e) => setTtProcedure(e.target.value)}
                                       placeholder="مثال: حشو عصب + تركيب دعامة"
                                       className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                                    />
+                                  </div>
+
+                                  <div>
+                                    <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                                      رقم الجلسة
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      max={99}
+                                      step={1}
+                                      inputMode="numeric"
+                                      dir="ltr"
+                                      value={ttSessionNumber}
+                                      onChange={(e) => setTtSessionNumber(e.target.value)}
+                                      placeholder="1"
+                                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-center font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
                                     />
                                   </div>
 
@@ -3910,6 +4718,11 @@ export function PatientOverview({
                                           <span className="font-bold text-slate-900">
                                             {rec.procedure}
                                           </span>
+                                          {rec.sessionNumber ? (
+                                            <span className="inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-blue-800">
+                                              جلسة {rec.sessionNumber}
+                                            </span>
+                                          ) : null}
                                         </div>
                                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
                                           <span className="inline-flex items-center gap-1 font-medium text-slate-800">
@@ -4712,7 +5525,7 @@ export function PatientOverview({
                   )}
                 </section>
 
-                {/* Upcoming Visits (Shown separately in chronological mode) */}
+                {/* Upcoming Visits (Shown separately in chronological mode with merged financials) */}
                 {!visitsGroupBySpecialty && filteredUpcomingVisits.length > 0 && (
                   <section className="clinical-surface overflow-hidden rounded-2xl">
                     <div className="border-b border-slate-200/80 px-5 py-3.5">
@@ -4720,184 +5533,9 @@ export function PatientOverview({
                         الزيارات القادمة ({filteredUpcomingVisits.length})
                       </h3>
                     </div>
-                    <div className="divide-y divide-slate-100">
-                      {filteredUpcomingVisits.map((visit) => (
-                        <div
-                          key={visit.id}
-                          className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-slate-50/80"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-slate-900 sm:text-sm">
-                              <span className="ml-2 rounded-md bg-blue-50 px-2 py-0.5 font-mono text-xs tabular-nums text-blue-800">
-                                {visit.date} · {visit.timeSlot}
-                              </span>
-                              {visit.procedure} ({resolveVisitSpecialtyLabel(visit)})
-                            </p>
-                          </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            <StatusText status={visit.status} />
-                            <select
-                              value={visit.status}
-                              onChange={(e) =>
-                                onUpdateBookingStatus(visit.id, e.target.value as BookingStatus)
-                              }
-                              aria-label={`تغيير حالة زيارة ${visit.procedure}`}
-                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-blue-600"
-                            >
-                              <option value="مؤكد">مؤكد</option>
-                              <option value="في الانتظار">في الانتظار</option>
-                              <option value="قيد الكشف">قيد الكشف</option>
-                              <option value="مكتمل">مكتمل</option>
-                              <option value="ملغي">ملغي</option>
-                            </select>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                    {renderVisitsTable(filteredUpcomingVisits)}
                   </section>
                 )}
-
-                {/* Treatment Cost & Balance Ledger */}
-                <section className="clinical-surface overflow-hidden rounded-2xl">
-                  <div className="border-b border-slate-200/80 px-6 py-4">
-                    <h3 className="font-display text-sm font-bold text-slate-900">
-                      الحساب المالي والعلاج
-                      {visitSpecialtyFilter !== 'all' &&
-                        visibleSpecialtyVisitGroups[0] &&
-                        ` — ${visibleSpecialtyVisitGroups[0].specialty}`}
-                    </h3>
-                  </div>
-
-                  {filteredFinancialBookings.length === 0 ? (
-                    <div className="px-6 py-10 text-center text-xs text-slate-500">
-                      لا توجد معاملات مالية مسجلة لهذا المريض في التصفية الحالية.
-                    </div>
-                  ) : (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-right text-xs">
-                        <thead className="border-b border-slate-200/80 bg-slate-50/70 font-semibold text-slate-600">
-                          <tr>
-                            <th className="px-4 py-3 whitespace-nowrap">التاريخ</th>
-                            <th className="px-4 py-3 whitespace-nowrap">التخصص</th>
-                            <th className="px-4 py-3 whitespace-nowrap">الإجراء</th>
-                            <th className="px-4 py-3 whitespace-nowrap">التكلفة</th>
-                            <th className="px-4 py-3 whitespace-nowrap">المدفوع</th>
-                            <th className="px-4 py-3 whitespace-nowrap">المتبقي</th>
-                            <th className="px-4 py-3 whitespace-nowrap">إجراء</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {filteredFinancialBookings.map((item) => {
-                            const cost = inferBookingCost(item);
-                            const paid = Math.min(cost, inferBookingPaid(item, cost));
-                            const remaining = item.status === 'ملغي' ? 0 : Math.max(0, cost - paid);
-                            const isEditing = editingPaymentId === item.id;
-
-                            return (
-                              <tr key={item.id} className="transition-colors hover:bg-slate-50/70">
-                                <td className="px-4 py-3 font-mono tabular-nums text-slate-500 whitespace-nowrap">
-                                  {item.date}
-                                </td>
-                                <td className="px-4 py-3 font-medium text-blue-800 whitespace-nowrap">
-                                  {resolveVisitSpecialtyLabel(item)}
-                                </td>
-                                <td className="px-4 py-3 font-semibold text-slate-900">
-                                  {item.procedure}
-                                </td>
-                                <td className="px-4 py-3 font-mono tabular-nums text-slate-900 whitespace-nowrap">
-                                  {isEditing ? (
-                                    <input
-                                      type="text"
-                                      inputMode="decimal"
-                                      dir="ltr"
-                                      autoComplete="off"
-                                      value={costInput}
-                                      onChange={(e) => setCostInput(sanitizeDecimalInput(e.target.value))}
-                                      aria-label="تعديل تكلفة العلاج"
-                                      className="w-24 rounded-lg border border-slate-300 px-2 py-1 text-right font-mono text-xs tabular-nums outline-none focus:border-blue-600"
-                                    />
-                                  ) : (
-                                    formatEgp(item.status === 'ملغي' ? 0 : cost)
-                                  )}
-                                </td>
-                                <td className="px-4 py-3 font-mono tabular-nums text-sky-700 whitespace-nowrap">
-                                  {isEditing ? (
-                                    <input
-                                      type="text"
-                                      inputMode="decimal"
-                                      dir="ltr"
-                                      autoComplete="off"
-                                      value={paymentInput}
-                                      onChange={(e) => setPaymentInput(sanitizeDecimalInput(e.target.value))}
-                                      aria-label="تعديل المبلغ المدفوع"
-                                      className="w-24 rounded-lg border border-slate-300 px-2 py-1 text-right font-mono text-xs tabular-nums outline-none focus:border-blue-600"
-                                    />
-                                  ) : (
-                                    formatEgp(item.status === 'ملغي' ? 0 : paid)
-                                  )}
-                                </td>
-                                <td
-                                  className={`px-4 py-3 font-mono font-bold tabular-nums whitespace-nowrap ${
-                                    remaining > 0 ? 'text-rose-700' : 'text-sky-700'
-                                  }`}
-                                >
-                                  {formatEgp(remaining)}
-                                </td>
-                                <td className="px-4 py-3 whitespace-nowrap">
-                                  {item.status === 'ملغي' ? (
-                                    <span className="text-slate-400">ملغي</span>
-                                  ) : isEditing ? (
-                                    <div className="flex items-center gap-1.5">
-                                      <button
-                                        type="button"
-                                        disabled={savingPayment}
-                                        onClick={() => savePaymentEdit(item)}
-                                        className="rounded-lg bg-blue-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
-                                      >
-                                        حفظ
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => setEditingPaymentId(null)}
-                                        className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-100"
-                                      >
-                                        إلغاء
-                                      </button>
-                                    </div>
-                                  ) : canEditPayments ? (
-                                    <div className="flex items-center gap-1.5">
-                                      <button
-                                        type="button"
-                                        onClick={() => startEditPayment(item)}
-                                        className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-blue-600 hover:text-blue-800"
-                                      >
-                                        تعديل
-                                      </button>
-                                      {remaining > 0 && (
-                                        <button
-                                          type="button"
-                                          disabled={savingPayment}
-                                          onClick={() => settleFullBooking(item)}
-                                          className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-700 disabled:opacity-60"
-                                        >
-                                          <Check className="h-3 w-3" />
-                                          <span>سداد</span>
-                                        </button>
-                                      )}
-                                    </div>
-                                  ) : (
-                                    <span className="text-[11px] text-slate-400">عرض فقط</span>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </section>
               </>
             )}
           </>
@@ -5627,6 +6265,80 @@ export function PatientOverview({
               setXrayError(err instanceof Error ? err.message : 'تعذر حفظ موضع العلاج.');
               throw err;
             }
+            if (onSavePatientSpecialtyFile && activePatient) {
+              const visitSpecNorm = normalizeArabicSearch(
+                extractBookingSpecialty(activeChartVisit, clinicDoctors, currentDoctorSpecialty) ||
+                  ''
+              );
+              const targetFile =
+                activePatient.specialtyFiles.find(
+                  (f) =>
+                    isDentalSpecialty(f.specialty) &&
+                    visitSpecNorm &&
+                    normalizeArabicSearch(f.specialty) === visitSpecNorm
+                ) || activePatient.specialtyFiles.find((f) => isDentalSpecialty(f.specialty));
+              if (targetFile) {
+                const existingTeeth = resolveBookingTeeth(
+                  targetFile.treatmentSite,
+                  targetFile.treatmentTeeth
+                );
+                const mergedTeeth = Array.from(
+                  new Set([...existingTeeth, ...payload.treatmentTeeth])
+                )
+                  .sort((a, b) => a - b)
+                  .slice(0, 32);
+                const mergedSite = formatTeethToArabicSite(mergedTeeth);
+                const parsedProc = parseProcedureWithSession(activeChartVisit.procedure);
+                const parsedSessionNum = parsedProc.sessionNumber
+                  ? Number(parsedProc.sessionNumber)
+                  : undefined;
+                const nextTreatments = syncBookingToDentalTreatments(targetFile.toothTreatments, {
+                  bookingId: activeChartVisit.id,
+                  teeth: payload.treatmentTeeth,
+                  procedure: parsedProc.treatmentType || activeChartVisit.procedure,
+                  sessionNumber: parsedSessionNum,
+                  doctorName: activeChartVisit.doctorName || targetFile.attendingDoctor || 'طبيب العيادة',
+                  date: activeChartVisit.date,
+                  color: payload.treatmentColor || targetFile.treatmentColor || DEFAULT_TREATMENT_COLOR,
+                });
+                const nextLastVisit =
+                  !targetFile.lastVisitDate || activeChartVisit.date >= targetFile.lastVisitDate
+                    ? activeChartVisit.date
+                    : targetFile.lastVisitDate;
+                try {
+                  await onSavePatientSpecialtyFile({
+                    id: targetFile.id,
+                    patientKey: targetFile.patientKey,
+                    patientName: targetFile.patientName,
+                    patientPhone: targetFile.patientPhone,
+                    specialty: targetFile.specialty,
+                    fileCode: targetFile.fileCode,
+                    attendingDoctor: targetFile.attendingDoctor,
+                    chiefComplaint: targetFile.chiefComplaint,
+                    specialtyMetrics: targetFile.specialtyMetrics,
+                    diagnosis: targetFile.diagnosis,
+                    treatmentPlan: targetFile.treatmentPlan,
+                    prescriptions: targetFile.prescriptions,
+                    clinicalNotes: targetFile.clinicalNotes,
+                    treatmentSite: mergedSite,
+                    treatmentTeeth: mergedTeeth,
+                    treatmentColor: targetFile.treatmentColor || payload.treatmentColor,
+                    toothTreatments: nextTreatments,
+                    lastVisitDate: nextLastVisit,
+                    status: targetFile.status,
+                  });
+                  setSpecialtyNotice(
+                    payload.treatmentTeeth.length > 0
+                      ? 'تم حفظ موضع العلاج وربط الإجراء ورقم الجلسة بمخطط الأسنان العام للمريض.'
+                      : 'تم تحديث موضع العلاج في الزيارة وملف الأسنان.'
+                  );
+                } catch {
+                  setXrayError(
+                    'تم حفظ موضع العلاج في الزيارة، لكن تعذر تحديث ملف الأسنان تلقائياً.'
+                  );
+                }
+              }
+            }
           }}
         />
       )}
@@ -5700,6 +6412,19 @@ export function PatientOverview({
         onClose={() => setPrintModalState((prev) => ({ ...prev, open: false }))}
         target={printModalState.target}
         initialMode={printModalState.mode}
+        clinicName={clinicName}
+        clinicPhone={clinicPhone}
+        clinicAddress={clinicAddress}
+      />
+
+      <PatientsExportModal
+        isOpen={exportModalOpen}
+        onClose={() => setExportModalOpen(false)}
+        allPatients={patientSummaries}
+        filteredPatients={filteredPatients}
+        activePatient={activePatient}
+        hasActiveFilters={hasAnyPatientFilter}
+        todayIso={todayIso}
         clinicName={clinicName}
         clinicPhone={clinicPhone}
         clinicAddress={clinicAddress}

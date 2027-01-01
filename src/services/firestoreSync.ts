@@ -137,6 +137,10 @@ function sanitizeToothTreatments(items?: unknown): ToothTreatmentRecord[] {
       doctorName: clip(item.doctorName, 140, 'طبيب العيادة'),
       date: clip(item.date, 20, new Date().toISOString().slice(0, 10)),
     };
+    const rawSession = Number(item.sessionNumber);
+    if (Number.isInteger(rawSession) && rawSession >= 1 && rawSession <= 99) {
+      entry.sessionNumber = rawSession;
+    }
     const color = clip(item.color, 20);
     if (color) entry.color = color;
     const notes = clip(item.notes, 500);
@@ -2977,6 +2981,8 @@ export async function updateFirestoreBooking(
     treatmentTeeth: number[];
     treatmentColor: string;
     specialty: string;
+    procedure: string;
+    doctorName: string;
     xrayImages: XrayImageItem[];
     whatsappReminderSent: boolean;
     whatsappReminderSentAt: string;
@@ -3020,6 +3026,18 @@ export async function updateFirestoreBooking(
   if (typeof updates.specialty === 'string') {
     const cleanSpec = clip(updates.specialty, 100);
     cleanUpdates.specialty = cleanSpec ? cleanSpec : deleteField();
+  }
+  if (typeof updates.procedure === 'string') {
+    const cleanProc = clip(updates.procedure, 200);
+    if (cleanProc) {
+      cleanUpdates.procedure = cleanProc;
+    }
+  }
+  if (typeof updates.doctorName === 'string') {
+    const cleanDoc = clip(updates.doctorName, 140);
+    if (cleanDoc) {
+      cleanUpdates.doctorName = cleanDoc;
+    }
   }
   if (updates.xrayImages !== undefined) {
     cleanUpdates.xrayImages = sanitizeXrayImages(updates.xrayImages);
