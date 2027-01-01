@@ -6,6 +6,7 @@ import {
   Boxes,
   CalendarClock,
   CheckCircle2,
+  ChevronLeft,
   ClipboardList,
   Download,
   FlaskConical,
@@ -331,6 +332,33 @@ export default function App() {
   const [selectedPatientKey, setSelectedPatientKey] = useState<string | null>(null);
   const [requestsTab, setRequestsTab] = useState<RequestsTab>('supplies');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [desktopSidebarHovered, setDesktopSidebarHovered] = useState(false);
+  const [sidebarSwitcherFocused, setSidebarSwitcherFocused] = useState(false);
+  const sidebarLeaveTimerRef = useRef<number | null>(null);
+  const isDesktopSidebarVisible = desktopSidebarHovered || sidebarSwitcherFocused;
+  const openDesktopSidebar = useCallback(() => {
+    if (sidebarLeaveTimerRef.current !== null) {
+      window.clearTimeout(sidebarLeaveTimerRef.current);
+      sidebarLeaveTimerRef.current = null;
+    }
+    setDesktopSidebarHovered(true);
+  }, []);
+  const scheduleCloseDesktopSidebar = useCallback(() => {
+    if (sidebarLeaveTimerRef.current !== null) {
+      window.clearTimeout(sidebarLeaveTimerRef.current);
+    }
+    sidebarLeaveTimerRef.current = window.setTimeout(() => {
+      setDesktopSidebarHovered(false);
+      sidebarLeaveTimerRef.current = null;
+    }, 140);
+  }, []);
+  useEffect(() => {
+    return () => {
+      if (sidebarLeaveTimerRef.current !== null) {
+        window.clearTimeout(sidebarLeaveTimerRef.current);
+      }
+    };
+  }, []);
   const [globalSearch, setGlobalSearch] = useState('');
   const [bookingModalOpen, setBookingModalOpen] = useState(false);
   const [trackerModal, setTrackerModal] = useState<{
@@ -2962,6 +2990,8 @@ export default function App() {
             id="sidebar-clinic-switcher"
             disabled={switchingClinicOwnerId !== null}
             value={authUser.invitedClinicOwnerId || '__own__'}
+            onFocus={() => setSidebarSwitcherFocused(true)}
+            onBlur={() => setSidebarSwitcherFocused(false)}
             onChange={(e) => {
               const val = e.target.value;
               if (val === '__own__') {
@@ -3072,8 +3102,38 @@ export default function App() {
   return (
     <div className="clinical-canvas min-h-screen text-slate-900">
       <div className="flex min-h-screen">
-        {/* Desktop Sidebar */}
-        <aside className="hidden w-56 shrink-0 flex-col border-l border-slate-200/80 bg-white/95 backdrop-blur-sm lg:flex xl:w-64">
+        {/* Desktop Hover-Reveal Sidebar */}
+        <div
+          className="hidden lg:block"
+          onMouseEnter={openDesktopSidebar}
+          onMouseLeave={scheduleCloseDesktopSidebar}
+        >
+          {/* Right-edge hover sensor strip */}
+          <div
+            aria-hidden="true"
+            className="fixed inset-y-0 right-0 z-40 w-3.5 cursor-pointer"
+          />
+
+          {/* Subtle right-edge handle indicator */}
+          <div
+            aria-hidden="true"
+            className={`fixed right-0 top-1/2 z-40 flex h-14 w-5 -translate-y-1/2 items-center justify-center rounded-l-xl border border-r-0 border-slate-200/90 bg-white/95 text-slate-500 shadow-md backdrop-blur-sm transition-all duration-200 ${
+              isDesktopSidebarVisible
+                ? 'pointer-events-none translate-x-full opacity-0'
+                : 'translate-x-0 opacity-100'
+            }`}
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </div>
+
+          <aside
+            aria-label="القائمة الجانبية"
+            className={`fixed inset-y-0 right-0 z-40 flex w-60 flex-col overflow-y-auto border-l border-slate-200/90 bg-white/95 shadow-2xl backdrop-blur-md transition-all duration-200 ease-out xl:w-64 ${
+              isDesktopSidebarVisible
+                ? 'pointer-events-auto translate-x-0 opacity-100'
+                : 'pointer-events-none translate-x-full opacity-0'
+            }`}
+          >
           <div className="flex h-16 items-center gap-3 border-b border-slate-200/80 px-5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white text-red-600 shadow-xs ring-1 ring-slate-200/90">
               {!brandIconFailed ? (
@@ -3408,7 +3468,8 @@ export default function App() {
           </nav>
 
           {sidebarFooter}
-        </aside>
+          </aside>
+        </div>
 
         {/* Mobile Drawer Overlay */}
         {mobileNavOpen && (
@@ -3778,6 +3839,17 @@ export default function App() {
                 onClick={() => setMobileNavOpen(true)}
                 className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
                 aria-label="فتح القائمة"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                onMouseEnter={openDesktopSidebar}
+                onMouseLeave={scheduleCloseDesktopSidebar}
+                onClick={() => setDesktopSidebarHovered((prev) => !prev)}
+                className="hidden rounded-lg p-2 text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 lg:inline-flex"
+                aria-label="إظهار القائمة الجانبية"
+                title="مرّر الماوس لإظهار القائمة الجانبية"
               >
                 <Menu className="h-5 w-5" />
               </button>
