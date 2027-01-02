@@ -455,7 +455,7 @@ export function PatientPrintModal({
           if (e.target === e.currentTarget) onClose();
         }}
       >
-        <div className="flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-2xl">
+        <div className="flex max-h-[94dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-2xl">
           {/* Modal Top Header */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3.5">
             <div className="flex items-center gap-2.5 min-w-0">

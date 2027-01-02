@@ -197,21 +197,109 @@ function isDentalSpecialty(specialty?: string): boolean {
   return norm.includes('اسنان') || norm.includes('dental');
 }
 
-function extractBookingSpecialty(
-  booking: PatientBooking,
+function normalizeDoctorNameForMatch(raw?: string): string {
+  const base = (raw || '').split('—')[0]?.trim() || '';
+  if (!base) return '';
+  return normalizeArabicSearch(base)
+    .replace(/^(?:ا\.?\s*د\.?|دكتوره|دكتور|د\.|د\/|prof\.?|dr\.?)\s+/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function resolveDoctorSpecialty(
+  doctorName: string | undefined,
   clinicDoctors: ClinicDoctorMember[],
-  fallbackDoctorSpecialty?: string
+  currentDoctorName?: string,
+  currentDoctorSpecialty?: string
 ): string | undefined {
-  if (booking.specialty?.trim()) return booking.specialty.trim();
-  const parts = booking.doctorName.split('—').map((p) => p.trim());
+  const raw = (doctorName || '').trim();
+  if (!raw) return undefined;
+  const parts = raw.split('—').map((p) => p.trim());
   if (parts.length > 1 && parts[1]) {
     return parts[1];
   }
-  const baseDoctor = parts[0]?.toLowerCase() || '';
+  const targetNorm = normalizeDoctorNameForMatch(raw);
+  if (!targetNorm) return undefined;
   const matchedMember = clinicDoctors.find(
-    (m) => m.name.trim().toLowerCase() === baseDoctor
+    (m) =>
+      normalizeInvitedClinicStaffRole(m.staffRole) === 'doctor' &&
+      normalizeDoctorNameForMatch(m.name) === targetNorm
   );
-  if (matchedMember?.specialty) return matchedMember.specialty;
+  if (matchedMember?.specialty?.trim()) {
+    return matchedMember.specialty.trim();
+  }
+  if (
+    currentDoctorName &&
+    currentDoctorSpecialty?.trim() &&
+    normalizeDoctorNameForMatch(currentDoctorName) === targetNorm
+  ) {
+    return currentDoctorSpecialty.trim();
+  }
+  return undefined;
+}
+
+function inferDentalColorFromProcedure(procedure?: string): string | undefined {
+  const norm = normalizeArabicSearch(procedure || '');
+  if (!norm) return undefined;
+  if (
+    /(عصب|جذور|قنوات|لب|اندو|endo|root\s*canal|pulpectomy|pulpotomy)/.test(norm)
+  ) {
+    return '#7c3aed';
+  }
+  if (
+    /(جراح|خلع|ضرس\s*العقل|ضرس\s*عقل|استئصال|خراج|قطع\s*ذروه|خياطه|شق|extract|surg)/.test(
+      norm
+    )
+  ) {
+    return '#dc2626';
+  }
+  if (
+    /(تاج|تركيب|زركون|بورسلين|ايماكس|emax|جسر|كوبري|طقم|فينير|لومينير|قشره|crown|bridge|veneer|prostho|denture)/.test(
+      norm
+    )
+  ) {
+    return '#eab308';
+  }
+  if (/(زراع|غرس|implant)/.test(norm)) {
+    return '#2563eb';
+  }
+  if (/(تقويم|براكتس|مشد|مثبت|انفزلاين|ortho|braces|aligner)/.test(norm)) {
+    return '#1e3a8a';
+  }
+  if (
+    /(حشو|كومبوزيت|املغم|تنظيف|تلميع|تبييض|جير|فلوريد|filling|composite|amalgam|clean|scaling|whiten)/.test(
+      norm
+    )
+  ) {
+    return '#0284c7';
+  }
+  return undefined;
+}
+
+function getDentalColorShortLabel(hex?: string): string | undefined {
+  if (!hex) return undefined;
+  const match = TREATMENT_SITE_COLORS.find(
+    (s) => s.hex.toLowerCase() === hex.trim().toLowerCase()
+  );
+  if (!match) return undefined;
+  const parts = match.label.split('·');
+  return (parts[1] || parts[0]).trim();
+}
+
+function extractBookingSpecialty(
+  booking: PatientBooking,
+  clinicDoctors: ClinicDoctorMember[],
+  fallbackDoctorSpecialty?: string,
+  currentDoctorName?: string
+): string | undefined {
+  if (booking.specialty?.trim()) return booking.specialty.trim();
+  const resolved = resolveDoctorSpecialty(
+    booking.doctorName,
+    clinicDoctors,
+    currentDoctorName,
+    fallbackDoctorSpecialty
+  );
+  if (resolved) return resolved;
   return fallbackDoctorSpecialty?.trim() || undefined;
 }
 
@@ -703,8 +791,10 @@ export function PatientOverview({
   const [procedureInput, setProcedureInput] = useState('');
   const [procedureSessionInput, setProcedureSessionInput] = useState('');
   const [paymentDoctorInput, setPaymentDoctorInput] = useState('');
+  const [paymentSpecialtyInput, setPaymentSpecialtyInput] = useState('');
   const [paymentEditError, setPaymentEditError] = useState('');
   const [savingPayment, setSavingPayment] = useState(false);
+  const [syncingVisitChartId, setSyncingVisitChartId] = useState<string | null>(null);
 
   const [editingNationalId, setEditingNationalId] = useState(false);
   const [nationalIdInput, setNationalIdInput] = useState('');
@@ -1057,8 +1147,12 @@ export function PatientOverview({
 
   const resolveVisitSpecialtyLabel = (visit: PatientBooking): string => {
     return (
-      extractBookingSpecialty(visit, clinicDoctors, currentDoctorSpecialty) ||
-      'غير محدد التخصص'
+      extractBookingSpecialty(
+        visit,
+        clinicDoctors,
+        currentDoctorSpecialty,
+        currentDoctorName
+      ) || 'غير محدد التخصص'
     );
   };
 
@@ -1673,12 +1767,19 @@ export function PatientOverview({
     const cost = inferBookingCost(booking);
     const paid = inferBookingPaid(booking, cost);
     const parsedProc = parseProcedureWithSession(booking.procedure);
+    const matchedDocSpec = resolveDoctorSpecialty(
+      booking.doctorName,
+      clinicDoctors,
+      currentDoctorName,
+      currentDoctorSpecialty
+    );
     setEditingPaymentId(booking.id);
     setCostInput(String(cost));
     setPaymentInput(String(paid));
     setProcedureInput(parsedProc.treatmentType);
     setProcedureSessionInput(parsedProc.sessionNumber);
     setPaymentDoctorInput(booking.doctorName || '');
+    setPaymentSpecialtyInput(booking.specialty?.trim() || matchedDocSpec || '');
     setPaymentEditError('');
   }
 
@@ -1706,7 +1807,19 @@ export function PatientOverview({
       validSession = String(parsedSession);
       validSessionNum = parsedSession;
     }
-    const isRowDental = isDentalVisit(booking);
+    const matchedDoctorSpec = resolveDoctorSpecialty(
+      cleanDoctor,
+      clinicDoctors,
+      currentDoctorName,
+      currentDoctorSpecialty
+    );
+    const resolvedNextSpecialty =
+      matchedDoctorSpec ||
+      paymentSpecialtyInput.trim() ||
+      booking.specialty?.trim() ||
+      currentDoctorSpecialty?.trim() ||
+      '';
+    const isRowDental = isDentalSpecialty(resolvedNextSpecialty) || isDentalVisit(booking);
     const nextProcedure = isRowDental
       ? formatProcedureWithSession(cleanType, validSession)
       : cleanType.slice(0, 200);
@@ -1721,6 +1834,15 @@ export function PatientOverview({
         ...(nextProcedure !== booking.procedure ? { procedure: nextProcedure } : {}),
         ...(cleanDoctor !== booking.doctorName ? { doctorName: cleanDoctor } : {}),
       });
+      if (
+        onUpdateBookingSpecialty &&
+        booking.status !== 'ملغي' &&
+        resolvedNextSpecialty &&
+        normalizeArabicSearch(resolvedNextSpecialty) !==
+          normalizeArabicSearch(booking.specialty || '')
+      ) {
+        await onUpdateBookingSpecialty(booking.id, resolvedNextSpecialty);
+      }
       setEditingPaymentId(null);
     } catch (err) {
       setPaymentEditError(err instanceof Error ? err.message : 'تعذر حفظ التعديلات.');
@@ -1728,11 +1850,123 @@ export function PatientOverview({
       return;
     }
 
-    if (isRowDental && onSavePatientSpecialtyFile && activePatient) {
+    if (isRowDental && activePatient) {
       const visitTeeth = resolveBookingTeeth(booking.treatmentSite, booking.treatmentTeeth);
-      if (visitTeeth.length > 0) {
+      const inferredColor = inferDentalColorFromProcedure(cleanType);
+      const visitSpecNorm = normalizeArabicSearch(resolvedNextSpecialty);
+      const targetFile =
+        activePatient.specialtyFiles.find(
+          (f) =>
+            isDentalSpecialty(f.specialty) &&
+            visitSpecNorm &&
+            normalizeArabicSearch(f.specialty) === visitSpecNorm
+        ) || activePatient.specialtyFiles.find((f) => isDentalSpecialty(f.specialty));
+      const nextColor =
+        inferredColor ||
+        booking.treatmentColor ||
+        targetFile?.treatmentColor ||
+        DEFAULT_TREATMENT_COLOR;
+
+      if (visitTeeth.length > 0 && canEditClinicalRecords && booking.status !== 'ملغي') {
+        const nextSite = booking.treatmentSite || formatTeethToArabicSite(visitTeeth);
+        if (
+          inferredColor &&
+          (booking.treatmentColor || '').toLowerCase() !== inferredColor.toLowerCase()
+        ) {
+          try {
+            await onUpdateBookingTreatmentSite(booking.id, {
+              treatmentSite: nextSite,
+              treatmentTeeth: visitTeeth,
+              treatmentColor: inferredColor,
+            });
+          } catch {
+            setPaymentEditError(
+              'تم حفظ التعديلات، لكن تعذر تحديث لون موضع العلاج على المخطط تلقائياً.'
+            );
+          }
+        }
+      }
+
+      if (visitTeeth.length > 0 && onSavePatientSpecialtyFile && targetFile) {
+        const existingTeeth = resolveBookingTeeth(
+          targetFile.treatmentSite,
+          targetFile.treatmentTeeth
+        );
+        const mergedTeeth = Array.from(new Set([...existingTeeth, ...visitTeeth]))
+          .sort((a, b) => a - b)
+          .slice(0, 32);
+        const mergedSite = formatTeethToArabicSite(mergedTeeth);
+        const nextTreatments = syncBookingToDentalTreatments(targetFile.toothTreatments, {
+          bookingId: booking.id,
+          teeth: visitTeeth,
+          procedure: cleanType,
+          sessionNumber: validSessionNum,
+          doctorName: cleanDoctor,
+          date: booking.date,
+          color: nextColor,
+        });
+        const nextLastVisit =
+          !targetFile.lastVisitDate || booking.date >= targetFile.lastVisitDate
+            ? booking.date
+            : targetFile.lastVisitDate;
+        try {
+          await onSavePatientSpecialtyFile({
+            id: targetFile.id,
+            patientKey: targetFile.patientKey,
+            patientName: targetFile.patientName,
+            patientPhone: targetFile.patientPhone,
+            specialty: targetFile.specialty,
+            fileCode: targetFile.fileCode,
+            attendingDoctor: targetFile.attendingDoctor,
+            chiefComplaint: targetFile.chiefComplaint,
+            specialtyMetrics: targetFile.specialtyMetrics,
+            diagnosis: targetFile.diagnosis,
+            treatmentPlan: targetFile.treatmentPlan,
+            prescriptions: targetFile.prescriptions,
+            clinicalNotes: targetFile.clinicalNotes,
+            treatmentSite: mergedSite,
+            treatmentTeeth: mergedTeeth,
+            treatmentColor: targetFile.treatmentColor || nextColor,
+            toothTreatments: nextTreatments,
+            lastVisitDate: nextLastVisit,
+            status: targetFile.status,
+          });
+          setSpecialtyNotice(
+            'تم حفظ البيانات ومطابقة التخصص للطبيب وربط الإجراء ورقم الجلسة بموضع العلاج على الدنتال شارت.'
+          );
+        } catch {
+          setPaymentEditError(
+            'تم حفظ التعديلات في الحساب المالي، لكن تعذر تحديث سجل السن في ملف التخصص تلقائياً.'
+          );
+        }
+      }
+    }
+    setSavingPayment(false);
+  }
+
+  async function handleSyncVisitColorToProcedure(
+    visit: PatientBooking,
+    targetColor: string
+  ) {
+    if (!canEditClinicalRecords || visit.status === 'ملغي') return;
+    const visitTeeth = resolveBookingTeeth(visit.treatmentSite, visit.treatmentTeeth);
+    if (visitTeeth.length === 0) return;
+    setSyncingVisitChartId(visit.id);
+    setPaymentEditError('');
+    try {
+      await onUpdateBookingTreatmentSite(visit.id, {
+        treatmentSite: visit.treatmentSite || formatTeethToArabicSite(visitTeeth),
+        treatmentTeeth: visitTeeth,
+        treatmentColor: targetColor,
+      });
+      if (onSavePatientSpecialtyFile && activePatient) {
         const visitSpecNorm = normalizeArabicSearch(
-          extractBookingSpecialty(booking, clinicDoctors, currentDoctorSpecialty) || ''
+          extractBookingSpecialty(
+            visit,
+            clinicDoctors,
+            currentDoctorSpecialty,
+            currentDoctorName
+          ) || ''
         );
         const targetFile =
           activePatient.specialtyFiles.find(
@@ -1742,61 +1976,118 @@ export function PatientOverview({
               normalizeArabicSearch(f.specialty) === visitSpecNorm
           ) || activePatient.specialtyFiles.find((f) => isDentalSpecialty(f.specialty));
         if (targetFile) {
-          const existingTeeth = resolveBookingTeeth(
-            targetFile.treatmentSite,
-            targetFile.treatmentTeeth
-          );
-          const mergedTeeth = Array.from(new Set([...existingTeeth, ...visitTeeth]))
-            .sort((a, b) => a - b)
-            .slice(0, 32);
-          const mergedSite = formatTeethToArabicSite(mergedTeeth);
+          const parsedProc = parseProcedureWithSession(visit.procedure);
           const nextTreatments = syncBookingToDentalTreatments(targetFile.toothTreatments, {
-            bookingId: booking.id,
+            bookingId: visit.id,
             teeth: visitTeeth,
-            procedure: cleanType,
-            sessionNumber: validSessionNum,
-            doctorName: cleanDoctor,
-            date: booking.date,
-            color: booking.treatmentColor || targetFile.treatmentColor || DEFAULT_TREATMENT_COLOR,
+            procedure: parsedProc.treatmentType || visit.procedure,
+            sessionNumber: parsedProc.sessionNumber
+              ? Number(parsedProc.sessionNumber)
+              : undefined,
+            doctorName: visit.doctorName || targetFile.attendingDoctor || 'طبيب العيادة',
+            date: visit.date,
+            color: targetColor,
           });
-          const nextLastVisit =
-            !targetFile.lastVisitDate || booking.date >= targetFile.lastVisitDate
-              ? booking.date
-              : targetFile.lastVisitDate;
-          try {
-            await onSavePatientSpecialtyFile({
-              id: targetFile.id,
-              patientKey: targetFile.patientKey,
-              patientName: targetFile.patientName,
-              patientPhone: targetFile.patientPhone,
-              specialty: targetFile.specialty,
-              fileCode: targetFile.fileCode,
-              attendingDoctor: targetFile.attendingDoctor,
-              chiefComplaint: targetFile.chiefComplaint,
-              specialtyMetrics: targetFile.specialtyMetrics,
-              diagnosis: targetFile.diagnosis,
-              treatmentPlan: targetFile.treatmentPlan,
-              prescriptions: targetFile.prescriptions,
-              clinicalNotes: targetFile.clinicalNotes,
-              treatmentSite: mergedSite,
-              treatmentTeeth: mergedTeeth,
-              treatmentColor: targetFile.treatmentColor || booking.treatmentColor,
-              toothTreatments: nextTreatments,
-              lastVisitDate: nextLastVisit,
-              status: targetFile.status,
-            });
-            setSpecialtyNotice(
-              'تم حفظ البيانات وربط الإجراء ورقم الجلسة بموضع العلاج في ملف الأسنان.'
-            );
-          } catch {
-            setPaymentEditError(
-              'تم حفظ التعديلات في الحساب المالي، لكن تعذر تحديث سجل السن في ملف التخصص تلقائياً.'
-            );
-          }
+          await onSavePatientSpecialtyFile({
+            id: targetFile.id,
+            patientKey: targetFile.patientKey,
+            patientName: targetFile.patientName,
+            patientPhone: targetFile.patientPhone,
+            specialty: targetFile.specialty,
+            fileCode: targetFile.fileCode,
+            attendingDoctor: targetFile.attendingDoctor,
+            chiefComplaint: targetFile.chiefComplaint,
+            specialtyMetrics: targetFile.specialtyMetrics,
+            diagnosis: targetFile.diagnosis,
+            treatmentPlan: targetFile.treatmentPlan,
+            prescriptions: targetFile.prescriptions,
+            clinicalNotes: targetFile.clinicalNotes,
+            treatmentSite: targetFile.treatmentSite,
+            treatmentTeeth: targetFile.treatmentTeeth,
+            treatmentColor: targetFile.treatmentColor || targetColor,
+            toothTreatments: nextTreatments,
+            lastVisitDate: targetFile.lastVisitDate,
+            status: targetFile.status,
+          });
         }
       }
+      setSpecialtyNotice('تمت مطابقة لون موضع العلاج مع نوع الإجراء على الدنتال شارت.');
+    } catch (err) {
+      setPaymentEditError(
+        err instanceof Error ? err.message : 'تعذر مطابقة لون موضع العلاج مع الإجراء.'
+      );
+    } finally {
+      setSyncingVisitChartId(null);
     }
-    setSavingPayment(false);
+  }
+
+  async function handleSyncVisitProcedureFromChart(
+    visit: PatientBooking,
+    record: ToothTreatmentRecord
+  ) {
+    if (!canEditPayments && !canEditClinicalRecords) return;
+    setSyncingVisitChartId(visit.id);
+    setPaymentEditError('');
+    try {
+      const nextProcedure = formatProcedureWithSession(
+        record.procedure,
+        record.sessionNumber ? String(record.sessionNumber) : ''
+      );
+      if (canEditPayments && nextProcedure && nextProcedure !== visit.procedure) {
+        await onUpdateBookingPayment(visit.id, {
+          paidAmount: inferBookingPaid(visit, inferBookingCost(visit)),
+          treatmentCost: inferBookingCost(visit),
+          procedure: nextProcedure,
+        });
+      }
+      const nextColor =
+        record.color ||
+        inferDentalColorFromProcedure(record.procedure) ||
+        visit.treatmentColor ||
+        DEFAULT_TREATMENT_COLOR;
+      const visitTeeth = resolveBookingTeeth(visit.treatmentSite, visit.treatmentTeeth);
+      if (canEditClinicalRecords && visitTeeth.length > 0 && visit.status !== 'ملغي') {
+        await onUpdateBookingTreatmentSite(visit.id, {
+          treatmentSite: visit.treatmentSite || formatTeethToArabicSite(visitTeeth),
+          treatmentTeeth: visitTeeth,
+          treatmentColor: nextColor,
+        });
+      }
+      setSpecialtyNotice('تمت مطابقة الإجراء واللون مع موضع العلاج على الدنتال شارت.');
+    } catch (err) {
+      setPaymentEditError(
+        err instanceof Error ? err.message : 'تعذر مطابقة الإجراء مع الدنتال شارت.'
+      );
+    } finally {
+      setSyncingVisitChartId(null);
+    }
+  }
+
+  async function handleLinkVisitToChartTeeth(
+    visit: PatientBooking,
+    teeth: number[],
+    color: string
+  ) {
+    if (!canEditClinicalRecords || visit.status === 'ملغي' || teeth.length === 0) return;
+    setSyncingVisitChartId(visit.id);
+    setPaymentEditError('');
+    try {
+      const uniqueTeeth = Array.from(new Set(teeth)).sort((a, b) => a - b);
+      await onUpdateBookingTreatmentSite(visit.id, {
+        treatmentSite: formatTeethToArabicSite(uniqueTeeth),
+        treatmentTeeth: uniqueTeeth,
+        treatmentColor: color,
+      });
+      setSpecialtyNotice(
+        `تم ربط الإجراء بموضع العلاج على الدنتال شارت (${formatTeethToArabicSite(uniqueTeeth)}).`
+      );
+    } catch (err) {
+      setPaymentEditError(
+        err instanceof Error ? err.message : 'تعذر ربط الزيارة بموضع العلاج.'
+      );
+    } finally {
+      setSyncingVisitChartId(null);
+    }
   }
 
   async function settleFullBooking(booking: PatientBooking) {
@@ -2106,13 +2397,17 @@ export function PatientOverview({
       list.push(clean);
     };
     if (currentDoctorSpecialty) add(currentDoctorSpecialty);
+    for (const member of clinicDoctors) {
+      if (normalizeInvitedClinicStaffRole(member.staffRole) !== 'doctor') continue;
+      add(member.specialty);
+    }
     if (activePatient) {
       for (const f of activePatient.specialtyFiles) add(f.specialty);
       for (const b of activePatient.bookings) add(b.specialty);
     }
     for (const s of MEDICAL_SPECIALTIES) add(s);
     return list;
-  }, [currentDoctorSpecialty, activePatient]);
+  }, [currentDoctorSpecialty, clinicDoctors, activePatient]);
 
   async function handleChangeVisitSpecialty(visitId: string, nextSpecialty: string) {
     if (!onUpdateBookingSpecialty) return;
@@ -2132,7 +2427,12 @@ export function PatientOverview({
   }
 
   function isDentalVisit(visit: PatientBooking): boolean {
-    const spec = extractBookingSpecialty(visit, clinicDoctors, currentDoctorSpecialty);
+    const spec = extractBookingSpecialty(
+      visit,
+      clinicDoctors,
+      currentDoctorSpecialty,
+      currentDoctorName
+    );
     return isDentalSpecialty(spec);
   }
 
@@ -2153,7 +2453,627 @@ export function PatientOverview({
             {paymentEditError}
           </div>
         )}
-        <div className="overflow-x-auto">
+        {/* Mobile Card View (< md) */}
+        <div className="divide-y divide-slate-100 md:hidden">
+          {visits.map((visit) => {
+            const visitNumber = activePatient?.visitSequenceById.get(visit.id);
+            const weekday = getArabicWeekday(visit.date);
+            const xrays = visit.xrayImages ?? [];
+            const isUploading = uploadingBookingId === visit.id;
+            const canUpload = canEditClinicalRecords && visit.status !== 'ملغي' && xrays.length < 10;
+            const canEditSite = canEditClinicalRecords && visit.status !== 'ملغي';
+            const isRowDental = options?.forceDental
+              ? true
+              : options?.forceNonDental
+                ? false
+                : isDentalVisit(visit);
+            const resolvedTeeth = resolveBookingTeeth(visit.treatmentSite, visit.treatmentTeeth);
+            const siteColor = visit.treatmentColor || DEFAULT_TREATMENT_COLOR;
+            const isUpcoming = visit.date > todayIso;
+            const resolvedSpec = resolveVisitSpecialtyLabel(visit);
+            const isUpdatingSpec = updatingVisitSpecialtyId === visit.id;
+            const isEditing = editingPaymentId === visit.id;
+            const cost = inferBookingCost(visit);
+            const paid = Math.min(cost, inferBookingPaid(visit, cost));
+            const remaining = visit.status === 'ملغي' ? 0 : Math.max(0, cost - paid);
+            const parsedProc = parseProcedureWithSession(visit.procedure);
+            const activeProcText = isEditing
+              ? procedureInput
+              : parsedProc.treatmentType || visit.procedure;
+            const activeDoctorText = isEditing ? paymentDoctorInput : visit.doctorName;
+            const doctorMatchedSpec = resolveDoctorSpecialty(
+              activeDoctorText,
+              clinicDoctors,
+              currentDoctorName,
+              currentDoctorSpecialty
+            );
+            const isSpecialtyMatchedToDoctor = Boolean(
+              doctorMatchedSpec &&
+                normalizeArabicSearch(
+                  (isEditing ? paymentSpecialtyInput : visit.specialty || resolvedSpec) || ''
+                ) === normalizeArabicSearch(doctorMatchedSpec)
+            );
+            const isSpecialtyMismatched = Boolean(
+              doctorMatchedSpec &&
+                visit.specialty?.trim() &&
+                normalizeArabicSearch(visit.specialty) !==
+                  normalizeArabicSearch(doctorMatchedSpec)
+            );
+            const inferredProcColor = isRowDental
+              ? inferDentalColorFromProcedure(activeProcText)
+              : undefined;
+            const inferredProcColorLabel = getDentalColorShortLabel(inferredProcColor);
+            const isColorMismatch = Boolean(
+              isRowDental &&
+                resolvedTeeth.length > 0 &&
+                inferredProcColor &&
+                siteColor.toLowerCase() !== inferredProcColor.toLowerCase()
+            );
+            const isSyncingChart = syncingVisitChartId === visit.id;
+            const chartRecordOnTooth = (() => {
+              if (!isRowDental || resolvedTeeth.length === 0) return null;
+              for (const fdi of resolvedTeeth) {
+                const records = dentalTreatmentsByTooth.get(fdi) ?? [];
+                const exact = records.find((r) => isBookingToothTreatmentPrefix(r.id, visit.id));
+                if (exact) return exact;
+              }
+              for (const fdi of resolvedTeeth) {
+                const records = dentalTreatmentsByTooth.get(fdi) ?? [];
+                if (records.length > 0) return records[0];
+              }
+              return null;
+            })();
+            const isChartProcDifferent = Boolean(
+              chartRecordOnTooth &&
+                (normalizeArabicSearch(chartRecordOnTooth.procedure) !==
+                  normalizeArabicSearch(parsedProc.treatmentType || visit.procedure) ||
+                  String(chartRecordOnTooth.sessionNumber || '') !==
+                    (parsedProc.sessionNumber || ''))
+            );
+            const suggestedChartMatches = (() => {
+              if (!isRowDental || resolvedTeeth.length > 0) return null;
+              const normProc = normalizeArabicSearch(
+                parsedProc.treatmentType || visit.procedure
+              );
+              if (!normProc || /^(كشف|فحص|متابعه|حجز)/.test(normProc)) return null;
+              const matchedTeeth: number[] = [];
+              let matchColor: string | undefined;
+              for (const [fdi, records] of dentalTreatmentsByTooth.entries()) {
+                const hit = records.find((r) => {
+                  const rn = normalizeArabicSearch(r.procedure);
+                  return (
+                    rn && (rn === normProc || rn.includes(normProc) || normProc.includes(rn))
+                  );
+                });
+                if (hit) {
+                  matchedTeeth.push(fdi);
+                  if (!matchColor && hit.color) matchColor = hit.color;
+                }
+              }
+              if (matchedTeeth.length === 0) return null;
+              matchedTeeth.sort((a, b) => a - b);
+              return {
+                teeth: matchedTeeth,
+                label: formatTeethToArabicSite(matchedTeeth),
+                color: matchColor || inferredProcColor || DEFAULT_TREATMENT_COLOR,
+              };
+            })();
+
+            return (
+              <div
+                key={`mobile-${visit.id}`}
+                className={`space-y-3 p-3.5 text-xs ${isEditing ? 'bg-blue-50/40' : 'bg-white'}`}
+              >
+                {/* Header: Visit #, Date/Time & Status */}
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-xs font-bold tabular-nums text-blue-800">
+                        {visitNumber ? `#${visitNumber}` : isUpcoming ? 'قادمة' : '—'}
+                      </span>
+                      <span className="font-mono font-semibold tabular-nums text-slate-900">
+                        {visit.date}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-500">
+                      {weekday ? `${weekday} · ` : ''}
+                      <span className="font-mono tabular-nums">{visit.timeSlot}</span>
+                      {' · '}
+                      {visit.visitType || 'كشف'} · {visit.source}
+                    </div>
+                  </div>
+                  <StatusText status={visit.status} />
+                </div>
+
+                {/* Procedure, Session & Specialty */}
+                <div className="space-y-2">
+                  {isEditing ? (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          maxLength={160}
+                          list={isRowDental ? 'ledger-dental-procedures-list' : undefined}
+                          value={procedureInput}
+                          onChange={(e) => setProcedureInput(e.target.value)}
+                          placeholder={
+                            isRowDental ? 'نوع العلاج (علاج عصب، حشو...)' : 'نوع الإجراء'
+                          }
+                          aria-label="تعديل نوع العلاج أو الإجراء"
+                          className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-900 outline-none focus:border-blue-600"
+                        />
+                        {isRowDental && (
+                          <input
+                            type="number"
+                            min={1}
+                            max={99}
+                            step={1}
+                            inputMode="numeric"
+                            dir="ltr"
+                            value={procedureSessionInput}
+                            onChange={(e) => setProcedureSessionInput(e.target.value)}
+                            placeholder="جلسة"
+                            aria-label="رقم الجلسة"
+                            className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-2 text-center font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
+                          />
+                        )}
+                      </div>
+                      {isRowDental && inferredProcColor && (
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600">
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full border border-slate-300"
+                            style={{ backgroundColor: inferredProcColor }}
+                            aria-hidden="true"
+                          />
+                          <span>
+                            لون الدنتال شارت المطابق: {inferredProcColorLabel || 'مخصص'}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-slate-900">
+                      <span>{parsedProc.treatmentType || visit.procedure}</span>
+                      {parsedProc.sessionNumber && (
+                        <span className="inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-blue-800 whitespace-nowrap">
+                          جلسة {parsedProc.sessionNumber}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Specialty matched to doctor */}
+                  {isEditing ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-slate-500">التخصص:</span>
+                      <select
+                        value={paymentSpecialtyInput}
+                        onChange={(e) => setPaymentSpecialtyInput(e.target.value)}
+                        aria-label={`تخصص زيارة ${visit.date}`}
+                        className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-blue-800 outline-none focus:border-blue-600"
+                      >
+                        <option value="">غير محدد</option>
+                        {specialtySelectChoices.map((spec) => (
+                          <option key={spec} value={spec}>
+                            {spec}
+                          </option>
+                        ))}
+                      </select>
+                      {doctorMatchedSpec && (
+                        <span
+                          className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                            isSpecialtyMatchedToDoctor
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-amber-50 text-amber-800'
+                          }`}
+                        >
+                          {isSpecialtyMatchedToDoctor && <Check className="h-2.5 w-2.5" />}
+                          <span>
+                            {isSpecialtyMatchedToDoctor
+                              ? 'مطابق للطبيب'
+                              : `تخصص الطبيب: ${doctorMatchedSpec}`}
+                          </span>
+                        </span>
+                      )}
+                    </div>
+                  ) : onUpdateBookingSpecialty && visit.status !== 'ملغي' ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-slate-500">التخصص:</span>
+                      <select
+                        value={
+                          visit.specialty?.trim() ||
+                          (resolvedSpec !== 'غير محدد التخصص' ? resolvedSpec : '')
+                        }
+                        disabled={isUpdatingSpec}
+                        onChange={(e) => void handleChangeVisitSpecialty(visit.id, e.target.value)}
+                        aria-label={`تحديد التخصص الطبي لزيارة ${visit.date}`}
+                        className={`max-w-full rounded-lg border bg-white px-2 py-1 text-xs font-medium outline-none focus:border-blue-600 disabled:opacity-60 ${
+                          isSpecialtyMismatched
+                            ? 'border-amber-300 text-amber-900'
+                            : 'border-slate-200 text-blue-800'
+                        }`}
+                      >
+                        <option value="">غير محدد</option>
+                        {specialtySelectChoices.map((spec) => (
+                          <option key={spec} value={spec}>
+                            {spec}
+                          </option>
+                        ))}
+                      </select>
+                      {isSpecialtyMismatched && doctorMatchedSpec ? (
+                        <button
+                          type="button"
+                          disabled={isUpdatingSpec}
+                          onClick={() =>
+                            void handleChangeVisitSpecialty(visit.id, doctorMatchedSpec)
+                          }
+                          className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-800 disabled:opacity-60"
+                        >
+                          <span>مطابقة مع الطبيب ({doctorMatchedSpec})</span>
+                        </button>
+                      ) : (
+                        isSpecialtyMatchedToDoctor && (
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-emerald-700">
+                            <Check className="h-2.5 w-2.5" />
+                            <span>مطابق للطبيب</span>
+                          </span>
+                        )
+                      )}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] font-medium text-blue-800">
+                      التخصص: {resolvedSpec}
+                    </div>
+                  )}
+
+                  {/* Procedure <-> Dental Chart matching chips */}
+                  {!isEditing && isRowDental && visit.status !== 'ملغي' && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {resolvedTeeth.length > 0 ? (
+                        <>
+                          <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-700">
+                            <span
+                              className="h-2 w-2 shrink-0 rounded-full border border-slate-300"
+                              style={{ backgroundColor: siteColor }}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate max-w-[180px]">
+                              {visit.treatmentSite || formatTeethToArabicSite(resolvedTeeth)}
+                            </span>
+                            {!isColorMismatch && !isChartProcDifferent && (
+                              <Check className="h-2.5 w-2.5 text-emerald-600" />
+                            )}
+                          </span>
+                          {isColorMismatch && inferredProcColor && canEditClinicalRecords && (
+                            <button
+                              type="button"
+                              disabled={isSyncingChart}
+                              onClick={() =>
+                                void handleSyncVisitColorToProcedure(visit, inferredProcColor)
+                              }
+                              className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-[10px] font-semibold text-blue-800 disabled:opacity-60"
+                            >
+                              <span
+                                className="h-2 w-2 shrink-0 rounded-full"
+                                style={{ backgroundColor: inferredProcColor }}
+                                aria-hidden="true"
+                              />
+                              <span>مطابقة اللون ({inferredProcColorLabel || 'الإجراء'})</span>
+                            </button>
+                          )}
+                          {isChartProcDifferent &&
+                            chartRecordOnTooth &&
+                            (canEditPayments || canEditClinicalRecords) && (
+                              <button
+                                type="button"
+                                disabled={isSyncingChart}
+                                onClick={() =>
+                                  void handleSyncVisitProcedureFromChart(visit, chartRecordOnTooth)
+                                }
+                                className="inline-flex items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2 py-1 text-[10px] font-semibold text-violet-800 disabled:opacity-60"
+                              >
+                                <span>
+                                  مطابقة مع المخطط: {chartRecordOnTooth.procedure}
+                                  {chartRecordOnTooth.sessionNumber
+                                    ? ` (جلسة ${chartRecordOnTooth.sessionNumber})`
+                                    : ''}
+                                </span>
+                              </button>
+                            )}
+                        </>
+                      ) : (
+                        suggestedChartMatches &&
+                        canEditClinicalRecords && (
+                          <button
+                            type="button"
+                            disabled={isSyncingChart}
+                            onClick={() =>
+                              void handleLinkVisitToChartTeeth(
+                                visit,
+                                suggestedChartMatches.teeth,
+                                suggestedChartMatches.color
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-2 py-1 text-[10px] font-semibold text-sky-800 disabled:opacity-60"
+                          >
+                            <span
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: suggestedChartMatches.color }}
+                              aria-hidden="true"
+                            />
+                            <span>مطابقة مع {suggestedChartMatches.label}</span>
+                          </button>
+                        )
+                      )}
+                    </div>
+                  )}
+
+                  {visit.notes && (
+                    <p className="text-[11px] leading-relaxed text-slate-600">{visit.notes}</p>
+                  )}
+                </div>
+
+                {/* Doctor & Dental Chart Mini */}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2">
+                    <div className="text-[10px] font-medium text-slate-500">الطبيب والعيادة</div>
+                    {isEditing ? (
+                      <input
+                        type="text"
+                        maxLength={140}
+                        list={doctorNameOptions.length > 0 ? 'ledger-doctors-list' : undefined}
+                        value={paymentDoctorInput}
+                        onChange={(e) => {
+                          const nextDoc = e.target.value;
+                          setPaymentDoctorInput(nextDoc);
+                          const matchedSpec = resolveDoctorSpecialty(
+                            nextDoc,
+                            clinicDoctors,
+                            currentDoctorName,
+                            currentDoctorSpecialty
+                          );
+                          if (matchedSpec) {
+                            setPaymentSpecialtyInput(matchedSpec);
+                          }
+                        }}
+                        placeholder="اسم الطبيب المعالج"
+                        aria-label="تعديل اسم الطبيب المعالج"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 outline-none focus:border-blue-600"
+                      />
+                    ) : (
+                      <div className="mt-0.5 font-medium text-slate-900">
+                        {visit.doctorName.split('—')[0].trim() || 'غير محدد'}
+                      </div>
+                    )}
+                    <div className="mt-0.5 text-[11px] text-slate-500">{visit.chairNumber}</div>
+                  </div>
+
+                  {showTreatmentSiteColumn && isRowDental && (
+                    <button
+                      type="button"
+                      disabled={!canEditSite}
+                      onClick={() => canEditSite && setChartModalVisitId(visit.id)}
+                      className={`flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-right transition-colors ${
+                        canEditSite ? 'hover:border-blue-300 hover:bg-blue-50/40' : 'opacity-70'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-medium text-slate-500">موضع العلاج</div>
+                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-medium text-slate-800">
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full border border-slate-300"
+                            style={{
+                              backgroundColor: resolvedTeeth.length > 0 ? siteColor : '#e2e8f0',
+                            }}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">
+                            {visit.treatmentSite || (canEditSite ? 'تحديد على المخطط' : 'غير محدد')}
+                          </span>
+                        </div>
+                      </div>
+                      <DentalSketchMini teeth={resolvedTeeth} color={siteColor} />
+                    </button>
+                  )}
+                </div>
+
+                {/* Merged Financial Summary */}
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 px-3 py-2">
+                  {visit.status === 'ملغي' ? (
+                    <span className="text-[11px] text-slate-400">ملغي — 0 ج.م</span>
+                  ) : isEditing ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="space-y-1 text-[11px]">
+                        <span className="block text-slate-600">التكلفة:</span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          dir="ltr"
+                          autoComplete="off"
+                          value={costInput}
+                          onChange={(e) => setCostInput(sanitizeDecimalInput(e.target.value))}
+                          aria-label="تعديل تكلفة العلاج"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-right font-mono text-xs tabular-nums outline-none focus:border-blue-600"
+                        />
+                      </label>
+                      <label className="space-y-1 text-[11px]">
+                        <span className="block text-sky-700">المدفوع:</span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          dir="ltr"
+                          autoComplete="off"
+                          value={paymentInput}
+                          onChange={(e) => setPaymentInput(sanitizeDecimalInput(e.target.value))}
+                          aria-label="تعديل المبلغ المدفوع"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-right font-mono text-xs tabular-nums outline-none focus:border-blue-600"
+                        />
+                      </label>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-3 gap-2 text-center font-mono text-[11px] tabular-nums">
+                      <div>
+                        <span className="block font-sans text-[10px] text-slate-500">التكلفة</span>
+                        <span className="font-semibold text-slate-900">{formatEgp(cost)}</span>
+                      </div>
+                      <div>
+                        <span className="block font-sans text-[10px] text-slate-500">المدفوع</span>
+                        <span className="font-semibold text-sky-700">{formatEgp(paid)}</span>
+                      </div>
+                      <div>
+                        <span className="block font-sans text-[10px] text-slate-500">المتبقي</span>
+                        <span
+                          className={
+                            remaining > 0 ? 'font-bold text-rose-700' : 'font-semibold text-sky-700'
+                          }
+                        >
+                          {formatEgp(remaining)}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* X-rays & Actions */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {xrays.map((img, idx) => {
+                      const isBroken = Boolean(failedImageKeys[img.id]);
+                      return (
+                        <button
+                          key={`m-${img.id}`}
+                          type="button"
+                          title={img.title}
+                          onClick={() =>
+                            setLightboxState({
+                              visitId: visit.id,
+                              index: idx,
+                              inverted: false,
+                              zoomed: false,
+                            })
+                          }
+                          className="relative h-10 w-12 overflow-hidden rounded-lg border border-slate-300 bg-slate-950"
+                        >
+                          {isBroken ? (
+                            <div className="flex h-full w-full items-center justify-center bg-slate-900 text-blue-400">
+                              <Scan className="h-4 w-4" />
+                            </div>
+                          ) : (
+                            <XrayImage
+                              url={img.url}
+                              alt={img.title}
+                              onError={() =>
+                                setFailedImageKeys((prev) => ({
+                                  ...prev,
+                                  [img.id]: true,
+                                }))
+                              }
+                              className="h-full w-full object-cover"
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                    {canUpload && (
+                      <label
+                        className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-2.5 text-[11px] font-medium text-slate-700 ${
+                          isUploading ? 'pointer-events-none opacity-60' : ''
+                        }`}
+                      >
+                        <ImagePlus className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                        <span>
+                          {isUploading ? 'جاري الرفع...' : xrays.length === 0 ? 'رفع أشعة' : 'إضافة'}
+                        </span>
+                        <input
+                          type="file"
+                          multiple
+                          accept="image/jpeg,image/png,image/webp,image/bmp,.jpg,.jpeg,.png,.webp,.bmp"
+                          disabled={isUploading}
+                          className="sr-only"
+                          onChange={(e) => {
+                            const files = e.target.files;
+                            if (files?.length) {
+                              void handleXrayUpload(visit, files);
+                            }
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {isUpcoming && (
+                      <select
+                        value={visit.status}
+                        onChange={(e) =>
+                          void onUpdateBookingStatus(visit.id, e.target.value as BookingStatus)
+                        }
+                        aria-label={`تغيير حالة زيارة ${visit.procedure}`}
+                        className="min-h-[38px] rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 outline-none focus:border-blue-600"
+                      >
+                        <option value="مؤكد">مؤكد</option>
+                        <option value="في الانتظار">في الانتظار</option>
+                        <option value="قيد الكشف">قيد الكشف</option>
+                        <option value="مكتمل">مكتمل</option>
+                        <option value="ملغي">ملغي</option>
+                      </select>
+                    )}
+                    {visit.status !== 'ملغي' &&
+                      (isEditing ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={savingPayment}
+                            onClick={() => void savePaymentEdit(visit)}
+                            className="min-h-[38px] rounded-lg bg-blue-700 px-3.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+                          >
+                            حفظ
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPaymentId(null);
+                              setPaymentEditError('');
+                            }}
+                            className="min-h-[38px] rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-600 hover:bg-slate-100"
+                          >
+                            إلغاء
+                          </button>
+                        </>
+                      ) : (
+                        canEditPayments && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => startEditPayment(visit)}
+                              className="min-h-[38px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:border-blue-600 hover:text-blue-800"
+                            >
+                              تعديل
+                            </button>
+                            {remaining > 0 && (
+                              <button
+                                type="button"
+                                disabled={savingPayment}
+                                onClick={() => void settleFullBooking(visit)}
+                                className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-sky-600 px-3 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-60"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                                <span>سداد</span>
+                              </button>
+                            )}
+                          </>
+                        )
+                      ))}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Desktop Table View (md+) */}
+        <div className="hidden overflow-x-auto md:block">
           <table className="w-full text-right text-xs">
             <thead className="border-b border-slate-200/80 bg-slate-50/70 font-semibold text-slate-600">
               <tr>
@@ -2212,87 +3132,361 @@ export function PatientOverview({
                       </div>
                     </td>
                     <td className="px-3.5 py-3.5 align-top">
-                      {isEditing ? (
-                        <div className="flex min-w-[210px] flex-wrap items-center gap-1.5">
-                          <input
-                            type="text"
-                            maxLength={160}
-                            list={isRowDental ? 'ledger-dental-procedures-list' : undefined}
-                            value={procedureInput}
-                            onChange={(e) => setProcedureInput(e.target.value)}
-                            placeholder={
-                              isRowDental
-                                ? 'نوع العلاج (علاج عصب، حشو...)'
-                                : 'نوع الإجراء'
-                            }
-                            aria-label="تعديل نوع العلاج أو الإجراء"
-                            className="min-w-[140px] flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 outline-none focus:border-blue-600"
-                          />
-                          {isRowDental && (
-                            <input
-                              type="number"
-                              min={1}
-                              max={99}
-                              step={1}
-                              inputMode="numeric"
-                              dir="ltr"
-                              value={procedureSessionInput}
-                              onChange={(e) => setProcedureSessionInput(e.target.value)}
-                              placeholder="جلسة"
-                              aria-label="رقم الجلسة"
-                              className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
-                            />
-                          )}
-                        </div>
-                      ) : (
-                        (() => {
-                          const parsed = parseProcedureWithSession(visit.procedure);
-                          return (
-                            <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-900">
-                              <span>{parsed.treatmentType || visit.procedure}</span>
-                              {parsed.sessionNumber && (
-                                <span className="inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-blue-800 whitespace-nowrap">
-                                  جلسة {parsed.sessionNumber}
-                                </span>
-                              )}
-                            </div>
+                      {(() => {
+                        const parsedProc = parseProcedureWithSession(visit.procedure);
+                        const activeProcText = isEditing
+                          ? procedureInput
+                          : parsedProc.treatmentType || visit.procedure;
+                        const activeDoctorText = isEditing ? paymentDoctorInput : visit.doctorName;
+                        const doctorMatchedSpec = resolveDoctorSpecialty(
+                          activeDoctorText,
+                          clinicDoctors,
+                          currentDoctorName,
+                          currentDoctorSpecialty
+                        );
+                        const isSpecialtyMatchedToDoctor = Boolean(
+                          doctorMatchedSpec &&
+                            normalizeArabicSearch(
+                              (isEditing
+                                ? paymentSpecialtyInput
+                                : visit.specialty || resolvedSpec) || ''
+                            ) === normalizeArabicSearch(doctorMatchedSpec)
+                        );
+                        const isSpecialtyMismatched = Boolean(
+                          doctorMatchedSpec &&
+                            visit.specialty?.trim() &&
+                            normalizeArabicSearch(visit.specialty) !==
+                              normalizeArabicSearch(doctorMatchedSpec)
+                        );
+                        const inferredProcColor = isRowDental
+                          ? inferDentalColorFromProcedure(activeProcText)
+                          : undefined;
+                        const inferredProcColorLabel =
+                          getDentalColorShortLabel(inferredProcColor);
+                        const isColorMismatch = Boolean(
+                          isRowDental &&
+                            resolvedTeeth.length > 0 &&
+                            inferredProcColor &&
+                            siteColor.toLowerCase() !== inferredProcColor.toLowerCase()
+                        );
+                        const isSyncingChart = syncingVisitChartId === visit.id;
+
+                        const chartRecordOnTooth = (() => {
+                          if (!isRowDental || resolvedTeeth.length === 0) return null;
+                          for (const fdi of resolvedTeeth) {
+                            const records = dentalTreatmentsByTooth.get(fdi) ?? [];
+                            const exact = records.find((r) =>
+                              isBookingToothTreatmentPrefix(r.id, visit.id)
+                            );
+                            if (exact) return exact;
+                          }
+                          for (const fdi of resolvedTeeth) {
+                            const records = dentalTreatmentsByTooth.get(fdi) ?? [];
+                            if (records.length > 0) return records[0];
+                          }
+                          return null;
+                        })();
+
+                        const isChartProcDifferent = Boolean(
+                          chartRecordOnTooth &&
+                            (normalizeArabicSearch(chartRecordOnTooth.procedure) !==
+                              normalizeArabicSearch(parsedProc.treatmentType || visit.procedure) ||
+                              String(chartRecordOnTooth.sessionNumber || '') !==
+                                (parsedProc.sessionNumber || ''))
+                        );
+
+                        const suggestedChartMatches = (() => {
+                          if (!isRowDental || resolvedTeeth.length > 0) return null;
+                          const normProc = normalizeArabicSearch(
+                            parsedProc.treatmentType || visit.procedure
                           );
-                        })()
-                      )}
-                      <div className="mt-0.5 text-[11px] text-slate-500">
-                        {visit.visitType || 'كشف'} · {visit.source}
-                      </div>
-                      {onUpdateBookingSpecialty && visit.status !== 'ملغي' ? (
-                        <div className="mt-1.5 flex items-center gap-1.5">
-                          <span className="text-[11px] text-slate-500">التخصص:</span>
-                          <select
-                            value={
-                              visit.specialty?.trim() ||
-                              (resolvedSpec !== 'غير محدد التخصص' ? resolvedSpec : '')
+                          if (!normProc || /^(كشف|فحص|متابعه|حجز)/.test(normProc)) return null;
+                          const matchedTeeth: number[] = [];
+                          let matchColor: string | undefined;
+                          for (const [fdi, records] of dentalTreatmentsByTooth.entries()) {
+                            const hit = records.find((r) => {
+                              const rn = normalizeArabicSearch(r.procedure);
+                              return rn && (rn === normProc || rn.includes(normProc) || normProc.includes(rn));
+                            });
+                            if (hit) {
+                              matchedTeeth.push(fdi);
+                              if (!matchColor && hit.color) matchColor = hit.color;
                             }
-                            disabled={isUpdatingSpec}
-                            onChange={(e) =>
-                              void handleChangeVisitSpecialty(visit.id, e.target.value)
-                            }
-                            aria-label={`تحديد التخصص الطبي لزيارة ${visit.date}`}
-                            className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-blue-800 outline-none focus:border-blue-600 disabled:opacity-60"
-                          >
-                            <option value="">غير محدد</option>
-                            {specialtySelectChoices.map((spec) => (
-                              <option key={spec} value={spec}>
-                                {spec}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      ) : (
-                        <div className="mt-0.5 text-[11px] font-medium text-blue-800">
-                          التخصص: {resolvedSpec}
-                        </div>
-                      )}
-                      {visit.notes && (
-                        <p className="mt-1 text-[11px] leading-relaxed text-slate-600">{visit.notes}</p>
-                      )}
+                          }
+                          if (matchedTeeth.length === 0) return null;
+                          matchedTeeth.sort((a, b) => a - b);
+                          return {
+                            teeth: matchedTeeth,
+                            label: formatTeethToArabicSite(matchedTeeth),
+                            color: matchColor || inferredProcColor || DEFAULT_TREATMENT_COLOR,
+                          };
+                        })();
+
+                        return (
+                          <>
+                            {isEditing ? (
+                              <div className="space-y-1.5">
+                                <div className="flex min-w-[210px] flex-wrap items-center gap-1.5">
+                                  <input
+                                    type="text"
+                                    maxLength={160}
+                                    list={
+                                      isRowDental ? 'ledger-dental-procedures-list' : undefined
+                                    }
+                                    value={procedureInput}
+                                    onChange={(e) => setProcedureInput(e.target.value)}
+                                    placeholder={
+                                      isRowDental
+                                        ? 'نوع العلاج (علاج عصب، حشو...)'
+                                        : 'نوع الإجراء'
+                                    }
+                                    aria-label="تعديل نوع العلاج أو الإجراء"
+                                    className="min-w-[140px] flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 outline-none focus:border-blue-600"
+                                  />
+                                  {isRowDental && (
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      max={99}
+                                      step={1}
+                                      inputMode="numeric"
+                                      dir="ltr"
+                                      value={procedureSessionInput}
+                                      onChange={(e) => setProcedureSessionInput(e.target.value)}
+                                      placeholder="جلسة"
+                                      aria-label="رقم الجلسة"
+                                      className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-blue-600"
+                                    />
+                                  )}
+                                </div>
+                                {isRowDental && inferredProcColor && (
+                                  <div className="flex items-center gap-1.5 text-[10px] font-medium text-slate-600">
+                                    <span
+                                      className="h-2.5 w-2.5 shrink-0 rounded-full border border-slate-300"
+                                      style={{ backgroundColor: inferredProcColor }}
+                                      aria-hidden="true"
+                                    />
+                                    <span>
+                                      لون الدنتال شارت المطابق:{' '}
+                                      {inferredProcColorLabel || 'مخصص'}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-900">
+                                <span>{parsedProc.treatmentType || visit.procedure}</span>
+                                {parsedProc.sessionNumber && (
+                                  <span className="inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-blue-800 whitespace-nowrap">
+                                    جلسة {parsedProc.sessionNumber}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
+                            <div className="mt-0.5 text-[11px] text-slate-500">
+                              {visit.visitType || 'كشف'} · {visit.source}
+                            </div>
+
+                            {/* Specialty matched to treating doctor */}
+                            {isEditing ? (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                <span className="text-[11px] text-slate-500">التخصص:</span>
+                                <select
+                                  value={paymentSpecialtyInput}
+                                  onChange={(e) => setPaymentSpecialtyInput(e.target.value)}
+                                  aria-label={`تخصص زيارة ${visit.date}`}
+                                  className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-blue-800 outline-none focus:border-blue-600"
+                                >
+                                  <option value="">غير محدد</option>
+                                  {specialtySelectChoices.map((spec) => (
+                                    <option key={spec} value={spec}>
+                                      {spec}
+                                    </option>
+                                  ))}
+                                </select>
+                                {doctorMatchedSpec && (
+                                  <span
+                                    className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                                      isSpecialtyMatchedToDoctor
+                                        ? 'bg-emerald-50 text-emerald-700'
+                                        : 'bg-amber-50 text-amber-800'
+                                    }`}
+                                  >
+                                    {isSpecialtyMatchedToDoctor && (
+                                      <Check className="h-2.5 w-2.5" />
+                                    )}
+                                    <span>
+                                      {isSpecialtyMatchedToDoctor
+                                        ? 'مطابق للطبيب'
+                                        : `تخصص الطبيب: ${doctorMatchedSpec}`}
+                                    </span>
+                                  </span>
+                                )}
+                              </div>
+                            ) : onUpdateBookingSpecialty && visit.status !== 'ملغي' ? (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                <span className="text-[11px] text-slate-500">التخصص:</span>
+                                <select
+                                  value={
+                                    visit.specialty?.trim() ||
+                                    (resolvedSpec !== 'غير محدد التخصص' ? resolvedSpec : '')
+                                  }
+                                  disabled={isUpdatingSpec}
+                                  onChange={(e) =>
+                                    void handleChangeVisitSpecialty(visit.id, e.target.value)
+                                  }
+                                  aria-label={`تحديد التخصص الطبي لزيارة ${visit.date}`}
+                                  className={`rounded-lg border bg-white px-2 py-0.5 text-[11px] font-medium outline-none focus:border-blue-600 disabled:opacity-60 ${
+                                    isSpecialtyMismatched
+                                      ? 'border-amber-300 text-amber-900'
+                                      : 'border-slate-200 text-blue-800'
+                                  }`}
+                                >
+                                  <option value="">غير محدد</option>
+                                  {specialtySelectChoices.map((spec) => (
+                                    <option key={spec} value={spec}>
+                                      {spec}
+                                    </option>
+                                  ))}
+                                </select>
+                                {isSpecialtyMismatched && doctorMatchedSpec ? (
+                                  <button
+                                    type="button"
+                                    disabled={isUpdatingSpec}
+                                    onClick={() =>
+                                      void handleChangeVisitSpecialty(visit.id, doctorMatchedSpec)
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 transition-colors hover:bg-amber-100 disabled:opacity-60 whitespace-nowrap"
+                                    title="تحديث تخصص الزيارة ليطابق تخصص الطبيب المعالج"
+                                  >
+                                    <span>مطابقة مع الطبيب ({doctorMatchedSpec})</span>
+                                  </button>
+                                ) : (
+                                  isSpecialtyMatchedToDoctor && (
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-emerald-700 whitespace-nowrap">
+                                      <Check className="h-2.5 w-2.5" />
+                                      <span>مطابق للطبيب</span>
+                                    </span>
+                                  )
+                                )}
+                              </div>
+                            ) : (
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-blue-800">
+                                <span>التخصص: {resolvedSpec}</span>
+                                {isSpecialtyMatchedToDoctor && (
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] text-emerald-700">
+                                    <Check className="h-2.5 w-2.5" />
+                                    <span>مطابق للطبيب</span>
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Procedure <-> Dental Chart site matching indicator */}
+                            {!isEditing && isRowDental && visit.status !== 'ملغي' && (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                {resolvedTeeth.length > 0 ? (
+                                  <>
+                                    <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 whitespace-nowrap">
+                                      <span
+                                        className="h-2 w-2 shrink-0 rounded-full border border-slate-300"
+                                        style={{ backgroundColor: siteColor }}
+                                        aria-hidden="true"
+                                      />
+                                      <span className="max-w-[140px] truncate">
+                                        {visit.treatmentSite ||
+                                          formatTeethToArabicSite(resolvedTeeth)}
+                                      </span>
+                                      {!isColorMismatch && !isChartProcDifferent && (
+                                        <Check className="h-2.5 w-2.5 text-emerald-600" />
+                                      )}
+                                    </span>
+
+                                    {isColorMismatch && inferredProcColor && canEditClinicalRecords && (
+                                      <button
+                                        type="button"
+                                        disabled={isSyncingChart}
+                                        onClick={() =>
+                                          void handleSyncVisitColorToProcedure(
+                                            visit,
+                                            inferredProcColor
+                                          )
+                                        }
+                                        className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-800 transition-colors hover:bg-blue-100 disabled:opacity-60 whitespace-nowrap"
+                                        title="تحديث لون موضع العلاج ليطابق نوع الإجراء"
+                                      >
+                                        <span
+                                          className="h-2 w-2 shrink-0 rounded-full"
+                                          style={{ backgroundColor: inferredProcColor }}
+                                          aria-hidden="true"
+                                        />
+                                        <span>
+                                          مطابقة اللون ({inferredProcColorLabel || 'الإجراء'})
+                                        </span>
+                                      </button>
+                                    )}
+
+                                    {isChartProcDifferent &&
+                                      chartRecordOnTooth &&
+                                      (canEditPayments || canEditClinicalRecords) && (
+                                        <button
+                                          type="button"
+                                          disabled={isSyncingChart}
+                                          onClick={() =>
+                                            void handleSyncVisitProcedureFromChart(
+                                              visit,
+                                              chartRecordOnTooth
+                                            )
+                                          }
+                                          className="inline-flex items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-800 transition-colors hover:bg-violet-100 disabled:opacity-60 whitespace-nowrap"
+                                          title="تحديث الإجراء ليتطابق مع المسجل على الدنتال شارت لهذا السن"
+                                        >
+                                          <span>
+                                            مطابقة مع المخطط: {chartRecordOnTooth.procedure}
+                                            {chartRecordOnTooth.sessionNumber
+                                              ? ` (جلسة ${chartRecordOnTooth.sessionNumber})`
+                                              : ''}
+                                          </span>
+                                        </button>
+                                      )}
+                                  </>
+                                ) : (
+                                  suggestedChartMatches &&
+                                  canEditClinicalRecords && (
+                                    <button
+                                      type="button"
+                                      disabled={isSyncingChart}
+                                      onClick={() =>
+                                        void handleLinkVisitToChartTeeth(
+                                          visit,
+                                          suggestedChartMatches.teeth,
+                                          suggestedChartMatches.color
+                                        )
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800 transition-colors hover:bg-sky-100 disabled:opacity-60 whitespace-nowrap"
+                                      title="ربط الإجراء بنفس موضع العلاج المطابق في الدنتال شارت"
+                                    >
+                                      <span
+                                        className="h-2 w-2 shrink-0 rounded-full"
+                                        style={{ backgroundColor: suggestedChartMatches.color }}
+                                        aria-hidden="true"
+                                      />
+                                      <span>مطابقة مع {suggestedChartMatches.label}</span>
+                                    </button>
+                                  )
+                                )}
+                              </div>
+                            )}
+
+                            {visit.notes && (
+                              <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                                {visit.notes}
+                              </p>
+                            )}
+                          </>
+                        );
+                      })()}
                     </td>
                     {showTreatmentSiteColumn && (
                       <td className="px-3.5 py-3.5 align-top">
@@ -2354,7 +3548,19 @@ export function PatientOverview({
                           maxLength={140}
                           list={doctorNameOptions.length > 0 ? 'ledger-doctors-list' : undefined}
                           value={paymentDoctorInput}
-                          onChange={(e) => setPaymentDoctorInput(e.target.value)}
+                          onChange={(e) => {
+                            const nextDoc = e.target.value;
+                            setPaymentDoctorInput(nextDoc);
+                            const matchedSpec = resolveDoctorSpecialty(
+                              nextDoc,
+                              clinicDoctors,
+                              currentDoctorName,
+                              currentDoctorSpecialty
+                            );
+                            if (matchedSpec) {
+                              setPaymentSpecialtyInput(matchedSpec);
+                            }
+                          }}
                           placeholder="اسم الطبيب المعالج"
                           aria-label="تعديل اسم الطبيب المعالج"
                           className="w-36 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 outline-none focus:border-blue-600"
@@ -5579,7 +6785,7 @@ export function PatientOverview({
               </button>
             </div>
 
-            <form onSubmit={handleCreateNewPatient} className="max-h-[80vh] space-y-4 overflow-y-auto p-5">
+            <form onSubmit={handleCreateNewPatient} className="max-h-[82dvh] space-y-4 overflow-y-auto p-4 sm:p-5">
               {npError && (
                 <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800">
                   {npError}
@@ -5776,7 +6982,7 @@ export function PatientOverview({
 
             <form
               onSubmit={handleSaveSpecialtyFileSubmit}
-              className="max-h-[80vh] space-y-4 overflow-y-auto p-5"
+              className="max-h-[82dvh] space-y-4 overflow-y-auto p-4 sm:p-5"
             >
               {sfError && (
                 <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800">
@@ -6037,7 +7243,7 @@ export function PatientOverview({
           onClick={() => setLightboxState(null)}
         >
           <div
-            className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 text-white shadow-2xl"
+            className="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 text-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
@@ -6255,7 +7461,11 @@ export function PatientOverview({
           title={`تحديد موضع العلاج — ${activeChartVisit.procedure}`}
           initialSite={activeChartVisit.treatmentSite}
           initialTeeth={activeChartVisit.treatmentTeeth}
-          initialColor={activeChartVisit.treatmentColor}
+          initialColor={
+            activeChartVisit.treatmentColor ||
+            inferDentalColorFromProcedure(activeChartVisit.procedure) ||
+            DEFAULT_TREATMENT_COLOR
+          }
           toothMetaByFdi={dentalToothMetaByFdi}
           onSave={async (payload) => {
             setXrayError('');

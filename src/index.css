@@ -12,6 +12,26 @@
     direction: rtl;
     background-color: #f5f8fc;
     color: #0f172a;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    overflow-x: clip;
+  }
+
+  body {
+    overflow-x: clip;
+    min-height: 100vh;
+    min-height: 100dvh;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea,
+  label[for],
+  [role="button"] {
+    touch-action: manipulation;
   }
 
   h1, h2, h3, .font-display {
@@ -22,6 +42,33 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  /* Smooth momentum scrolling for horizontally scrollable tables & carousels on iOS/Android */
+  .overflow-x-auto,
+  .overflow-y-auto {
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .overflow-x-auto {
+    overscroll-behavior-x: contain;
+  }
+
+  /* Prevent iOS Safari from auto-zooming viewport when focusing form fields */
+  @media (max-width: 640px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),
+    select,
+    textarea {
+      font-size: 16px;
+    }
+  }
+}
+
+.safe-pb {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.safe-pt {
+  padding-top: env(safe-area-inset-top);
 }
 
 .clinical-canvas {

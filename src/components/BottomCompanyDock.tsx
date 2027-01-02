@@ -240,9 +240,9 @@ export function BottomCompanyDock({
             ? 'شريط اختصارات المعمل الفني السريع'
             : 'شريط اختصارات شركة الصيانة السريع'
       }
-      className="sticky bottom-0 z-30 mt-6 border-t border-blue-600/80 bg-blue-700 text-white shadow-[0_-6px_24px_rgba(29,78,216,0.24)]"
+      className="sticky bottom-0 z-30 mt-6 border-t border-blue-600/80 bg-blue-700 pb-[env(safe-area-inset-bottom)] text-white shadow-[0_-6px_24px_rgba(29,78,216,0.24)]"
     >
-      <div className="mx-auto grid max-w-[1440px] grid-cols-5 items-center gap-1 px-2 py-1.5 sm:gap-2 sm:px-6 sm:py-2 lg:px-8">
+      <div className="mx-auto grid max-w-[1440px] grid-cols-5 items-center gap-0.5 px-1.5 py-1.5 min-[380px]:gap-1 min-[380px]:px-2 sm:gap-2 sm:px-6 sm:py-2 lg:px-8">
         {sideItemsRight.map((item) => {
           const Icon = item.icon;
           const hasAlerts = item.badgeCount > 0;
@@ -307,7 +307,7 @@ export function BottomCompanyDock({
             onClick={() => onOpenNewOrders(metrics.defaultRequestsTab)}
             aria-label={`طلبات جديدة (${metrics.newOrdersCount})`}
             aria-pressed={requestsActive}
-            className={`-mt-6 flex h-[74px] w-[74px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-full border-4 border-blue-700 bg-yellow-400 px-1 text-slate-950 transition-transform duration-150 hover:scale-[1.03] hover:bg-yellow-300 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yellow-200 sm:-mt-7 sm:h-[84px] sm:w-[84px] ${
+            className={`-mt-5 flex h-[62px] w-[62px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-full border-[3px] border-blue-700 bg-yellow-400 px-0.5 text-slate-950 transition-transform duration-150 hover:scale-[1.03] hover:bg-yellow-300 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yellow-200 min-[380px]:-mt-6 min-[380px]:h-[72px] min-[380px]:w-[72px] min-[380px]:border-4 min-[380px]:px-1 sm:-mt-7 sm:h-[84px] sm:w-[84px] ${
               requestsActive
                 ? 'ring-2 ring-yellow-200 shadow-[0_6px_20px_rgba(250,204,21,0.45)]'
                 : 'shadow-lg'

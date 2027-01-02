@@ -571,7 +571,7 @@ export function AccountSidePanel({
     >
       <div className="fixed inset-0" onClick={onClose} />
 
-      <aside className="relative z-10 flex h-full w-full max-w-sm flex-col border-r border-slate-200 bg-white shadow-2xl">
+      <aside className="relative z-10 flex h-dvh max-h-dvh w-full max-w-[min(24rem,94vw)] flex-col border-r border-slate-200 bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
           <div className="flex items-center gap-2">
             {currentUser ? (
