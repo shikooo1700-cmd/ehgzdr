@@ -96,6 +96,7 @@ import type {
 import {
   ADMIN_BOOTSTRAP_EMAIL,
   archiveAndDeleteFirestoreDoctor,
+  archiveAndDeleteFirestorePatientSpecialtyFile,
   cleanupRejectedPublicDoctorsForAdmin,
   cleanupUnregisteredCompaniesForAdmin,
   createFirestoreBooking,
@@ -104,12 +105,12 @@ import {
   createFirestoreMaintenanceTicket,
   createFirestoreSupplyOrder,
   deleteFirestoreArchivedDoctorRecord,
+  deleteFirestoreArchivedPatientFile,
   deleteFirestoreBooking,
   deleteFirestoreClinicDoctor,
   deleteFirestoreClinicExpense,
   deleteFirestoreCompaniesByOwner,
   deleteFirestoreCompanyDirectoryEntry,
-  deleteFirestorePatientSpecialtyFile,
   deleteFirestoreServiceReview,
   ensureFirestoreCompanyDirectoryEntry,
   ensureFirestorePublicDoctorEntry,
@@ -126,12 +127,14 @@ import {
   seedUserFirestoreIfEmpty,
   subscribeAdminPlatformBookings,
   subscribeArchivedDoctors,
+  subscribeArchivedPatientFiles,
   subscribeClinicDoctors,
   subscribeFirestoreRegistrations,
   subscribeMyAllClinicMemberships,
   subscribeMyClinicMembership,
   subscribePatientProfiles,
   subscribePatientSpecialtyFiles,
+  restoreFirestoreArchivedPatientFile,
   subscribePublicBookedSlots,
   subscribePublicDoctors,
   subscribeUserWorkspace,
@@ -182,6 +185,7 @@ import type {
   NavSection,
   PatientBooking,
   PatientGeneralProfile,
+  ArchivedPatientSpecialtyFile,
   PatientSpecialtyFile,
   PlatformAggregateCounts,
   ServiceEntityType,
@@ -492,6 +496,7 @@ export default function App() {
   const syncedClinicSlotsRef = useRef<string>('');
   const [patientProfiles, setPatientProfiles] = useState<PatientGeneralProfile[]>([]);
   const [patientSpecialtyFiles, setPatientSpecialtyFiles] = useState<PatientSpecialtyFile[]>([]);
+  const [archivedPatientFiles, setArchivedPatientFiles] = useState<ArchivedPatientSpecialtyFile[]>([]);
   const [serviceReviews, setServiceReviews] = useState<ServiceReview[]>([]);
   const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1228,6 +1233,24 @@ export default function App() {
       unsubSpecialtyFiles();
     };
   }, [firebaseUser, authUser?.role, effectiveClinicOwnerId]);
+
+  useEffect(() => {
+    if (
+      !firebaseUser ||
+      authUser?.role !== 'doctor' ||
+      !effectiveClinicOwnerId ||
+      !clinicPermissions.canDeletePatientRecords
+    ) {
+      setArchivedPatientFiles([]);
+      return;
+    }
+    return subscribeArchivedPatientFiles(effectiveClinicOwnerId, setArchivedPatientFiles);
+  }, [
+    firebaseUser,
+    authUser?.role,
+    effectiveClinicOwnerId,
+    clinicPermissions.canDeletePatientRecords,
+  ]);
 
   useEffect(() => {
     if (!firebaseUser || !authUser || authUser.role !== 'doctor') {
@@ -2903,12 +2926,73 @@ export default function App() {
     return localFile;
   }
 
-  async function handleDeletePatientSpecialtyFile(file: PatientSpecialtyFile): Promise<void> {
+  async function handleDeletePatientSpecialtyFile(
+    file: PatientSpecialtyFile,
+    archiveReason?: string
+  ): Promise<void> {
     if (firebaseUser && effectiveClinicOwnerId) {
-      await deleteFirestorePatientSpecialtyFile(file.id);
+      await archiveAndDeleteFirestorePatientSpecialtyFile(file, {
+        archivedByName: authUser?.fullName,
+        archiveReason,
+      });
       return;
     }
+    const localArchive: ArchivedPatientSpecialtyFile = {
+      ...file,
+      id: `apf_${file.id}_${Date.now()}`,
+      originalFileId: file.id,
+      archiveReason: archiveReason?.trim() || undefined,
+      archivedBy: authUser?.id || 'local-manager',
+      archivedByName: authUser?.fullName || 'مدير العيادة',
+      archivedAt: new Date().toISOString(),
+      originalCreatedAt: file.createdAt,
+    };
+    setArchivedPatientFiles((prev) => [localArchive, ...prev]);
     setPatientSpecialtyFiles((prev) => prev.filter((f) => f.id !== file.id));
+  }
+
+  async function handleRestoreArchivedPatientFile(
+    record: ArchivedPatientSpecialtyFile
+  ): Promise<void> {
+    if (firebaseUser && effectiveClinicOwnerId) {
+      await restoreFirestoreArchivedPatientFile(record);
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const restored: PatientSpecialtyFile = {
+      id: record.originalFileId || `psf_restored_${Date.now()}`,
+      ownerId: record.ownerId,
+      patientKey: record.patientKey,
+      patientName: record.patientName,
+      patientPhone: record.patientPhone,
+      specialty: record.specialty,
+      fileCode: record.fileCode,
+      attendingDoctor: record.attendingDoctor,
+      chiefComplaint: record.chiefComplaint,
+      diagnosis: record.diagnosis,
+      treatmentPlan: record.treatmentPlan,
+      prescriptions: record.prescriptions,
+      specialtyMetrics: record.specialtyMetrics,
+      clinicalNotes: record.clinicalNotes,
+      treatmentSite: record.treatmentSite,
+      treatmentTeeth: record.treatmentTeeth,
+      treatmentColor: record.treatmentColor,
+      toothTreatments: record.toothTreatments,
+      lastVisitDate: record.lastVisitDate,
+      status: record.status,
+      createdAt: record.originalCreatedAt || nowIso,
+      updatedAt: nowIso,
+    };
+    setPatientSpecialtyFiles((prev) => [...prev, restored]);
+    setArchivedPatientFiles((prev) => prev.filter((item) => item.id !== record.id));
+  }
+
+  async function handleDeleteArchivedPatientFile(recordId: string): Promise<void> {
+    if (firebaseUser && effectiveClinicOwnerId) {
+      await deleteFirestoreArchivedPatientFile(recordId);
+      return;
+    }
+    setArchivedPatientFiles((prev) => prev.filter((item) => item.id !== recordId));
   }
 
   async function handleSwitchClinic(
@@ -4137,9 +4221,22 @@ export default function App() {
                           ? handleSavePatientSpecialtyFile
                           : undefined
                       }
+                      archivedPatientFiles={
+                        clinicPermissions.canDeletePatientRecords ? archivedPatientFiles : []
+                      }
                       onDeletePatientSpecialtyFile={
                         clinicPermissions.canDeletePatientRecords
                           ? handleDeletePatientSpecialtyFile
+                          : undefined
+                      }
+                      onRestoreArchivedPatientFile={
+                        clinicPermissions.canDeletePatientRecords
+                          ? handleRestoreArchivedPatientFile
+                          : undefined
+                      }
+                      onDeleteArchivedPatientFile={
+                        clinicPermissions.canDeletePatientRecords
+                          ? handleDeleteArchivedPatientFile
                           : undefined
                       }
                       onOpenWhatsAppReminder={(booking, isConfirmation = true) =>

@@ -784,6 +784,48 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidArchivedPatientSpecialtyFile(data) {
+      return data.keys().hasAll([
+          'id', 'originalFileId', 'ownerId', 'patientKey', 'patientName',
+          'patientPhone', 'specialty', 'status', 'archivedBy', 'archivedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'originalFileId', 'ownerId', 'patientKey', 'patientName',
+          'patientPhone', 'specialty', 'fileCode', 'attendingDoctor',
+          'chiefComplaint', 'diagnosis', 'treatmentPlan', 'prescriptions',
+          'specialtyMetrics', 'clinicalNotes', 'treatmentSite', 'treatmentTeeth',
+          'treatmentColor', 'toothTreatments', 'lastVisitDate', 'status',
+          'archiveReason', 'archivedBy', 'archivedByName', 'archivedAt',
+          'originalCreatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.originalFileId)
+        && isValidId(data.ownerId)
+        && data.patientKey is string && data.patientKey.size() >= 1 && data.patientKey.size() <= 140
+        && data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 120
+        && data.patientPhone is string && data.patientPhone.size() >= 1 && data.patientPhone.size() <= 30
+        && data.specialty is string && data.specialty.size() >= 1 && data.specialty.size() <= 100
+        && (!('fileCode' in data) || (data.fileCode is string && data.fileCode.size() <= 40))
+        && (!('attendingDoctor' in data) || (data.attendingDoctor is string && data.attendingDoctor.size() <= 140))
+        && (!('chiefComplaint' in data) || (data.chiefComplaint is string && data.chiefComplaint.size() <= 500))
+        && (!('diagnosis' in data) || (data.diagnosis is string && data.diagnosis.size() <= 600))
+        && (!('treatmentPlan' in data) || (data.treatmentPlan is string && data.treatmentPlan.size() <= 1000))
+        && (!('prescriptions' in data) || (data.prescriptions is string && data.prescriptions.size() <= 800))
+        && (!('specialtyMetrics' in data) || (data.specialtyMetrics is string && data.specialtyMetrics.size() <= 600))
+        && (!('clinicalNotes' in data) || (data.clinicalNotes is string && data.clinicalNotes.size() <= 1000))
+        && (!('treatmentSite' in data) || (data.treatmentSite is string && data.treatmentSite.size() <= 120))
+        && (!('treatmentTeeth' in data) || (data.treatmentTeeth is list && data.treatmentTeeth.size() <= 32 && (data.treatmentTeeth.size() == 0 || (data.treatmentTeeth[0] is number && data.treatmentTeeth[0] >= 11 && data.treatmentTeeth[0] <= 85))))
+        && (!('treatmentColor' in data) || (data.treatmentColor is string && data.treatmentColor.size() <= 20))
+        && (!('toothTreatments' in data) || (data.toothTreatments is list && data.toothTreatments.size() <= 100 && (data.toothTreatments.size() == 0 || data.toothTreatments[0] is map)))
+        && (!('lastVisitDate' in data) || (data.lastVisitDate is string && data.lastVisitDate.size() <= 20))
+        && data.status in ['نشط', 'متابعة', 'مكتمل']
+        && (!('archiveReason' in data) || (data.archiveReason is string && data.archiveReason.size() <= 300))
+        && isValidId(data.archivedBy)
+        && (!('archivedByName' in data) || (data.archivedByName is string && data.archivedByName.size() <= 120))
+        && data.archivedAt is timestamp
+        && (!('originalCreatedAt' in data) || (data.originalCreatedAt is string && data.originalCreatedAt.size() <= 40));
+    }
+
     function isValidPublicDoctor(data) {
       return data.keys().hasAll([
           'id', 'ownerId', 'fullLabel', 'name', 'title', 'specialty', 'clinicName',
@@ -1242,6 +1284,26 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
       allow delete: if isApprovedDoctorOrAdmin() && isValidId(fileId) && (canClinicDeletePatientRecords(existing().ownerId) || isAdmin());
+    }
+
+    // Archived Patient Specialty Files Collection (Manager-only immutable archive records)
+    match /archivedPatientFiles/{docId} {
+      allow get: if isApprovedDoctorOrAdmin()
+        && isValidId(docId)
+        && (resource == null || canClinicDeletePatientRecords(existing().ownerId) || isAdmin());
+      allow list: if isApprovedDoctorOrAdmin()
+        && (canClinicDeletePatientRecords(existing().ownerId) || isBootstrappedAdmin());
+      allow create: if isApprovedDoctorOrAdmin()
+        && isValidId(docId)
+        && isValidArchivedPatientSpecialtyFile(incoming())
+        && incoming().id == docId
+        && (canClinicDeletePatientRecords(incoming().ownerId) || isBootstrappedAdmin())
+        && incoming().archivedBy == request.auth.uid
+        && incoming().archivedAt == request.time;
+      allow update: if false;
+      allow delete: if isApprovedDoctorOrAdmin()
+        && isValidId(docId)
+        && (canClinicDeletePatientRecords(existing().ownerId) || isAdmin());
     }
 
     // Bookings Collection

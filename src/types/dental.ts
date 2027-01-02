@@ -207,6 +207,35 @@ export interface PatientSpecialtyFile {
   updatedAt?: string;
 }
 
+export interface ArchivedPatientSpecialtyFile {
+  id: string;
+  originalFileId: string;
+  ownerId: string;
+  patientKey: string;
+  patientName: string;
+  patientPhone: string;
+  specialty: string;
+  fileCode?: string;
+  attendingDoctor?: string;
+  chiefComplaint?: string;
+  diagnosis?: string;
+  treatmentPlan?: string;
+  prescriptions?: string;
+  specialtyMetrics?: string;
+  clinicalNotes?: string;
+  treatmentSite?: string;
+  treatmentTeeth?: number[];
+  treatmentColor?: string;
+  toothTreatments?: ToothTreatmentRecord[];
+  lastVisitDate?: string;
+  status: SpecialtyFileStatus;
+  archiveReason?: string;
+  archivedBy: string;
+  archivedByName?: string;
+  archivedAt: string;
+  originalCreatedAt?: string;
+}
+
 export interface SupplyOrderItem {
   productId: string;
   name: string;

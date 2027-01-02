@@ -17,6 +17,7 @@ import {
   startAfter,
   updateDoc,
   where,
+  writeBatch,
   type DocumentData,
   type QueryDocumentSnapshot,
   type Unsubscribe,
@@ -28,6 +29,7 @@ import { auth, db, handleFirestoreError, OperationType } from '../firebase.ts';
 import type {
   AccountApprovalStatus,
   ArchivedDoctorRecord,
+  ArchivedPatientSpecialtyFile,
   AuthUser,
   BloodType,
   BookedSlotEntry,
@@ -6073,6 +6075,345 @@ export async function deleteFirestorePatientSpecialtyFile(fileId: string): Promi
     await deleteDoc(doc(db, 'patientSpecialtyFiles', safeId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `patientSpecialtyFiles/${safeId}`);
+  }
+}
+
+function mapDocToArchivedPatientSpecialtyFile(
+  docSnap: QueryDocumentSnapshot<DocumentData>
+): ArchivedPatientSpecialtyFile {
+  const data = docSnap.data();
+  const rawStatus = typeof data.status === 'string' ? data.status.trim() : 'نشط';
+  const status: SpecialtyFileStatus =
+    rawStatus === 'متابعة' || rawStatus === 'مكتمل' ? rawStatus : 'نشط';
+  return {
+    id: docSnap.id,
+    originalFileId:
+      typeof data.originalFileId === 'string' && data.originalFileId.trim()
+        ? data.originalFileId
+        : docSnap.id,
+    ownerId: typeof data.ownerId === 'string' ? data.ownerId : '',
+    patientKey: typeof data.patientKey === 'string' ? data.patientKey : '',
+    patientName: typeof data.patientName === 'string' ? data.patientName : '',
+    patientPhone: typeof data.patientPhone === 'string' ? data.patientPhone : '',
+    specialty: typeof data.specialty === 'string' ? data.specialty : '',
+    fileCode:
+      typeof data.fileCode === 'string' && data.fileCode.trim() ? data.fileCode : undefined,
+    attendingDoctor:
+      typeof data.attendingDoctor === 'string' && data.attendingDoctor.trim()
+        ? data.attendingDoctor
+        : undefined,
+    chiefComplaint:
+      typeof data.chiefComplaint === 'string' && data.chiefComplaint.trim()
+        ? data.chiefComplaint
+        : undefined,
+    diagnosis:
+      typeof data.diagnosis === 'string' && data.diagnosis.trim() ? data.diagnosis : undefined,
+    treatmentPlan:
+      typeof data.treatmentPlan === 'string' && data.treatmentPlan.trim()
+        ? data.treatmentPlan
+        : undefined,
+    prescriptions:
+      typeof data.prescriptions === 'string' && data.prescriptions.trim()
+        ? data.prescriptions
+        : undefined,
+    specialtyMetrics:
+      typeof data.specialtyMetrics === 'string' && data.specialtyMetrics.trim()
+        ? data.specialtyMetrics
+        : undefined,
+    clinicalNotes:
+      typeof data.clinicalNotes === 'string' && data.clinicalNotes.trim()
+        ? data.clinicalNotes
+        : undefined,
+    treatmentSite:
+      typeof data.treatmentSite === 'string' && data.treatmentSite.trim()
+        ? data.treatmentSite
+        : undefined,
+    treatmentTeeth: Array.isArray(data.treatmentTeeth)
+      ? sanitizeTeeth(data.treatmentTeeth as number[])
+      : undefined,
+    treatmentColor:
+      typeof data.treatmentColor === 'string' && data.treatmentColor.trim()
+        ? data.treatmentColor
+        : undefined,
+    toothTreatments: Array.isArray(data.toothTreatments)
+      ? sanitizeToothTreatments(data.toothTreatments)
+      : undefined,
+    lastVisitDate:
+      typeof data.lastVisitDate === 'string' && data.lastVisitDate.trim()
+        ? data.lastVisitDate
+        : undefined,
+    status,
+    archiveReason:
+      typeof data.archiveReason === 'string' && data.archiveReason.trim()
+        ? data.archiveReason
+        : undefined,
+    archivedBy: typeof data.archivedBy === 'string' ? data.archivedBy : '',
+    archivedByName:
+      typeof data.archivedByName === 'string' && data.archivedByName.trim()
+        ? data.archivedByName
+        : undefined,
+    archivedAt: toIsoTimestamp(data.archivedAt),
+    originalCreatedAt:
+      typeof data.originalCreatedAt === 'string' && data.originalCreatedAt.trim()
+        ? data.originalCreatedAt
+        : undefined,
+  };
+}
+
+export function subscribeArchivedPatientFiles(
+  clinicOwnerId: string,
+  onUpdate: (files: ArchivedPatientSpecialtyFile[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'archivedPatientFiles'),
+    where('ownerId', '==', clinicOwnerId),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const files = snap.docs
+        .map(mapDocToArchivedPatientSpecialtyFile)
+        .sort((a, b) => b.archivedAt.localeCompare(a.archivedAt));
+      onUpdate(files);
+    },
+    (err) => {
+      console.warn('archivedPatientFiles subscription error:', err);
+      onError?.(err);
+    }
+  );
+}
+
+export async function archiveAndDeleteFirestorePatientSpecialtyFile(
+  file: PatientSpecialtyFile,
+  options?: { archivedByName?: string; archiveReason?: string }
+): Promise<ArchivedPatientSpecialtyFile> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) {
+    throw new Error('يرجى تسجيل الدخول بحساب مدير العيادة الموثق لأرشفة الملف.');
+  }
+  const safeFileId = sanitizeId(file.id);
+  const safeOwnerId = sanitizeId(file.ownerId);
+  const suffix = `_${Date.now()}`;
+  const archiveId = sanitizeId(`apf_${safeFileId}`.slice(0, 128 - suffix.length) + suffix);
+
+  const cleanReason = options?.archiveReason?.trim()
+    ? clip(options.archiveReason.trim(), 300)
+    : undefined;
+  const cleanArchivedByName = options?.archivedByName?.trim()
+    ? clip(options.archivedByName.trim(), 120)
+    : undefined;
+  const cleanTeeth = Array.isArray(file.treatmentTeeth)
+    ? sanitizeTeeth(file.treatmentTeeth)
+    : undefined;
+  const cleanToothTreatments = Array.isArray(file.toothTreatments)
+    ? sanitizeToothTreatments(file.toothTreatments)
+    : undefined;
+
+  const archivePayload: Record<string, unknown> = {
+    id: archiveId,
+    originalFileId: safeFileId,
+    ownerId: safeOwnerId,
+    patientKey: clip(file.patientKey, 140),
+    patientName: clip(file.patientName, 120),
+    patientPhone: clip(file.patientPhone, 30),
+    specialty: clip(file.specialty, 100),
+    status: file.status === 'متابعة' || file.status === 'مكتمل' ? file.status : 'نشط',
+    archivedBy: currentUser.uid,
+    archivedAt: serverTimestamp(),
+  };
+
+  if (file.fileCode?.trim()) archivePayload.fileCode = clip(file.fileCode.trim(), 40);
+  if (file.attendingDoctor?.trim()) {
+    archivePayload.attendingDoctor = clip(file.attendingDoctor.trim(), 140);
+  }
+  if (file.chiefComplaint?.trim()) {
+    archivePayload.chiefComplaint = clip(file.chiefComplaint.trim(), 500);
+  }
+  if (file.diagnosis?.trim()) archivePayload.diagnosis = clip(file.diagnosis.trim(), 600);
+  if (file.treatmentPlan?.trim()) {
+    archivePayload.treatmentPlan = clip(file.treatmentPlan.trim(), 1000);
+  }
+  if (file.prescriptions?.trim()) {
+    archivePayload.prescriptions = clip(file.prescriptions.trim(), 800);
+  }
+  if (file.specialtyMetrics?.trim()) {
+    archivePayload.specialtyMetrics = clip(file.specialtyMetrics.trim(), 600);
+  }
+  if (file.clinicalNotes?.trim()) {
+    archivePayload.clinicalNotes = clip(file.clinicalNotes.trim(), 1000);
+  }
+  if (file.treatmentSite?.trim()) {
+    archivePayload.treatmentSite = clip(file.treatmentSite.trim(), 120);
+  }
+  if (cleanTeeth && cleanTeeth.length > 0) archivePayload.treatmentTeeth = cleanTeeth;
+  if (file.treatmentColor?.trim()) {
+    archivePayload.treatmentColor = clip(file.treatmentColor.trim(), 20);
+  }
+  if (cleanToothTreatments && cleanToothTreatments.length > 0) {
+    archivePayload.toothTreatments = cleanToothTreatments;
+  }
+  if (file.lastVisitDate?.trim()) {
+    archivePayload.lastVisitDate = clip(file.lastVisitDate.trim(), 20);
+  }
+  if (cleanReason) archivePayload.archiveReason = cleanReason;
+  if (cleanArchivedByName) archivePayload.archivedByName = cleanArchivedByName;
+  if (file.createdAt?.trim()) {
+    archivePayload.originalCreatedAt = clip(file.createdAt.trim(), 40);
+  }
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'archivedPatientFiles', archiveId), archivePayload);
+  batch.delete(doc(db, 'patientSpecialtyFiles', safeFileId));
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `archivedPatientFiles/${archiveId}`);
+  }
+
+  return {
+    id: archiveId,
+    originalFileId: safeFileId,
+    ownerId: safeOwnerId,
+    patientKey: file.patientKey,
+    patientName: file.patientName,
+    patientPhone: file.patientPhone,
+    specialty: file.specialty,
+    fileCode: file.fileCode,
+    attendingDoctor: file.attendingDoctor,
+    chiefComplaint: file.chiefComplaint,
+    diagnosis: file.diagnosis,
+    treatmentPlan: file.treatmentPlan,
+    prescriptions: file.prescriptions,
+    specialtyMetrics: file.specialtyMetrics,
+    clinicalNotes: file.clinicalNotes,
+    treatmentSite: file.treatmentSite,
+    treatmentTeeth: cleanTeeth,
+    treatmentColor: file.treatmentColor,
+    toothTreatments: cleanToothTreatments,
+    lastVisitDate: file.lastVisitDate,
+    status: file.status,
+    archiveReason: cleanReason,
+    archivedBy: currentUser.uid,
+    archivedByName: cleanArchivedByName,
+    archivedAt: new Date().toISOString(),
+    originalCreatedAt: file.createdAt,
+  };
+}
+
+export async function restoreFirestoreArchivedPatientFile(
+  record: ArchivedPatientSpecialtyFile
+): Promise<PatientSpecialtyFile> {
+  const safeOwnerId = sanitizeId(record.ownerId);
+  const safeArchiveId = sanitizeId(record.id);
+  let targetFileId = sanitizeId(record.originalFileId || `psf_${uidPrefix(safeOwnerId)}_${Date.now()}`);
+  try {
+    const existingSnap = await getDoc(doc(db, 'patientSpecialtyFiles', targetFileId));
+    if (existingSnap.exists()) {
+      targetFileId = sanitizeId(`psf_${uidPrefix(safeOwnerId)}_${Date.now()}`);
+    }
+  } catch {
+    targetFileId = sanitizeId(`psf_${uidPrefix(safeOwnerId)}_${Date.now()}`);
+  }
+
+  const cleanTeeth = Array.isArray(record.treatmentTeeth)
+    ? sanitizeTeeth(record.treatmentTeeth)
+    : undefined;
+  const cleanToothTreatments = Array.isArray(record.toothTreatments)
+    ? sanitizeToothTreatments(record.toothTreatments)
+    : undefined;
+  const status: SpecialtyFileStatus =
+    record.status === 'متابعة' || record.status === 'مكتمل' ? record.status : 'نشط';
+
+  const restorePayload: Record<string, unknown> = {
+    id: targetFileId,
+    ownerId: safeOwnerId,
+    patientKey: clip(record.patientKey, 140),
+    patientName: clip(record.patientName, 120),
+    patientPhone: clip(record.patientPhone, 30),
+    specialty: clip(record.specialty, 100),
+    status,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (record.fileCode?.trim()) restorePayload.fileCode = clip(record.fileCode.trim(), 40);
+  if (record.attendingDoctor?.trim()) {
+    restorePayload.attendingDoctor = clip(record.attendingDoctor.trim(), 140);
+  }
+  if (record.chiefComplaint?.trim()) {
+    restorePayload.chiefComplaint = clip(record.chiefComplaint.trim(), 500);
+  }
+  if (record.diagnosis?.trim()) restorePayload.diagnosis = clip(record.diagnosis.trim(), 600);
+  if (record.treatmentPlan?.trim()) {
+    restorePayload.treatmentPlan = clip(record.treatmentPlan.trim(), 1000);
+  }
+  if (record.prescriptions?.trim()) {
+    restorePayload.prescriptions = clip(record.prescriptions.trim(), 800);
+  }
+  if (record.specialtyMetrics?.trim()) {
+    restorePayload.specialtyMetrics = clip(record.specialtyMetrics.trim(), 600);
+  }
+  if (record.clinicalNotes?.trim()) {
+    restorePayload.clinicalNotes = clip(record.clinicalNotes.trim(), 1000);
+  }
+  if (record.treatmentSite?.trim()) {
+    restorePayload.treatmentSite = clip(record.treatmentSite.trim(), 120);
+  }
+  if (cleanTeeth && cleanTeeth.length > 0) restorePayload.treatmentTeeth = cleanTeeth;
+  if (record.treatmentColor?.trim()) {
+    restorePayload.treatmentColor = clip(record.treatmentColor.trim(), 20);
+  }
+  if (cleanToothTreatments && cleanToothTreatments.length > 0) {
+    restorePayload.toothTreatments = cleanToothTreatments;
+  }
+  if (record.lastVisitDate?.trim()) {
+    restorePayload.lastVisitDate = clip(record.lastVisitDate.trim(), 20);
+  }
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'patientSpecialtyFiles', targetFileId), restorePayload);
+  batch.delete(doc(db, 'archivedPatientFiles', safeArchiveId));
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `patientSpecialtyFiles/${targetFileId}`);
+  }
+
+  const nowIso = new Date().toISOString();
+  return {
+    id: targetFileId,
+    ownerId: safeOwnerId,
+    patientKey: record.patientKey,
+    patientName: record.patientName,
+    patientPhone: record.patientPhone,
+    specialty: record.specialty,
+    fileCode: record.fileCode,
+    attendingDoctor: record.attendingDoctor,
+    chiefComplaint: record.chiefComplaint,
+    diagnosis: record.diagnosis,
+    treatmentPlan: record.treatmentPlan,
+    prescriptions: record.prescriptions,
+    specialtyMetrics: record.specialtyMetrics,
+    clinicalNotes: record.clinicalNotes,
+    treatmentSite: record.treatmentSite,
+    treatmentTeeth: cleanTeeth,
+    treatmentColor: record.treatmentColor,
+    toothTreatments: cleanToothTreatments,
+    lastVisitDate: record.lastVisitDate,
+    status,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export async function deleteFirestoreArchivedPatientFile(id: string): Promise<void> {
+  const safeId = sanitizeId(id);
+  try {
+    await deleteDoc(doc(db, 'archivedPatientFiles', safeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `archivedPatientFiles/${safeId}`);
   }
 }
 

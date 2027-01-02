@@ -1435,6 +1435,78 @@
         "updatedAt"
       ]
     },
+    "ArchivedPatientSpecialtyFile": {
+      "title": "ArchivedPatientSpecialtyFile",
+      "description": "Immutable archive snapshot of a patient specialty file deleted by the clinic manager",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "originalFileId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "patientKey": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "patientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "patientPhone": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "specialty": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "fileCode": { "type": "string", "maxLength": 40 },
+        "attendingDoctor": { "type": "string", "maxLength": 140 },
+        "chiefComplaint": { "type": "string", "maxLength": 500 },
+        "diagnosis": { "type": "string", "maxLength": 600 },
+        "treatmentPlan": { "type": "string", "maxLength": 1000 },
+        "prescriptions": { "type": "string", "maxLength": 800 },
+        "specialtyMetrics": { "type": "string", "maxLength": 600 },
+        "clinicalNotes": { "type": "string", "maxLength": 1000 },
+        "treatmentSite": { "type": "string", "maxLength": 120 },
+        "treatmentTeeth": {
+          "type": "array",
+          "items": { "type": "number", "minimum": 11, "maximum": 85 },
+          "maxItems": 32
+        },
+        "treatmentColor": { "type": "string", "maxLength": 20 },
+        "toothTreatments": {
+          "type": "array",
+          "description": "Archived dental treatments per FDI tooth (max 100 maps)"
+        },
+        "lastVisitDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["نشط", "متابعة", "مكتمل"] },
+        "archiveReason": { "type": "string", "maxLength": 300 },
+        "archivedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "archivedByName": { "type": "string", "maxLength": 120 },
+        "archivedAt": { "type": "string", "format": "date-time" },
+        "originalCreatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "id",
+        "originalFileId",
+        "ownerId",
+        "patientKey",
+        "patientName",
+        "patientPhone",
+        "specialty",
+        "status",
+        "archivedBy",
+        "archivedAt"
+      ]
+    },
     "PublicDoctor": {
       "title": "PublicDoctor",
       "description": "Public non-PII doctor directory projection derived from approved doctor accounts and clinic team doctors for visitor search and appointment booking",
@@ -1771,6 +1843,10 @@
     "/patientSpecialtyFiles/{fileId}": {
       "schema": { "$ref": "#/entities/PatientSpecialtyFile" },
       "description": "Per-specialty patient medical records scoped by clinic ownerId"
+    },
+    "/archivedPatientFiles/{docId}": {
+      "schema": { "$ref": "#/entities/ArchivedPatientSpecialtyFile" },
+      "description": "Manager-only immutable archive of deleted patient specialty files scoped by clinic ownerId"
     },
     "/publicDoctors/{doctorId}": {
       "schema": { "$ref": "#/entities/PublicDoctor" },

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  Archive,
   CalendarClock,
   Check,
   ChevronLeft,
@@ -34,6 +35,7 @@ import {
   type PrintDocumentMode,
 } from './PatientPrintModal.tsx';
 import { PatientsExportModal } from './PatientsExportModal.tsx';
+import { PatientArchiveModal } from './PatientArchiveModal.tsx';
 import { resolveXrayUrl } from '../assets/media.ts';
 import {
   XRAY_ASSET_PREFIX,
@@ -51,6 +53,7 @@ import {
 } from '../utils/numericInput.ts';
 import { normalizeInvitedClinicStaffRole } from '../utils/clinicPermissions.ts';
 import type {
+  ArchivedPatientSpecialtyFile,
   BloodType,
   BookingStatus,
   ClinicDoctorMember,
@@ -402,7 +405,13 @@ interface PatientOverviewProps {
   onSavePatientSpecialtyFile?: (
     payload: SavePatientSpecialtyFilePayload
   ) => Promise<PatientSpecialtyFile>;
-  onDeletePatientSpecialtyFile?: (file: PatientSpecialtyFile) => Promise<void>;
+  onDeletePatientSpecialtyFile?: (
+    file: PatientSpecialtyFile,
+    archiveReason?: string
+  ) => Promise<void>;
+  archivedPatientFiles?: ArchivedPatientSpecialtyFile[];
+  onRestoreArchivedPatientFile?: (record: ArchivedPatientSpecialtyFile) => Promise<void>;
+  onDeleteArchivedPatientFile?: (recordId: string) => Promise<void>;
   onOpenWhatsAppReminder: (booking: PatientBooking, isConfirmation?: boolean) => void;
   canEditPayments?: boolean;
   canEditClinicalRecords?: boolean;
@@ -695,6 +704,9 @@ export function PatientOverview({
   onSavePatientProfile,
   onSavePatientSpecialtyFile,
   onDeletePatientSpecialtyFile,
+  archivedPatientFiles = [],
+  onRestoreArchivedPatientFile,
+  onDeleteArchivedPatientFile,
   onOpenWhatsAppReminder,
   canEditPayments = true,
   canEditClinicalRecords = true,
@@ -712,6 +724,8 @@ export function PatientOverview({
     target: PatientPrintTarget | null;
   }>({ open: false, mode: 'prescription', target: null });
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [archiveModalOpen, setArchiveModalOpen] = useState(false);
+  const [archiveReasonInput, setArchiveReasonInput] = useState('');
   const [listFilter, setListFilter] = useState<'all' | 'repeat' | 'upcoming' | 'balance'>('all');
   const [visitHistoryFilter, setVisitHistoryFilter] = useState<'all' | 'completed' | 'cancelled'>(
     'all'
@@ -1753,10 +1767,14 @@ export function PatientOverview({
     if (!onDeletePatientSpecialtyFile) return;
     setDeletingSpecialtyFileId(file.id);
     try {
-      await onDeletePatientSpecialtyFile(file);
+      const cleanReason = archiveReasonInput.trim() || undefined;
+      await onDeletePatientSpecialtyFile(file, cleanReason);
       setConfirmDeleteFileId(null);
+      setArchiveReasonInput('');
       setActiveFileTab('general');
-      setSpecialtyNotice(`تم حذف ملف تخصص «${file.specialty}».`);
+      setSpecialtyNotice(`تم حذف ملف تخصص «${file.specialty}» ونقله إلى الأرشيف.`);
+    } catch (err) {
+      setSpecialtyNotice(err instanceof Error ? err.message : 'تعذر حذف الملف وأرشفته.');
     } finally {
       setDeletingSpecialtyFileId(null);
     }
@@ -3934,18 +3952,41 @@ export function PatientOverview({
                   مسح الفلترة
                 </button>
               )}
-              <button
-                type="button"
-                disabled={patientSummaries.length === 0}
-                onClick={() => {
-                  setPrintModalState((prev) => ({ ...prev, open: false }));
-                  setExportModalOpen(true);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 transition-colors hover:border-blue-300 hover:text-blue-800 disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>تصدير CSV/PDF</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(onRestoreArchivedPatientFile ||
+                  onDeleteArchivedPatientFile ||
+                  archivedPatientFiles.length > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrintModalState((prev) => ({ ...prev, open: false }));
+                      setExportModalOpen(false);
+                      setArchiveModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 transition-colors hover:bg-amber-100"
+                  >
+                    <Archive className="h-3.5 w-3.5" />
+                    <span>الأرشيف</span>
+                    {archivedPatientFiles.length > 0 && (
+                      <span className="rounded bg-amber-200/80 px-1 font-mono text-[10px] font-bold tabular-nums text-amber-950">
+                        {archivedPatientFiles.length}
+                      </span>
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={patientSummaries.length === 0}
+                  onClick={() => {
+                    setPrintModalState((prev) => ({ ...prev, open: false }));
+                    setExportModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 transition-colors hover:border-blue-300 hover:text-blue-800 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>تصدير CSV/PDF</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -5208,22 +5249,37 @@ export function PatientOverview({
 
                       {onDeletePatientSpecialtyFile && (
                         confirmDeleteFileId === activeSpecialtyFile.id ? (
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="text"
+                              maxLength={300}
+                              value={archiveReasonInput}
+                              onChange={(e) => setArchiveReasonInput(e.target.value)}
+                              placeholder="سبب الأرشفة (اختياري)"
+                              aria-label="سبب حذف الملف وأرشفته"
+                              className="w-44 rounded-xl border border-amber-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-amber-600"
+                            />
                             <button
                               type="button"
                               disabled={deletingSpecialtyFileId === activeSpecialtyFile.id}
                               onClick={() =>
                                 void handleDeleteSpecialtyFileConfirm(activeSpecialtyFile)
                               }
-                              className="rounded-xl bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60 whitespace-nowrap"
+                              className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60 whitespace-nowrap"
                             >
-                              {deletingSpecialtyFileId === activeSpecialtyFile.id
-                                ? 'جاري الحذف...'
-                                : 'تأكيد الحذف'}
+                              <Archive className="h-3.5 w-3.5" />
+                              <span>
+                                {deletingSpecialtyFileId === activeSpecialtyFile.id
+                                  ? 'جاري الأرشفة...'
+                                  : 'حذف ونقل للأرشيف'}
+                              </span>
                             </button>
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteFileId(null)}
+                              onClick={() => {
+                                setConfirmDeleteFileId(null);
+                                setArchiveReasonInput('');
+                              }}
                               className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
                             >
                               تراجع
@@ -5232,12 +5288,15 @@ export function PatientOverview({
                         ) : (
                           <button
                             type="button"
-                            onClick={() => setConfirmDeleteFileId(activeSpecialtyFile.id)}
-                            aria-label={`حذف ملف ${activeSpecialtyFile.specialty}`}
+                            onClick={() => {
+                              setArchiveReasonInput('');
+                              setConfirmDeleteFileId(activeSpecialtyFile.id);
+                            }}
+                            aria-label={`حذف ملف ${activeSpecialtyFile.specialty} ونقله للأرشيف`}
                             className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50 whitespace-nowrap"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
-                            <span>حذف الملف</span>
+                            <span>حذف ونقل للأرشيف</span>
                           </button>
                         )
                       )}
@@ -7638,6 +7697,14 @@ export function PatientOverview({
         clinicName={clinicName}
         clinicPhone={clinicPhone}
         clinicAddress={clinicAddress}
+      />
+
+      <PatientArchiveModal
+        isOpen={archiveModalOpen}
+        onClose={() => setArchiveModalOpen(false)}
+        archivedFiles={archivedPatientFiles}
+        onRestore={onRestoreArchivedPatientFile}
+        onDeletePermanent={onDeleteArchivedPatientFile}
       />
     </div>
   );
